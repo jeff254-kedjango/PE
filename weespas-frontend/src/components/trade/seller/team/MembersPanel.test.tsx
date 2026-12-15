@@ -10,7 +10,7 @@ vi.mock("../../../../api/governance", async (importOriginal) => {
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
 vi.mock("../../../../context/ToastContext", () => ({ useToast: () => ({ toast }) }));
 
-import { listMembers, revokeMembership } from "../../../../api/governance";
+import { deactivateMembership, listMembers, reactivateMembership, revokeMembership } from "../../../../api/governance";
 import {
   BUSINESS, MANAGER, OWNER, SESSION, SHOP, STAFF, member, ownerMember, refusal, renderTeam,
 } from "../../../../test-utils/governanceHarness";
@@ -183,5 +183,97 @@ describe("MembersPanel — removing a member", () => {
     expect(alert).toHaveTextContent("Not removed.");
     expect(alert).toHaveTextContent(text);
     expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+// OD-30 (decided by the Project Owner, 2026-12-08): a Manager manages the Staff of its scope. The backend sends a
+// Manager only those Staff rows; the controls follow its introspection (staff.member.deactivate / .remove).
+describe("MembersPanel — deactivating and reactivating a Staff member (OD-30)", () => {
+  const mockDeactivate = vi.mocked(deactivateMembership);
+  const mockReactivate = vi.mocked(reactivateMembership);
+  const resting = member({ membership_id: "m-3", user_uuid: "user-staff-2", role: "staff", duty_profile: "cashier",
+    shop_id: SHOP, state: "deactivated", deactivated_by: MANAGER, deactivated_at: "2026-12-10T09:00:00Z",
+    deactivation_reason: "on leave" });
+
+  function renderManagers(canDeactivate = true) {
+    mockList.mockResolvedValue({ business_id: BUSINESS, members: [cashier, resting] });   // no Owner row, no Manager
+    return renderTeam(
+      <MembersPanel session={SESSION} businessId={BUSINESS} shops={SHOPS} profiles={PROFILES} me={MANAGER}
+        canRemove canDeactivate={canDeactivate} canAppointManager={false} />,
+    );
+  }
+
+  it("shows a deactivated Staff member as Deactivated, with when and why, and offers Reactivate and Remove", async () => {
+    renderManagers();
+    await screen.findByTestId("members-table");
+    const [active, deactivated] = rows();
+    expect(within(active).getByTestId("member-deactivate")).toHaveTextContent("Deactivate");
+    expect(within(active).queryByTestId("member-reactivate")).not.toBeInTheDocument();
+    expect(deactivated).toHaveTextContent("Deactivated");
+    expect(within(deactivated).getByTestId("member-deactivated-note")).toHaveTextContent("on leave");
+    expect(within(deactivated).getByTestId("member-deactivated-note")).toHaveTextContent("refused until reactivated");
+    expect(within(deactivated).getByTestId("member-reactivate")).toHaveTextContent("Reactivate");
+    expect(within(deactivated).getByTestId("member-remove")).toBeInTheDocument();
+  });
+
+  it("Deactivate and Reactivate send exactly the membership, then re-read the list", async () => {
+    mockDeactivate.mockResolvedValue({ ...cashier, state: "deactivated" });
+    mockReactivate.mockResolvedValue({ ...resting, state: "active" });
+    renderManagers();
+    await screen.findByTestId("members-table");
+    fireEvent.click(within(rows()[0]).getByTestId("member-deactivate"));
+    await waitFor(() => expect(mockDeactivate).toHaveBeenCalledWith(SESSION, BUSINESS, "m-2", undefined));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("Deactivated")));
+    await waitFor(() => expect(mockList).toHaveBeenCalledTimes(2));
+    fireEvent.click(within(rows()[1]).getByTestId("member-reactivate"));
+    await waitFor(() => expect(mockReactivate).toHaveBeenCalledWith(SESSION, BUSINESS, "m-3"));
+    expect(mockRevoke).not.toHaveBeenCalled();
+  });
+
+  it("offers neither control when the backend’s introspection does not allow it, and never on a Manager or the Owner", async () => {
+    renderManagers(false);
+    await screen.findByTestId("members-table");
+    expect(screen.queryByTestId("member-deactivate")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("member-reactivate")).not.toBeInTheDocument();
+  });
+
+  it("the Owner’s list: Deactivate on the Staff row only — a Manager is appointed and removed, not deactivated", async () => {
+    renderTeam(
+      <MembersPanel session={SESSION} businessId={BUSINESS} shops={SHOPS} profiles={PROFILES} me={OWNER} canRemove canDeactivate />,
+    );
+    await screen.findByTestId("members-table");
+    const [owner, managerRow, staffRow] = rows();
+    expect(within(owner).queryByTestId("member-deactivate")).not.toBeInTheDocument();
+    expect(within(managerRow).queryByTestId("member-deactivate")).not.toBeInTheDocument();
+    expect(within(managerRow).getByTestId("member-remove")).toBeInTheDocument();
+    expect(within(staffRow).getByTestId("member-deactivate")).toBeInTheDocument();
+  });
+
+  it.each([
+    [404, "not-found", /no role in it/],
+    [403, "outside-scope", /outside the shop or business your Manager role covers/],
+    [409, "deactivation-staff-only", /Only a Staff member can be deactivated/],
+    [409, "membership-deactivated", /already deactivated/],
+  ])("shows the backend’s refusal (%i %s) and claims no success", async (status, code, text) => {
+    mockDeactivate.mockRejectedValue(refusal(status, code));
+    renderManagers();
+    await screen.findByTestId("members-table");
+    fireEvent.click(within(rows()[0]).getByTestId("member-deactivate"));
+    const alert = await screen.findByTestId("team-refusal");
+    expect(alert).toHaveAttribute("data-code", code);
+    expect(alert).toHaveTextContent("Not changed.");
+    expect(alert).toHaveTextContent(text);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("a Manager’s empty list speaks of Staff in its scope — it does not offer to invite a Manager", async () => {
+    mockList.mockResolvedValue({ business_id: BUSINESS, members: [] });
+    renderTeam(
+      <MembersPanel session={SESSION} businessId={BUSINESS} shops={SHOPS} profiles={PROFILES} me={MANAGER}
+        canRemove canDeactivate canAppointManager={false} />,
+    );
+    const empty = await screen.findByTestId("members-empty");
+    expect(empty).toHaveTextContent("No Staff member has a role in the scope you manage yet. Invite a Staff member.");
+    expect(empty).not.toHaveTextContent("Manager or");
   });
 });

@@ -64,6 +64,30 @@ class Settings(BaseSettings):
     # A file that is a proposal, names no approval, or changes a governance / approval / financial permission is
     # refused at start-up.
     commerce_permission_grid_file: str = ""
+    # ---- M10 / WP-C10 — orders to money (docs/commerce/financial-records.md) --------------------------------------
+    # An Owner-APPROVED financial authority: which financial writes a MANAGER holds, and which of them a Manager may
+    # lend to Staff (core/financial_authority.py). Empty = nobody holds a financial write (default deny): no payment
+    # can be recorded and no delegation granted until the Owner approves one. A proposal, or a file that names no
+    # approval, refuses the start. The Owner never holds a financial write, whatever a file says.
+    commerce_financial_authority_file: str = ""
+    # OD-31 (OPEN): amount caps, transaction limits, shift restrictions, extra approvals of a delegation. The
+    # mechanism exists (services/financial_delegation.py) and is OFF: a grant that carries a limit is refused, and
+    # NO value is configured here or anywhere — the values are the Owner's decision.
+    financial_delegation_limits_enabled: bool = False
+    # The receipt outbox dispatcher (services/receipt_outbox.py; a standalone process, like the expiry sweeper).
+    # OD-33 (OPEN) decides channel precedence, retry counts and windows, and fallback. The four numbers below are
+    # ENGINEERING DEFAULTS that only bound the retries of the one channel that is always on (the in-app inbox): they
+    # are not a channel policy, and no external channel is driven by them.
+    receipt_outbox_enabled: bool = True
+    receipt_outbox_interval_seconds: int = 15
+    receipt_outbox_batch: int = 50
+    receipt_outbox_max_attempts: int = 8              # engineering default (bounded retry)
+    receipt_outbox_backoff_seconds: int = 30          # engineering default: 30 s, doubling per attempt …
+    receipt_outbox_backoff_max_seconds: int = 3600    # … capped at one hour
+    receipt_events_timeout_s: float = 3.0             # the hard timeout of one delivery call to Weespas
+    # OD-34 (OPEN): whether, when and how KRA eTIMS applies. Only "false" exists: there is no eTIMS adapter and no
+    # connection (services/etims.py). "true" is refused at start-up.
+    etims_enabled: bool = False
     # TLS of the database link (ops/db/connection_security.py; ops/README.md §1.3). Production with a
     # REMOTE database host requires DATABASE_SSLMODE=verify-full and DATABASE_SSLROOTCERT=<CA file>
     # (or sslmode= / sslrootcert= in the URL): refused at start-up otherwise — never a silent

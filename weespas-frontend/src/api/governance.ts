@@ -280,7 +280,8 @@ export interface InvitationsOut {
   invitations: InvitationOut[];
 }
 
-export type MembershipState = 'active' | 'expired' | 'revoked';
+// 'deactivated' (OD-30, decided 2026-12-08): a Staff membership that is kept but not in force until reactivated.
+export type MembershipState = 'active' | 'deactivated' | 'expired' | 'revoked';
 
 export interface MemberOut {
   /** null: the Owner. */
@@ -298,6 +299,10 @@ export interface MemberOut {
   revoked_by: string | null;
   revoked_at: string | null;
   revocation_reason: string | null;
+  /** A deactivated Staff membership: who, when, why (absent / null otherwise). */
+  deactivated_by?: string | null;
+  deactivated_at?: string | null;
+  deactivation_reason?: string | null;
 }
 
 export interface MembersOut {
@@ -466,6 +471,33 @@ export function revokeMembership(
     session,
     `/businesses/${enc(businessId)}/members/${enc(membershipId)}/revoke`,
     { method: 'POST', body: reason ? { reason } : {} },
+  );
+}
+
+/** Deactivate a Staff member (the Owner; a Manager within its scope): kept, not in force until reactivated. */
+export function deactivateMembership(
+  session: CommerceSession,
+  businessId: string,
+  membershipId: string,
+  reason?: string,
+): Promise<MemberOut> {
+  return governanceRequest<MemberOut>(
+    session,
+    `/businesses/${enc(businessId)}/members/${enc(membershipId)}/deactivate`,
+    { method: 'POST', body: reason ? { reason } : {} },
+  );
+}
+
+/** Lift a deactivation: the membership is in force again exactly as it was granted. */
+export function reactivateMembership(
+  session: CommerceSession,
+  businessId: string,
+  membershipId: string,
+): Promise<MemberOut> {
+  return governanceRequest<MemberOut>(
+    session,
+    `/businesses/${enc(businessId)}/members/${enc(membershipId)}/reactivate`,
+    { method: 'POST' },
   );
 }
 

@@ -99,6 +99,17 @@ async def lifespan(_app: FastAPI):
         permissions.apply_grid(grid)
         logger.warning("commerce: permission grid in force: %s (%d permission(s) adjusted)",
                        grid.approval_reference, len(grid.outcomes))
+    # M10 / WP-C10: an Owner-APPROVED financial authority, if one is configured (core/financial_authority.py) — a
+    # proposal or an unapproved file refuses the start. None configured: nobody holds a financial write (default
+    # deny). OD-34: there is no eTIMS adapter — ETIMS_ENABLED=true refuses the start (services/etims.py).
+    from PE.commerce.core import financial_authority
+    from PE.commerce.services import etims
+    if settings.commerce_financial_authority_file.strip():
+        approved = financial_authority.load_file(settings.commerce_financial_authority_file.strip())
+        financial_authority.apply(approved)
+        logger.warning("commerce: financial authority in force: %s (%d Manager outcome(s), %d delegable)",
+                       approved.approval_reference, len(approved.manager), len(approved.delegable))
+    etims.get_adapter()
     # Schema (DATABASE_SCHEMA_STARTUP, config.py): "create" builds / upgrades it (development);
     # "verify" (production) changes nothing and refuses to start unless it is complete and the
     # connection is a restricted runtime role (core/schema_check.py, ops/README.md).
@@ -248,6 +259,10 @@ app.include_router(branches_router, prefix="/api/v1")
 app.include_router(catalogue_router, prefix="/api/v1")
 app.include_router(inventory_router, prefix="/api/v1")
 app.include_router(baskets_router, prefix="/api/v1")
+# M10 / WP-C10: orders to money — payments, corrections, delegation, receipts (docs/commerce/financial-records.md).
+# A financial write is FINANCIAL-bound: the general engine denies it to everybody; core/financial_context.py decides.
+from PE.commerce.routers.finance import router as finance_router  # noqa: E402
+app.include_router(finance_router, prefix="/api/v1")
 
 # AC-C8-6: every route declares its permission (core/permissions.py). An application with an undeclared route does
 # not start — it is refused here, at import, not found later.

@@ -162,7 +162,7 @@ class MemberOut(BaseModel):
     user_uuid: str
     role: Literal["owner", "manager", "staff"]
     duty_profile: Optional[str] = None
-    state: Literal["active", "expired", "revoked"]
+    state: Literal["active", "deactivated", "expired", "revoked"]
     invitation_id: Optional[str] = None
     granted_by: Optional[str] = None
     granted_at: Optional[datetime] = None
@@ -170,6 +170,10 @@ class MemberOut(BaseModel):
     revoked_by: Optional[str] = None
     revoked_at: Optional[datetime] = None
     revocation_reason: Optional[str] = None
+    # OD-30: a Staff membership that is deactivated (not in force until reactivated) — who, when, why
+    deactivated_by: Optional[str] = None
+    deactivated_at: Optional[datetime] = None
+    deactivation_reason: Optional[str] = None
 
 
 class MembersOut(BaseModel):
@@ -182,7 +186,8 @@ def to_member_out(m) -> MemberOut:
         membership_id=str(m.id), business_id=str(m.business_id), shop_id=m.shop_id, user_uuid=m.user_uuid,
         role=m.role, duty_profile=m.duty_profile, state=memberships.membership_state(m),
         invitation_id=str(m.invitation_id), granted_by=m.granted_by, granted_at=m.granted_at, ends_at=m.ends_at,
-        revoked_by=m.revoked_by, revoked_at=m.revoked_at, revocation_reason=m.revocation_reason)
+        revoked_by=m.revoked_by, revoked_at=m.revoked_at, revocation_reason=m.revocation_reason,
+        deactivated_by=m.suspended_by, deactivated_at=m.suspended_at, deactivation_reason=m.suspension_reason)
 
 
 def owner_member_out(business) -> MemberOut:

@@ -523,7 +523,9 @@ def test_every_database_role_holds_exactly_what_the_role_model_gives_it(api):
             # the backup only)
             ap = table_privs(api_role)
             # (twin 0021: + the committed restricted-read requests)
-            assert m.restricted_read == ("contribution_original", "restricted_access_audit", "restricted_read_request") \
+            # (twin 0026, M10: + the Owner's grants to read C4 infrastructure and the committed requests of such reads)
+            assert m.restricted_read == ("contribution_original", "restricted_access_audit", "restricted_read_request",
+                                         "infrastructure_access_grant", "infrastructure_read_request") \
                 and all(ap[t] == set() for t in m.restricted_read)
             assert {frozenset(v) for t, v in ap.items() if t not in m.restricted_read} == {frozenset({"SELECT"})}
             assert {frozenset(v) for v in sequence_privs(api_role).values()} <= {frozenset({"SELECT"}), frozenset()}
@@ -570,6 +572,8 @@ def test_every_database_role_holds_exactly_what_the_role_model_gives_it(api):
                 (["twin_restricted_read", "twin_restricted_read"],)] or sorted(q("""SELECT p.proname::text FROM pg_proc p
                          JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prosecdef
                           AND pg_get_userbyid(p.proowner) = %(o)s""", o=m.owner)) == [
-                ("twin_restricted_read",), ("twin_restricted_read_request",)]       # 0021: the request, then the read
+                # 0021: the request, then the read; 0026 (M10): the same pair for C4 infrastructure
+                ("twin_infrastructure_read",), ("twin_infrastructure_read_request",),
+                ("twin_restricted_read",), ("twin_restricted_read_request",)]
     finally:
         sup.dispose()

@@ -108,10 +108,14 @@ def catalogue_md() -> str:
     for method, path, declared in routes:
         by_permission.setdefault(declared.permission, []).append(f"`{method} {path}`")
     out = [HEADER, "# Commerce permission catalogue — what is in force (M8 / WP-C8)\n",
-           "> **Policy in force: the SAFE MINIMUM**, awaiting the Project Owner's decisions OD-29 (the detailed grid) "
-           "and OD-30 (the detailed governance rules). Nothing in this document is an Owner-approved grid. The "
-           "proposal prepared for the Owner is a separate document: "
-           "[permission-grid-proposal.md](permission-grid-proposal.md).\n",
+           "> **Policy in force.** OD-29 and OD-30 were **decided by the Project Owner on 8 December 2026** "
+           "(owner-decision register, update of 2026-12-15) and are built: Staff authority is a predefined, "
+           "Owner-approved duty profile and nothing else, default deny, and Staff grant nothing (OD-29); the Owner "
+           "alone appoints and removes a Manager, and a Manager manages the Staff of the scope of its own membership "
+           "(OD-30). **One thing is still the Owner's:** which operation each duty profile holds. No Owner-approved "
+           "record of it exists, so every bundle is **empty** — the decision's own default deny, here called the "
+           "SAFE MINIMUM. Nothing in this document is an Owner-approved grid. The proposal prepared for the Owner is "
+           "a separate document: [permission-grid-proposal.md](permission-grid-proposal.md).\n",
            "## 1. Roles, duty profiles, outcomes\n",
            "- **Roles in a business:** `owner` (the business owner — `businesses.owner_user_uuid`, never a membership "
            "row), `manager`, `staff`. A business role is not a Weespas role.",
@@ -119,13 +123,18 @@ def catalogue_md() -> str:
            + ", ".join(f"`{k}` ({t})" for k, t in perms.DUTY_PROFILES.items()) + ".",
            "- **Bundles in force:** " + ("; ".join(
                f"`{k}`: " + (", ".join(f"`{x}`" for x in sorted(v)) or "empty") for k, v in perms.PROFILE_BUNDLES.items()))
-           + ". The content of each bundle is the grid the Owner has not approved (OD-29).",
+           + ". The content of each bundle is not evidenced by an Owner-approved record (the one open item of "
+           "OD-29): until it is, a Staff member holds the member basics only.",
            "- **Outcomes:** `allowed`, `denied`, `approval_required` (the approval of a Manager covering the shop, or "
            "of the Owner — given in the app by that signed-in person; a PIN is not built).\n",
            "## 2. The safe minimum, by kind of permission\n",
            "| Kind | Owner | Manager | Staff | Changeable by an approved grid |", "|---|---|---|---|---|"]
     sample = {k: next(p for p in perms.CATALOGUE if p.kind == k) for k in perms.KINDS}
-    notes = {perms.GOVERNANCE: "governance: the business, its people, its consents",
+    notes = {perms.GOVERNANCE: "governance: the business, its Managers (appointing and removing one is the Owner's "
+                               "alone — OD-30), its consents, its audit log",
+             perms.STAFF_MANAGEMENT: "managing STAFF (OD-30): inviting, assigning an approved duty profile, "
+                                     "deactivating, reactivating, removing — a Manager only for the Staff of the "
+                                     "scope of its own membership, never a Manager",
              perms.OPERATION: "operations of a shop", perms.APPROVAL: "deciding approval requests",
              perms.FINANCIAL_READ: "reading financial records (the Owner: read-only)",
              perms.FINANCIAL_WRITE: "payments, refunds, delegation — built in WP-C10; nothing is delegable here",
@@ -175,15 +184,19 @@ def catalogue_md() -> str:
 def proposal_md() -> str:
     out = [HEADER, "# PROPOSAL — permission grid for Owner review (OD-29) — NOT POLICY\n",
            "> **This is a proposal by engineering for the Project Owner. It is not approved, it is not in force, and "
-           "the service refuses to load it.** What is in force is the safe minimum: "
-           "[permission-catalogue.md](permission-catalogue.md). Decision requested: owner-decision register OD-29 "
-           "(option (a): engineering proposes the grid from the agreement, the Owner approves it). Every cell is the "
-           "Owner's to change.\n",
+           "the service refuses to load it.** What is in force is the safe minimum (every duty-profile bundle "
+           "empty): [permission-catalogue.md](permission-catalogue.md). The Project Owner decided the MODEL of OD-29 "
+           "on 8 December 2026 — predefined, Owner-approved duty profiles, default deny, Staff grant nothing — and "
+           "that decision does not state which operation each profile holds. **That content is what is requested "
+           "here**: the Owner approves, changes or replaces the cells below. Until then no cell is in force, and "
+           "none is to be read as approved. Every cell is the Owner's to change.\n",
            "## What the proposal covers — and what it cannot\n",
            "- Only **operation** permissions, for the six Staff duty profiles. A Manager is `allowed` every operation "
            "within the scope of the membership (the safe minimum already) — the Owner may restrict cells for Manager "
            "in the approved grid as well.",
-           "- **Not in any grid:** governance (the Owner's), deciding approvals (Owner / Manager), and everything "
+           "- **Not in any grid:** governance (the Owner's), managing Staff (the Owner's and, within the scope of "
+           "its membership, a Manager's — OD-30, fixed; never a duty profile's: Staff grant nothing — OD-29), "
+           "deciding approvals (Owner / Manager), and everything "
            "financial. Nothing financial is delegable in WP-C8; the Cashier's payment permissions, refunds and "
            "delegation are WP-C10 with OD-31.",
            "- `planned` permissions have no route yet: their cells take effect when the package that builds the "

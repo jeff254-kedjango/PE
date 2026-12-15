@@ -2,12 +2,12 @@
 
 # PROPOSAL — permission grid for Owner review (OD-29) — NOT POLICY
 
-> **This is a proposal by engineering for the Project Owner. It is not approved, it is not in force, and the service refuses to load it.** What is in force is the safe minimum: [permission-catalogue.md](permission-catalogue.md). Decision requested: owner-decision register OD-29 (option (a): engineering proposes the grid from the agreement, the Owner approves it). Every cell is the Owner's to change.
+> **This is a proposal by engineering for the Project Owner. It is not approved, it is not in force, and the service refuses to load it.** What is in force is the safe minimum (every duty-profile bundle empty): [permission-catalogue.md](permission-catalogue.md). The Project Owner decided the MODEL of OD-29 on 8 December 2026 — predefined, Owner-approved duty profiles, default deny, Staff grant nothing — and that decision does not state which operation each profile holds. **That content is what is requested here**: the Owner approves, changes or replaces the cells below. Until then no cell is in force, and none is to be read as approved. Every cell is the Owner's to change.
 
 ## What the proposal covers — and what it cannot
 
 - Only **operation** permissions, for the six Staff duty profiles. A Manager is `allowed` every operation within the scope of the membership (the safe minimum already) — the Owner may restrict cells for Manager in the approved grid as well.
-- **Not in any grid:** governance (the Owner's), deciding approvals (Owner / Manager), and everything financial. Nothing financial is delegable in WP-C8; the Cashier's payment permissions, refunds and delegation are WP-C10 with OD-31.
+- **Not in any grid:** governance (the Owner's), managing Staff (the Owner's and, within the scope of its membership, a Manager's — OD-30, fixed; never a duty profile's: Staff grant nothing — OD-29), deciding approvals (Owner / Manager), and everything financial. Nothing financial is delegable in WP-C8; the Cashier's payment permissions, refunds and delegation are WP-C10 with OD-31.
 - `planned` permissions have no route yet: their cells take effect when the package that builds the operation arrives.
 - Where this proposal says `approval_required`, the approval is a Manager's (or the Owner's), in-app.
 

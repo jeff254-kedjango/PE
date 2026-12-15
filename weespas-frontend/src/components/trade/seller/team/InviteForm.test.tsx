@@ -216,3 +216,63 @@ describe("InviteForm — every backend refusal, in plain words", () => {
     );
   });
 });
+
+// OD-30 (decided by the Project Owner, 2026-12-08): a Manager invites Staff within the scope of its Manager role.
+// What the form OFFERS follows the backend's introspection; the backend refuses anything else, whatever is sent.
+describe("InviteForm — a Manager (OD-30)", () => {
+  function renderManagerForm(wholeBusiness: boolean) {
+    return renderTeam(
+      <InviteForm session={SESSION} businessId={BUSINESS} shops={SHOPS} profiles={PROFILES}
+        canAppointManager={false} wholeBusiness={wholeBusiness} />,
+    );
+  }
+
+  it("offers no Manager role: a Manager is appointed by the Owner only", () => {
+    renderManagerForm(true);
+    expect(screen.queryByRole("radio", { name: /Manager/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId("invite-staff-only")).toHaveTextContent(
+      "A Manager is appointed and removed by the business Owner only.",
+    );
+    expect(screen.getByLabelText("Duty profile")).toBeInTheDocument();
+  });
+
+  it("a shop-scoped Manager is offered its shop only — no whole-business scope — and the shop is what is sent", async () => {
+    renderManagerForm(false);
+    const scope = screen.getByLabelText("Scope") as HTMLSelectElement;
+    expect(Array.from(scope.options).map((o) => o.textContent)).toEqual(["Shop: Mama Mboga Kiambu"]);
+    fillStaff();
+    submit();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate).toHaveBeenCalledWith(SESSION, BUSINESS, {
+      invitee_user_uuid: "user-9", role: "staff", duty_profile: "cashier", shop_id: SHOP,
+    });
+  });
+
+  it("a business-wide Manager may choose the whole business or a shop; the role sent is always staff", async () => {
+    renderManagerForm(true);
+    const scope = screen.getByLabelText("Scope") as HTMLSelectElement;
+    expect(Array.from(scope.options).map((o) => o.textContent)).toEqual(["Whole business", "Shop: Mama Mboga Kiambu"]);
+    fillStaff();
+    submit();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate).toHaveBeenCalledWith(SESSION, BUSINESS, {
+      invitee_user_uuid: "user-9", role: "staff", duty_profile: "cashier",
+    });
+  });
+
+  it.each([
+    [403, "outside-scope", /outside the shop or business your Manager role covers/],
+    [403, "grant-beyond-authority", /beyond your own authority/],
+    [403, "permission-denied", /Your role does not allow this/],
+  ])("shows the backend’s refusal (%i %s) even though the form was offered", async (status, code, text) => {
+    mockCreate.mockRejectedValue(refusal(status, code));
+    renderManagerForm(false);
+    fillStaff();
+    submit();
+    const alert = await screen.findByTestId("team-refusal");
+    expect(alert).toHaveAttribute("data-code", code);
+    expect(alert).toHaveTextContent("Not invited.");
+    expect(alert).toHaveTextContent(text);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+});

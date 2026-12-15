@@ -14,6 +14,13 @@
 > route under a test-only grid); **proposed policy awaiting the Owner** (the generated grid proposal — a proposal, not
 > "the grid", loaded by nothing); **unresolved Owner decisions** (OD-29; the details of OD-30 — §6). The safe minimum
 > is an engineering default in force until the Owner decides; it is not a policy the Owner approved.
+> **Reconciliation 2026-12-15 — OD-29 and OD-30 are DECIDED (Project Owner, 8 December 2026); not reopened.** The
+> decision, what was built for it on 2026-12-15 (a Manager manages the Staff of its own scope; deactivation of a
+> Staff membership; the database policies), what it leaves on the recorded safe minimum, and the one item that is
+> still the Owner's — the per-operation content of each duty profile — are **§8**. Where §1 – §7 say "OD-29 / OD-30
+> open", "awaiting the Owner", "only the Owner invites and removes" or "a Manager manages no Staff", they are the
+> state of 2026-12-06 / 07, kept as history; §8 supersedes them on those points and lists each one. Still an
+> engineering record: implemented and tested, **not accepted by the Project Owner**.
 
 ## 1. The rules (established — not re-decided here)
 
@@ -251,6 +258,12 @@ those of 2026-12-06, with nos. 4 and 5 clarified.)*
 | 11 | A member cannot leave by themselves; only the Owner ends a membership | not specified | a route + one policy |
 | 12 | Invitation lifetime 72 h (1 … 720 h); approval lifetime 30 min | engineering bounds | `MEMBERSHIP_INVITATION_TTL_HOURS`, `MEMBERSHIP_INVITATION_MAX_TTL_HOURS`, `APPROVAL_TTL_MINUTES` |
 
+*Reconciliation 2026-12-15.* The table above is the state of 2026-12-06 / 07 and is kept as written. The Owner's
+decision of 2026-12-08 **closes rows 4 and 5** (a Manager manages the Staff of its scope; a Manager never appoints a
+Manager) and **settles the model of rows 1 – 3** (predefined approved duty profiles, default deny) while leaving their
+content — which operation a profile holds, which need approval, whether a Manager cell is restricted — the Owner's.
+Rows 6 – 12 are not addressed by the decision and stay as they are. Row by row: §8.4.
+
 ## 7. Known limits (carried forward)
 
 1. **Members cannot yet operate the M7 routes.** Catalogue, stock, promotions, orders, inquiries and the viewing
@@ -270,3 +283,193 @@ those of 2026-12-06, with nos. 4 and 5 clarified.)*
 5. **Public fields beyond the §14.2 list** existed before WP-C8 and were not removed (a customer-facing change):
    enumerated in `tests/test_public_discovery_fields.py` `BEYOND_14_2` and in the acceptance record.
 6. **`service_purpose_records` grows** with every cross-shop operation; no retention is set (OD-24).
+
+## 8. Reconciliation 2026-12-15 — OD-29 and OD-30 as decided by the Project Owner (8 December 2026)
+
+Engineering record of the M9 / WP-C9 completion work of 2026-12-15. The decisions are the Owner's and are recorded
+in the owner-decision register (update of 2026-12-15); this section records **what the code now does about them**,
+what it deliberately does not do, and what is still the Owner's. Nothing here is an Owner acceptance.
+
+### 8.1 The decisions (as communicated; not reopened, not extended)
+
+**OD-29 — Staff duty-profile permissions.** Predefined, Owner-approved Staff duty profiles. Default deny. Staff
+receive only the approved permissions assigned to their duty profile. Managers may assign only approved duty profiles
+within their authorised business or shop scope. Staff cannot grant themselves permissions or assign permissions to
+other Staff. No permission may be invented merely because it is useful to an operation.
+
+**OD-30 — Manager governance.** The Owner has exclusive authority to appoint and remove Managers. Managers can
+invite, deactivate, remove and assign approved duty profiles to Staff within their authorised scope. Managers cannot
+appoint or remove other Managers. Managers cannot grant authority beyond their own permissions and assigned scope.
+
+**The limit that came with them.** "The implementation must still preserve the exact scope and contents of approved
+duty profiles. If the detailed permission allocation for a particular operation is not evidenced by the
+Owner-approved record, do not invent it."
+
+### 8.2 The one item that is still the Owner's: what each duty profile contains
+
+The repository was searched for an Owner-approved record of **which operations each duty profile holds**
+(`docs/`, `commerce/`, `ops/`, `dev/`, `deploy/`, the decision register, the plan, the ADRs; the words "duty
+profile", "bundle", "grid", the six profile names, `approval_reference`, `COMMERCE_PERMISSION_GRID_FILE`). **None
+exists.** The only artefact is the generated [permission-grid-proposal.md](permission-grid-proposal.md) / `.json`:
+written by engineering, marked NOT POLICY, carrying no approval reference, refused by the grid loader. Therefore:
+
+- `PROFILE_BUNDLES` stays **empty** for all six profiles in production — the decision's own default deny. A Staff
+  member holds the member basics (own authority, own approval requests) and no operation, whatever its profile;
+- the proposal stays a proposal. It was regenerated (its wording now says the model is decided and the content is
+  what is asked), not promoted; `validate_grid` still refuses it; no grid file is configured;
+- no permission was invented for an operation. The three keys added on 2026-12-15 (`staff.member.deactivate`,
+  `staff.staff.deactivate`, `staff.staff.reactivate`) and the new kind `staff_management` name acts the decision itself
+  lists ("invite, deactivate, remove and assign"), they are held by the Owner and a Manager only, and no duty
+  profile can ever hold them (they are outside what a grid may change);
+- no real Staff membership, invitation or account was created anywhere. Tests use synthetic fixtures in disposable
+  databases.
+
+**Requested of the Owner:** approve, change or replace the per-profile content (the cells of the proposal), with an
+approval reference. It is applied by configuration (`COMMERCE_PERMISSION_GRID_FILE`), without a release.
+
+### 8.3 What is implemented (2026-12-15)
+
+**Permission model** (`commerce/core/permissions.py`). A new, fixed kind `staff_management`: Owner allowed, Manager
+allowed, Staff denied; no grid can change it. In it: `staff.member.read`, `staff.invitation.read`,
+`staff.invitation.create`, `staff.invitation.revoke`, `staff.member.remove`, `staff.member.deactivate`,
+`staff.staff.assign`, `staff.staff.remove`, `staff.staff.deactivate`, `staff.staff.reactivate`. Still `governance`
+(the Owner alone): `staff.manager.appoint`, `staff.manager.remove`, `staff.audit.read`, the business record and the
+consents. The outcome says only *that* a Manager may manage Staff; *which* Staff is the next paragraph.
+
+**Scope** (`commerce/services/memberships.py` `_governs`; the same rule in the database, below). A Manager governs a
+member or an invitation only if (1) it is **Staff**, (2) it lies inside the scope of one of the Manager's own
+Manager memberships in force — the whole business for a business-wide membership; for a shop membership **that shop
+only** (not another shop, not a business-wide Staff member), and (3) it is not the Manager itself. The Owner governs
+every member of its business. Staff govern nobody. A Manager's attempt outside the rule is refused and attributed:
+a Manager invitation → 403 `permission-denied`; an invitation outside its scope → 403 `outside-scope`; a member or
+invitation it does not govern (another shop's Staff, any Manager, itself, another business's) → the uniform
+404 `not-found` (the decision log records it with the reason `outside-scope`); beyond its own authority → 403
+`grant-beyond-authority`.
+
+**Assigning a duty profile** is done as the model already did it: by the invitation, which names one of the six
+predefined profiles (anything else: 422 `duty-profile-required`; a database CHECK refuses it for every writer), and
+is accepted by the invited person. Changing a member's profile remains "remove, then invite" (history is never
+edited) — for a Manager as for the Owner.
+
+**Deactivation.** The membership model had only an end date and a revocation — both final. "Deactivate" is built as
+a **reversible suspension of a Staff membership**: three columns on `memberships` (`suspended_by`, `suspended_at`,
+`suspension_reason`). While set, the membership is not in force — the person is refused on the **next request**
+(API) and the **next statement** (database), exactly as after a removal, with the Weespas session still valid.
+Reactivation clears the three columns: the membership is in force again *exactly as it was granted* (same person,
+shop, duty profile, end date, grantor) — nothing is granted anew, so nothing can be widened. The row carries the
+current deactivation; the history of every deactivation and reactivation is in the append-only decision log
+(`staff.staff.deactivate`, `staff.staff.reactivate`: who, when, which membership). A deactivated membership keeps its
+place: the person cannot be invited "around" it into the same scope (409 `membership-exists`). It can be removed.
+Only Staff are deactivated: a Manager is appointed and removed by the Owner (409 `deactivation-staff-only`).
+*Why this and not a revocation with a label:* a revocation cannot be undone, so "deactivate" would have been
+"remove" under another name, and a reinstatement would have needed a new invitation and a new acceptance.
+
+**API** (additions to §4; everything else there is unchanged):
+
+| Method, path | Who | Request → response | Errors |
+|---|---|---|---|
+| `POST /businesses/{business_id}/invitations` | Owner; **a Manager: `role: "staff"` within its scope** | as §4.2 | + 403 `permission-denied` (a Manager inviting a Manager), 403 `outside-scope`, 403 `grant-beyond-authority` |
+| `GET /businesses/{business_id}/invitations?state=` | Owner; **a Manager: the Staff invitations of its scope** | as §4.2 | — |
+| `POST /businesses/{business_id}/invitations/{invitation_id}/revoke` | Owner; **a Manager: a Staff invitation of its scope** | as §4.2 | + 404 for a Manager outside its scope |
+| `GET /businesses/{business_id}/members?include_ended=` | Owner; **a Manager: the Staff of its scope** (no Owner row, no Manager) | as §4.3; deactivated members are listed | — |
+| `POST /businesses/{business_id}/members/{membership_id}/revoke` | Owner; **a Manager: a Staff member of its scope** | as §4.3 | + 404 for a Manager outside its scope / on a Manager / on itself |
+| `POST /businesses/{business_id}/members/{membership_id}/deactivate` *(new)* | Owner; a Manager within its scope | `{reason?}` → `MemberOut` | 404; 409 `deactivation-staff-only`, `membership-deactivated`, `membership-not-active` |
+| `POST /businesses/{business_id}/members/{membership_id}/reactivate` *(new)* | Owner; a Manager within its scope | → `MemberOut` | 404; 403 `grant-beyond-authority`; 409 `membership-not-deactivated`, `membership-not-active` |
+
+`MemberOut` gains `state: "deactivated"` and `deactivated_by`, `deactivated_at`, `deactivation_reason`. The decision
+log (`GET …/permission-decisions`) stays the Owner's.
+
+**Database** (`commerce/core/rls_governance.py`; installed by `rls.install`; supersedes the rows of §5.1 for
+`memberships` and `membership_invitations`):
+
+| Table | SELECT | INSERT | UPDATE |
+|---|---|---|---|
+| `memberships` | the member — its own rows, **unless deactivated**; the Owner; a Manager: the **Staff** rows of its scope | unchanged (the invited person) + guard: **the inviter still holds the authority to grant it** | the Owner: revoke any member, deactivate / reactivate Staff; a Manager (`pe_manager_staff_update`): the same for the Staff of its scope, never itself. Guard: what was granted never changes; only Staff are deactivated; who does it is the verified principal |
+| `membership_invitations` | the invited person; the Owner; a Manager: the **Staff** invitations of its scope | the Owner; a Manager (`pe_manager_staff_insert`): `role = 'staff'`, as itself, within its scope | the Owner; a Manager (`pe_manager_staff_revoke`): revoke a Staff invitation of its scope; the invited person |
+
+- **"Its scope" is `commerce_manager_scopes`**: the (business, shop | whole business) of the verified principal's
+  own Manager memberships in force. An owner-owned view, because a policy of `memberships` cannot itself read
+  `memberships` (PostgreSQL refuses the recursion). It follows the existing pattern of `rls.VIEWS`; it returns only
+  the caller's own scopes (rows the caller reads anyway), sits behind a security barrier, and is not updatable.
+  **No `SECURITY DEFINER` function was added.**
+- **`commerce_acceptable_invitations`** (same kind of view): the principal's own pending invitations whose inviter
+  still holds the authority to grant them — the business Owner, or, for Staff only, a Manager in force covering the
+  scope. The `memberships` guard requires it at acceptance. So at the database: a Manager role is never accepted on
+  a Manager's offer, and an offer of a Manager who was removed, or whose membership ended, grants nothing.
+- **A deactivated membership is hidden from its own holder.** Every policy and guard that derives authority from
+  "a membership of the principal" — here, in `rls_operations.py` (the shop's operators), and in any later package —
+  therefore finds none on the next statement. Fail-closed at the source, not predicate by predicate.
+- Schema: three NULLable columns and one CHECK on `memberships` (`GOVERNANCE_ADDITIVE_DDL`, run by
+  `create_tables`); additive, idempotent, no existing row changes. Policies, guard and views are (re)installed by
+  the same migration run. No role, grant, guard registration or table was added.
+
+**Scoped repository layer** (`commerce/core/tenancy.py`): the ORM criteria of `Membership` and
+`MembershipInvitation` mirror the two SELECT policies (a Manager: Staff of its scope; a deactivated membership
+hidden from its holder).
+
+**Seller console** (`weespas-frontend`, the team screens): the members list offers Deactivate / Reactivate on Staff
+rows where the backend's introspection allows `staff.member.deactivate`; the invite form offers a Manager only where
+it allows `staff.manager.appoint`, and a shop-scoped Manager only its own shop. Presentation only — every request is
+authorised again by the backend.
+
+### 8.4 The safe-minimum table of §6, row by row
+
+| # of §6 | Status after the decision | What is in force now |
+|---|---|---|
+| 1 | **Model decided (OD-29); content still the Owner's** | every bundle empty (default deny) until the per-profile content is approved (§8.2) |
+| 2 | Not addressed by the decision — still the Owner's (part of the per-operation content) | no operation is approval-required |
+| 3 | Not addressed — still the Owner's (part of the per-operation content) | a Manager holds every *operation* permission within its scope, and — new — manages Staff within its scope |
+| 4 | **Closed by OD-30** | a Manager invites, assigns an approved profile to, deactivates, reactivates and removes Staff within its scope (§8.3) |
+| 5 | **Closed by OD-30: no** | a Manager cannot appoint or remove a Manager — API and database |
+| 6 | Not addressed — still the Owner's | one Manager in force per scope (unchanged) |
+| 7 | Not addressed — still the Owner's | replacement is "remove, then invite"; no notice, no hand-over (unchanged) |
+| 8 | Not addressed — still the Owner's ("what happens to grants after a removal") | **safe minimum, extended to what a Manager can now grant:** a removed Manager's unused approvals are voided (as before) and its unanswered Staff invitations are withdrawn; used approvals stand, and **Staff memberships already accepted stand** (the Owner sees who granted each and can remove them) |
+| 9 | Not addressed | unchanged — the Owner-designated reviewer |
+| 10 | Not addressed | unchanged — in-app approval, no PIN |
+| 11 | Not addressed | unchanged — a member cannot leave by themselves; only the Owner, or (Staff, in scope) a Manager, ends a membership |
+| 12 | Engineering bounds | unchanged |
+
+### 8.5 Engineering choices made inside the decision (open to review; none is an Owner rule)
+
+1. **Reactivation.** The decision names "deactivate"; its reversal is done by whoever may deactivate (the Owner; a
+   Manager within its scope), restores exactly what was granted, and is refused if the membership would now exceed
+   the reactivator's own authority.
+2. **Withdrawing a pending Staff invitation** within its scope is allowed to a Manager (it takes back an offer not
+   yet accepted; it grants nothing). The decision's list is "invite, deactivate, remove and assign".
+3. **A Manager reads** the Staff memberships and Staff invitations of its scope (it could not manage them otherwise)
+   — not the Managers, not the business record, not the decision log.
+4. **A Manager never acts on its own membership**, including a Staff membership the same person may hold.
+5. **Only Staff are deactivated** — by the Owner too. Whether the Owner should be able to suspend a Manager without
+   removing it is not in the decision and was not built.
+6. **Out-of-scope answers** are 404 for a member or invitation (the API never confirms that another shop's record
+   exists) and 403 `outside-scope` for an invitation the Manager itself describes.
+
+### 8.6 Known limits (added to §7)
+
+7. **SQLite (development / tests) has no acceptance check on the inviter's authority** — the views are PostgreSQL's.
+   The service withdraws a removed Manager's unanswered invitations on both engines; an invitation of a Manager
+   whose membership *reached its end date* stays acceptable on SQLite until its own expiry. PostgreSQL refuses it.
+8. **A deactivated person does not see its deactivated membership** (by design, §8.3): `GET /me/memberships` simply
+   no longer lists it. Telling the person why is a notification matter (WP-C10's outbox / WP-C12), not built here.
+9. **The business name on a Manager's invitation** is the trading-name snapshot of the Manager's own invitation (a
+   Manager does not read the business record): if the Owner renamed the business since, the older name is shown.
+10. **`rls_operations.py` was not edited**: its in-force predicate does not name `suspended_at`; it is protected by
+    the hidden row (§8.3) and proven by `test_staff_management_postgres.py` (a deactivated Staff member reads no
+    basket of its shop on the next statement).
+
+### 8.7 Upgrade of a real database (the Owner's step — not performed by engineering)
+
+The real `commerce` database was **not touched**. The change reaches it through the existing path, in the existing
+order: stop the Commerce service → `python -m PE.commerce.scripts.db_migrate apply` with the migration credential
+(runs `create_tables`: the three columns and the CHECK, then the views, guards and policies) →
+`python -m PE.ops.db provision --service commerce` is **not** needed (no role or extension changed) — `db_migrate`
+re-applies the grants, which covers the two new views → `python -m PE.commerce.scripts.db_migrate status` must
+report no finding → start the release. It is additive and idempotent; no row is rewritten; every existing
+membership is "not deactivated". **Roll-back:** if the release is rolled back, run that release's
+`db_migrate apply` as well — it reinstalls that release's policies and guard; the three columns and the CHECK
+remain, unused. (Any membership deactivated meanwhile would be in force again under the older code, which does not
+know the columns: remove or reactivate such members first.) Proven on disposable databases only
+(`test_staff_management_migration.py`: an upgrade from `10b4fa9` on SQLite and PostgreSQL); the roll-back itself was
+not exercised.
+
+Evidence: [wp-c9-acceptance-record.md](wp-c9-acceptance-record.md) §7.

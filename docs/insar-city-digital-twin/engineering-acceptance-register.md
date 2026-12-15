@@ -688,6 +688,43 @@ Owner.
 "DATA-BLOCKED" qualifies NOT VERIFIED here (the status table above has no such value of its own): the acceptance is
 not established **because** the observation it needs does not exist — not because a check failed.
 
+### 11.2 M9 completion and M10 — rows added 2026-12-15
+
+Tree: `10b4fa9` + the uncommitted M9 / M10 work of 2026-12-15. Evidence root (outside the checkout):
+`~/.local/share/pe-evidence/2026-12-15-m9-m10/` (`m9-landslide/`, `m10-infrastructure/`, `wp-c9/`, `wp-c10/`,
+`coordinator/`). Engineering results — not an acceptance by the Project Owner. "NOT RUN — planned" for CW-C9 and
+CW-C10 in the table of §11 is the record of 2026-12-04. Every PostgreSQL result is on a disposable cluster; the
+standing databases were read (twin only, SELECT) and never written. Each workstream ran its own targeted files while
+the others were still editing the tree, so a targeted PASS below is a pass of those files at that moment — the
+complete-suite rows say what was and was not confirmed on the final tree.
+
+| ID | Requirement | Evidence | Result | Status |
+|---|---|---|---|---|
+| SUITE-COMMERCE-SQLITE | Complete Commerce suite on the final tree, SQLite pass (`ci/test-backend.sh commerce`) | `coordinator/commerce-sqlite-full.junit.xml`, `coordinator/suite-commerce.log` | 1 992 / 1 992, 0 failed, 0 errors, 0 skipped | **PASS** |
+| SUITE-COMMERCE-PG | The same, PostgreSQL pass as `commerce_app` | `coordinator/commerce-postgres-INCOMPLETE-stopped-at-82pct.log` | reached 82 % with no failure, then the run was stopped by the host for lack of memory; no JUnit report | **NOT RUN** (incomplete) |
+| SUITE-WEESPAS, SUITE-WEESPAS-PG, SUITE-TWIN | Complete Weespas, Weespas-PostgreSQL and Twin suites on the final tree | — | not started: the host ran out of memory (7.8 GB, swap exhausted) and the run was not restarted | **NOT RUN** |
+| SUITE-MOBILITY | Complete Mobility suite (code unchanged since `10b4fa9`) | `coordinator/suite-mobility/mobility.junit.xml` | 37 / 37 | **PASS** |
+| SUITE-INSAR | Complete InSAR backend suite (code unchanged since `10b4fa9`) | `coordinator/suite-insar/insar.junit.xml` | 775 / 776; `test_session_revocation.py::test_an_unreachable_or_slow_authority_is_503_within_the_bound` failed, a time-bound test, on a host at load ≈ 20 (the suite took 1 812 s against 593 s the day before, when it passed 776 / 776 on the identical tree) | first complete run **FAIL** (1 time-bound test, host at load ≈ 20); the complete suite was repeated on the quiet host: **776 / 776 PASS** in 517 s (`coordinator/insar-session-revocation-rerun/insar.junit.xml`) |
+| SUITE-FLOORS | `ci/baselines/test-floors.json` raised for the added tests | — | not raised: floors are raised only from complete passing runs | **NOT RUN** |
+| M9-LS-RUN | Core M9: the record run verified against disk (integrity, inputs, coverage, CRS, resolution, NoData, reproducibility) | `m9-landslide/20-…`, `21-…` | 36 files re-hashed; 9 / 9 inputs; 3 / 3 counties, 15 COGs; 38 / 38 files identical in three stored reproductions; 45 / 45 partial recomputations bit-identical; not re-run in full | **PASS** (real source data, read-only) |
+| M9-LS-SW | Landslide processing, ingestion and API software tests | `m9-landslide/30-…`, `41-…`, `42-…`, `43-…`, `45-…` | `dev/landslide` 62 / 62; twin ingestion 104 and API 12, each passing across two runs (the M10 migration was changing underneath); real bundle ingested twice on a disposable database, second ingest a no-op | **PASS WITH LIMITATIONS** — no single clean run on the final tree (see SUITE-TWIN) |
+| M9-LS-REG | The run is registered in the standing twin database with coverage `processed_awaiting_qc` | `m9-landslide/10-…`, `11-…` (read-only) | schema 25, guards present; 0 landslide products, coverage records, generations; no county geography | **NOT RUN** — nothing registered; the Owner's step |
+| M9-LS-AUC | ROC AUC ≥ 0.75 (provisional, 05 §6.7) against an independent inventory | none exists | no inventory on the host; harness fail-closed for formal results | **NOT VERIFIED — DATA-BLOCKED** |
+| CW-C9-1 … -4 | AC-C9-1 … AC-C9-4 | `wp-c9/05-…`, `06-…`, `07-…` | pass on SQLite, PostgreSQL as `commerce_app`, and real roles under real concurrency | **PASS** |
+| CW-C9-5 | AC-C9-5 permission matrix | `wp-c9/05-…`, `06-…` | Staff refused all 39 M9 operations in production; "allowed with the permission" only under a test grid | **PASS WITH LIMITATIONS** — duty-profile content not approved (OD-29 remainder) |
+| CW-C9-6 | AC-C9-6 no private field public | same | M9 responses clean; pre-existing public fields outside 15 §14.2 unchanged | **PASS WITH LIMITATIONS** (CW-C8-3 unchanged) |
+| CW-C9-OD30 | Manager governance as decided (OD-30) at API, engine and database; Staff restrictions (OD-29); upgrade path | `wp-c9/01-…` – `04-…` | 175 + 175 API tests; 160 direct-SQL tests as real roles; 12 upgrade tests | **PASS** (disposable PostgreSQL, SQLite); not applied to the standing database |
+| CW-C9-UI | Seller-console and customer journeys against the real contract | `wp-c9/frontend-…` | 1 042 unit tests (mocked), typecheck, 67 / 67 client request sites resolve to routes | **PASS WITH LIMITATIONS** — browser journeys NOT RUN |
+| M10-INF-SW | Core M10: contract, ingestion, database enforcement, access matrix, API, upgrade 25 → 26 | `m10-infrastructure/06-…`, `09-…`, `10-…` | 119 / 119 new tests; pins re-run 20 / 20 after correction | **PASS** (software; synthetic fixtures on disposable PostgreSQL) |
+| M10-INF-SENS | 100 % sensitivity-class assignment | same | enforced by constraint for every registered asset; no real asset registered | **PASS** for the mechanism; no real data to measure |
+| M10-INF-POS | Positional accuracy (05 §6.8) | none | no independent reference sample | **NOT VERIFIED** |
+| M10-INF-COMP, -FRESH | Attribute completeness on real data; freshness | none | no real dataset; no freshness target defined | **NOT RUN**; **NOT VERIFIED** |
+| M10-INF-DATA | Roads, bridges, dams, utilities, facilities registered from authorised sources | 03 §G.1 | none acquired; agreements and licences outstanding (R-01) | **BLOCKED** — external |
+| M10-INF-PERF | Bounded spatial reads | `m10-infrastructure/06-performance-30000.json` | 30 000 synthetic records: medians 2.6 – 28.8 ms for public reads, 150 ms for an audited C4 page | synthetic-workload evidence only |
+| M10-INF-UI | Frontend integration | — | not built | **NOT RUN** |
+| CW-C10-1 … -7 | AC-C10-1 … AC-C10-7 | `wp-c10/`; 15 §8.1 | -1, -2, -5, -7 PASS; -3 PASS for the engine only; -4 PASS WITH LIMITATIONS; -6 PASS for the consumable set | see 15 §8.1 — engineering, decisions OD-31 … OD-34 open |
+| M10-SCHEMA | Twin `0026` and the Commerce M9 / M10 schema applied to the standing databases | — | prepared and proven on disposable clusters, including upgrades from the baseline | **NOT RUN** — the Owner's approval |
+
 ## 12. M7 integrated hardening (2026-12-05; tree `3a43f04` + uncommitted changes) — current verification
 
 Engineering verification only: **nothing here is an Owner acceptance**, and no Owner decision was taken. Everything

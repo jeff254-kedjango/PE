@@ -23,6 +23,10 @@ from PE.commerce.models.operations import (  # noqa: F401
     Basket, BasketLine, CatalogueEvent, InventoryLedger, ListingVariant, Offer, ShopHoursException,
     ShopOpeningHours, ShopOrder, ShopOrderEvent, ShopOrderLine, ShopSettings, StockTransfer, Supplier, SupplierPrice,
 )
+from PE.commerce.models.finance import (  # noqa: F401
+    FinancialDelegation, FinancialDelegationRevocation, FinancialRecord, ReceiptDeliveryAttempt, ReceiptOutbox,
+    ReceiptStatutoryReference, ShopReceipt,
+)
 
 __all__ = [
     "Seller",

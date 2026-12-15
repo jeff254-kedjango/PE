@@ -176,7 +176,12 @@ def test_the_governance_schema_arrives_additively_with_no_data_loss(pre_c8):
     # release's create_tables() also installs (models/operations.py); nothing else, nothing gone
     from PE.commerce.models import operations as _ops
     m9 = {m.__tablename__ for m in vars(_ops).values() if isinstance(m, type) and hasattr(m, "__tablename__")}
-    assert set(after) - set(before) == set(GOVERNANCE) | m9
+    # … and — since M10 / WP-C10 — the seven financial tables (models/finance.py): new tables only, no column of an
+    # existing table (pin extended; their own upgrade proof: tests/test_financial_records_append_only_postgres.py)
+    from PE.commerce.models import finance as _fin
+    m10 = {m.__tablename__ for m in vars(_fin).values() if isinstance(m, type) and hasattr(m, "__tablename__")}
+    assert len(m10) == 7
+    assert set(after) - set(before) == set(GOVERNANCE) | m9 | m10
     # M9 (retained) also ADDS columns to existing tables (core/rls_operations.py OPERATIONS_ADDITIVE_DDL — e.g.
     # listings.catalogue_status DEFAULT 'published'). The rule stays exact: every column and every value of the
     # previous release survives unchanged, and the only new columns are the ones that DDL declares.

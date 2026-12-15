@@ -10,16 +10,24 @@ The rules this module keeps (the same boundary the database keeps: core/rls_gove
     answer. No header, body field or setting carries a trusted scope.
   * **The Owner is the business owner** (``businesses.owner_user_uuid``) — not a membership row, and never the owner
     of a building.
-  * **The Owner appoints, replaces and removes the Manager** and assigns Staff with a duty profile — by INVITATION:
-    a membership exists only when the invited person, signed in as the Weespas subject the invitation names,
-    accepts. There is no invitation token; knowing an invitation's id gives nobody else anything.
+  * **The Owner — and only the Owner — appoints and removes a Manager** (OD-30, decided 2026-12-08) and may assign
+    Staff with a duty profile — by INVITATION: a membership exists only when the invited person, signed in as the
+    Weespas subject the invitation names, accepts. There is no invitation token; knowing an invitation's id gives
+    nobody else anything.
+  * **A Manager manages the STAFF of its own scope, and nothing else** (OD-30): it invites a Staff member with one
+    of the predefined approved duty profiles (OD-29), deactivates, reactivates and removes Staff — for the whole
+    business when its membership is business-wide, for its ONE shop otherwise (not another shop, not business-wide
+    Staff). Never a Manager, never itself, never outside that scope (``_governs``). **Staff grant nothing.**
   * **Nobody grants beyond their own authority** (``grant_within_authority``): the granter must itself be allowed
     everything the granted role and duty profile would be.
-  * **History.** A membership is never deleted or edited; it is revoked once, with who, when and why.
+  * **History.** A membership is never deleted and what was granted is never edited; it is revoked once, with who,
+    when and why. A Staff membership may be DEACTIVATED (who, when, why) and reactivated exactly as it was: while
+    deactivated it is not in force — the person is refused on the next request, as after a removal.
 
-Safe minimum, awaiting OD-30 (the detailed governance rules are open — docs/commerce/shop-governance.md §6):
-only the Owner invites and removes (a Manager manages no Staff yet); one Manager in force per scope; a replacement
-is "remove, then invite"; the unused approvals of a removed Manager are voided.
+Not addressed by the Owner's decision and kept on their safe minimum (docs/commerce/shop-governance.md §6): one
+Manager in force per scope; a replacement is "remove, then invite" (no notice, no hand-over); when a Manager is
+removed its unused approvals are voided and its unanswered Staff invitations are withdrawn, while the Staff
+memberships already accepted stand.
 """
 from __future__ import annotations
 
@@ -38,13 +46,13 @@ from PE.commerce.core.database import utcnow
 from PE.commerce.core.tenancy import ScopeError, validate_principal
 from PE.commerce.models.business import Business
 from PE.commerce.models.governance import (
-    APPROVAL_APPROVED, APPROVAL_VOIDED, EFFECT_PERFORMED, INVITATION_ACCEPTED, INVITATION_DECLINED,
+    APPROVAL_APPROVED, APPROVAL_VOIDED, EFFECT_PERFORMED, EFFECT_REFUSED, INVITATION_ACCEPTED, INVITATION_DECLINED,
     INVITATION_PENDING, INVITATION_REVOKED, REASON_MAX, Membership, MembershipInvitation, PermissionApproval,
     PermissionDecision,
 )
 from PE.commerce.models.seller import Shop
 
-STATE_ACTIVE, STATE_EXPIRED, STATE_REVOKED = "active", "expired", "revoked"
+STATE_ACTIVE, STATE_EXPIRED, STATE_REVOKED, STATE_DEACTIVATED = "active", "expired", "revoked", "deactivated"
 
 
 class GovernanceError(Exception):
@@ -81,17 +89,23 @@ def _aware(value: Optional[datetime]) -> Optional[datetime]:
 def in_force(membership: Membership, now: Optional[datetime] = None) -> bool:
     now = now or utcnow()
     ends = _aware(membership.ends_at)
-    return membership.revoked_at is None and (ends is None or ends > now)
+    return (membership.revoked_at is None and membership.suspended_at is None
+            and (ends is None or ends > now))
 
 
 def membership_state(membership: Membership, now: Optional[datetime] = None) -> str:
     if membership.revoked_at is not None:
         return STATE_REVOKED
-    return STATE_ACTIVE if in_force(membership, now) else STATE_EXPIRED
+    ends = _aware(membership.ends_at)
+    if ends is not None and ends <= (now or utcnow()):
+        return STATE_EXPIRED
+    return STATE_DEACTIVATED if membership.suspended_at is not None else STATE_ACTIVE
 
 
 def _active(query, now: datetime):
-    return query.filter(Membership.revoked_at.is_(None), or_(Membership.ends_at.is_(None), Membership.ends_at > now))
+    """In force: not revoked, not deactivated, not past its end."""
+    return query.filter(Membership.revoked_at.is_(None), Membership.suspended_at.is_(None),
+                        or_(Membership.ends_at.is_(None), Membership.ends_at > now))
 
 
 def _strongest(rows: list[Membership], shop_id: Optional[str]) -> Optional[Membership]:
@@ -204,6 +218,56 @@ def _require(authority: Authority, permission: str) -> None:
         raise GovernanceError(403, "permission-denied")
 
 
+# ----------------------------- who governs whom (OD-30, decided 2026-12-08) -----------------------------
+OUTSIDE_SCOPE = "outside-scope"
+
+
+def _refused(db: Session, authority: Authority, permission: str, operation_ref: str, reason: str, *,
+             status: int = 403, code: Optional[str] = None, shop_id: Optional[str] = None,
+             detail: Optional[dict] = None) -> GovernanceError:
+    """A governance action was refused: nothing of it is kept (rollback), the refusal itself is attributed and
+    committed at once, and the error is built. ``code`` is what the caller is told (default: ``reason``)."""
+    db.rollback()
+    try:
+        record_decision(db, authority, permission, outcome=perms.DENIED, effect=EFFECT_REFUSED,
+                        operation_ref=operation_ref, reason=reason, shop_id=shop_id, detail=detail)
+        db.commit()
+    except DBAPIError:                                    # the database would not take the row: still refused
+        db.rollback()
+    return GovernanceError(status, code or reason)
+
+
+def _manager_memberships(db: Session, authority: Authority) -> list[Membership]:
+    """The caller's own Manager memberships in force in this business (a person may manage more than one shop)."""
+    return _active(db.query(Membership).filter(
+        Membership.business_id == authority.business_id, Membership.user_uuid == authority.user_uuid,
+        Membership.role == perms.MANAGER), utcnow()).order_by(Membership.granted_at, Membership.id).all()
+
+
+def _governs(db: Session, authority: Authority, *, role: str, shop_id: Optional[str],
+             user_uuid: Optional[str] = None, mine: Optional[list[Membership]] = None) -> Optional[Authority]:
+    """The authority under which the caller governs a member (or an invitation) of ``role`` in the scope
+    ``shop_id`` (None: the whole business) — or None when it does not.
+
+      * the Owner governs every member of its business;
+      * a Manager governs STAFF only, only inside the scope of one of its own Manager memberships in force — the
+        whole business for a business-wide membership, its ONE shop otherwise (so a shop-scoped Manager reaches
+        neither another shop nor a business-wide Staff member) — and never itself;
+      * Staff govern nobody.
+
+    The returned authority names the Manager membership that covers the scope: it is what the attribution row
+    carries, and what the database policy of that row requires."""
+    if authority.role == perms.OWNER:
+        return authority
+    if role != perms.STAFF or (user_uuid is not None and user_uuid == authority.user_uuid):
+        return None
+    for m in (_manager_memberships(db, authority) if mine is None else mine):
+        if m.shop_id is None or m.shop_id == shop_id:
+            return Authority(authority.user_uuid, authority.business_id, authority.shop_id, perms.MANAGER, None,
+                             str(m.id), m.shop_id)
+    return None
+
+
 # ----------------------------- invitations -----------------------------
 
 def _clean_reason(reason: Optional[str]) -> Optional[str]:
@@ -217,24 +281,45 @@ def invite(db: Session, authority: Authority, *, invitee_user_uuid: str, role: s
            duty_profile: Optional[str] = None, shop_id: Optional[str] = None,
            expires_in_hours: Optional[int] = None, membership_ends_at: Optional[datetime] = None,
            operation_ref: str = "invite") -> MembershipInvitation:
-    """The Owner offers ONE named Weespas person a Manager or Staff role — for the whole business or one shop."""
+    """ONE named Weespas person is offered a role — for the whole business or one shop. The Owner offers a Manager
+    or a Staff role; a Manager offers a STAFF role with one of the predefined approved duty profiles, inside the
+    scope of its own membership (OD-29 / OD-30). Refusals of a member are attributed."""
     if role not in perms.MEMBERSHIP_ROLES:
         raise GovernanceError(422, "role-invalid")
     if role == perms.STAFF and duty_profile not in perms.DUTY_PROFILES:
-        raise GovernanceError(422, "duty-profile-required")
+        raise GovernanceError(422, "duty-profile-required")       # only a predefined, approved duty profile (OD-29)
     if role == perms.MANAGER and duty_profile is not None:
         raise GovernanceError(422, "duty-profile-not-allowed")
-    _require(authority, "staff.manager.appoint" if role == perms.MANAGER else "staff.staff.assign")
+    permission = "staff.manager.appoint" if role == perms.MANAGER else "staff.staff.assign"
+    if authority.outcome(permission) != perms.ALLOWED:            # a Manager never appoints a Manager; Staff: nothing
+        raise _refused(db, authority, permission, operation_ref, "permission-denied")
+    acting = _governs(db, authority, role=role, shop_id=shop_id)
+    if acting is None:                                            # a Manager outside the scope of its membership
+        raise _refused(db, authority, permission, operation_ref, OUTSIDE_SCOPE)
+    authority = acting
     if not grant_within_authority(authority, role, duty_profile):
-        raise GovernanceError(403, "grant-beyond-authority")
+        raise _refused(db, authority, permission, operation_ref, "grant-beyond-authority", shop_id=shop_id)
     try:
         invitee = validate_principal(invitee_user_uuid)
     except ScopeError:
         raise GovernanceError(422, "invitee-invalid")
-    business = db.query(Business).filter(Business.id == authority.business_id).one_or_none()
-    if business is None:
-        raise GovernanceError(404, "not-found")
-    if invitee == business.owner_user_uuid or invitee == authority.user_uuid:
+    if authority.role == perms.OWNER:
+        business = db.query(Business).filter(Business.id == authority.business_id).one_or_none()
+        if business is None:
+            raise GovernanceError(404, "not-found")
+        owner_uuid, business_name = business.owner_user_uuid, business.trading_name
+    else:
+        # A Manager does not read the business record (it holds the private legal name and registration reference).
+        # What it needs is on its own rows: a Manager is appointed by the Owner alone, so the Owner is who granted
+        # its membership; the business's public trading name is the snapshot on its own invitation.
+        own = db.query(Membership).filter(Membership.id == authority.membership_id,
+                                          Membership.user_uuid == authority.user_uuid).one_or_none()
+        offer = None if own is None else db.query(MembershipInvitation).filter(
+            MembershipInvitation.id == own.invitation_id).one_or_none()
+        if own is None or offer is None:
+            raise GovernanceError(404, "not-found")
+        owner_uuid, business_name = own.granted_by, offer.business_name
+    if invitee == owner_uuid or invitee == authority.user_uuid:
         raise GovernanceError(422, "invitee-is-owner")
     if shop_id is not None and db.query(Shop.id).filter(
             Shop.id == shop_id, Shop.business_id == authority.business_id).first() is None:
@@ -253,6 +338,8 @@ def invite(db: Session, authority: Authority, *, invitee_user_uuid: str, role: s
     # A membership past its end still holds its place in the history indexes until it is closed: close it.
     for stale in db.query(Membership).filter(*scope, Membership.revoked_at.is_(None), Membership.ends_at.isnot(None),
                                              Membership.ends_at <= now).all():
+        if _governs(db, authority, role=stale.role, shop_id=stale.shop_id, user_uuid=stale.user_uuid) is None:
+            continue                                      # not the caller's to close (a Manager: only Staff, not itself)
         stale.revoked_by, stale.revoked_at, stale.revocation_reason = authority.user_uuid, now, "ended (expired)"
     db.flush()
     if db.query(Membership.id).filter(*scope, Membership.user_uuid == invitee,
@@ -275,7 +362,7 @@ def invite(db: Session, authority: Authority, *, invitee_user_uuid: str, role: s
         pending.revocation_reason = "expired"
         db.flush()
     invitation = MembershipInvitation(
-        business_id=authority.business_id, shop_id=shop_id, business_name=business.trading_name,
+        business_id=authority.business_id, shop_id=shop_id, business_name=business_name,
         invitee_user_uuid=invitee, role=role, duty_profile=duty_profile, invited_by=authority.user_uuid,
         created_at=now, expires_at=expires_at, membership_ends_at=ends_at)
     db.add(invitation)
@@ -300,9 +387,12 @@ def invitation_state(invitation: MembershipInvitation, now: Optional[datetime] =
 
 
 def business_invitations(db: Session, authority: Authority, state: Optional[str] = None) -> list[MembershipInvitation]:
+    """The Owner: every invitation of the business. A Manager: the Staff invitations of its scope."""
     rows = db.query(MembershipInvitation).filter(MembershipInvitation.business_id == authority.business_id).order_by(
         MembershipInvitation.created_at.desc(), MembershipInvitation.id).all()
-    return [r for r in rows if state is None or invitation_state(r) == state]
+    mine = [] if authority.role == perms.OWNER else _manager_memberships(db, authority)
+    return [r for r in rows if (state is None or invitation_state(r) == state)
+            and _governs(db, authority, role=r.role, shop_id=r.shop_id, mine=mine) is not None]
 
 
 def my_invitations(db: Session, user_uuid: str, state: Optional[str] = None) -> list[MembershipInvitation]:
@@ -365,12 +455,17 @@ def decline_invitation(db: Session, user_uuid: str, invitation_id: str) -> Membe
 
 
 def revoke_invitation(db: Session, authority: Authority, invitation_id: str,
-                      reason: Optional[str] = None) -> MembershipInvitation:
+                      reason: Optional[str] = None, operation_ref: str = "revoke-invitation") -> MembershipInvitation:
+    """The Owner withdraws a pending invitation; a Manager a pending STAFF invitation of its scope (any other is
+    the uniform 404 for it, and the attempt is attributed)."""
     _require(authority, "staff.invitation.revoke")
     invitation = db.query(MembershipInvitation).filter(
         MembershipInvitation.id == invitation_id,
         MembershipInvitation.business_id == authority.business_id).populate_existing().with_for_update().one_or_none()
-    if invitation is None:
+    if invitation is None or _governs(db, authority, role=invitation.role, shop_id=invitation.shop_id) is None:
+        if authority.role != perms.OWNER:
+            raise _refused(db, authority, "staff.invitation.revoke", operation_ref, OUTSIDE_SCOPE, status=404,
+                           code="not-found")
         db.rollback()
         raise GovernanceError(404, "not-found")
     if invitation.state != INVITATION_PENDING:
@@ -385,46 +480,140 @@ def revoke_invitation(db: Session, authority: Authority, invitation_id: str,
 
 # ----------------------------- memberships -----------------------------
 
-def business_members(db: Session, authority: Authority, include_ended: bool = False) -> tuple[Business, list[Membership]]:
-    business = db.query(Business).filter(Business.id == authority.business_id).one()
+def business_members(db: Session, authority: Authority,
+                     include_ended: bool = False) -> tuple[Optional[Business], list[Membership]]:
+    """The Owner: the business record and every member. A Manager: the STAFF of its scope (no business record — a
+    member does not read it — and no Manager). A deactivated Staff member is listed (state ``deactivated``): it is
+    what the governor reactivates or removes; ``include_ended`` adds the expired and revoked ones."""
+    business = None
+    if authority.role == perms.OWNER:
+        business = db.query(Business).filter(Business.id == authority.business_id).one()
     rows = db.query(Membership).filter(Membership.business_id == authority.business_id).order_by(
         Membership.granted_at, Membership.id).all()
+    mine = [] if authority.role == perms.OWNER else _manager_memberships(db, authority)
+    rows = [m for m in rows if _governs(db, authority, role=m.role, shop_id=m.shop_id, user_uuid=m.user_uuid,
+                                        mine=mine) is not None]
     if not include_ended:
-        rows = [m for m in rows if in_force(m)]
+        rows = [m for m in rows if membership_state(m) in (STATE_ACTIVE, STATE_DEACTIVATED)]
     return business, rows
+
+
+def _governed_member(db: Session, authority: Authority, membership_id: str, general: str,
+                     operation_ref: str) -> tuple[Membership, Authority]:
+    """The membership (locked) and the authority under which the caller governs it. A membership of another
+    business, an unknown one, and — for a Manager — a Manager's, its own or one outside its scope are the SAME
+    uniform 404; a member's attempt is attributed under the route's general permission."""
+    membership = db.query(Membership).filter(
+        Membership.id == membership_id,
+        Membership.business_id == authority.business_id).populate_existing().with_for_update().one_or_none()
+    acting = None if membership is None else _governs(
+        db, authority, role=membership.role, shop_id=membership.shop_id, user_uuid=membership.user_uuid)
+    if membership is None or acting is None:
+        if authority.role != perms.OWNER:
+            raise _refused(db, authority, general, operation_ref, OUTSIDE_SCOPE, status=404, code="not-found")
+        db.rollback()
+        raise GovernanceError(404, "not-found")
+    return membership, acting
 
 
 def revoke_membership(db: Session, authority: Authority, membership_id: str, reason: Optional[str] = None,
                       operation_ref: str = "revoke-membership") -> Membership:
-    """The Owner removes a Manager or a Staff member — effective on the member's NEXT request, whatever the state of
-    that person's Weespas session. The unused approvals the removed person gave are voided (safe minimum, OD-30)."""
-    membership = db.query(Membership).filter(
-        Membership.id == membership_id,
-        Membership.business_id == authority.business_id).populate_existing().with_for_update().one_or_none()
-    if membership is None:
-        db.rollback()
-        raise GovernanceError(404, "not-found")
+    """The Owner removes a Manager or a Staff member; a Manager removes a STAFF member of its scope (OD-30) —
+    effective on the member's NEXT request, whatever the state of that person's Weespas session.
+
+    A removed Manager (the Owner's act alone) leaves nothing half-granted — safe minimum, the Owner's decision does
+    not say what happens to a removed Manager's grants: the approvals it gave and that were not yet used are voided,
+    and the Staff invitations it issued and that nobody answered yet are withdrawn (unless another Manager membership
+    of the same person still covers them). Staff memberships already accepted stand; the Owner sees who granted
+    each."""
+    membership, authority = _governed_member(db, authority, membership_id, "staff.member.remove", operation_ref)
     permission = "staff.manager.remove" if membership.role == perms.MANAGER else "staff.staff.remove"
     if authority.outcome(permission) != perms.ALLOWED:
-        db.rollback()
-        raise GovernanceError(403, "permission-denied")
+        raise _refused(db, authority, permission, operation_ref, "permission-denied", shop_id=membership.shop_id)
     if membership.revoked_at is not None:
         db.rollback()
         raise GovernanceError(409, "membership-not-active")
     now = utcnow()
     membership.revoked_by, membership.revoked_at = authority.user_uuid, now
     membership.revocation_reason = _clean_reason(reason)
-    voided = 0
-    for approval in db.query(PermissionApproval).filter(
-            PermissionApproval.business_id == authority.business_id,
-            PermissionApproval.decided_membership_id == str(membership.id),
-            PermissionApproval.state == APPROVAL_APPROVED, PermissionApproval.consumed_at.is_(None)).all():
-        approval.state = APPROVAL_VOIDED
-        voided += 1
+    voided = withdrawn = 0
+    if membership.role == perms.MANAGER:
+        for approval in db.query(PermissionApproval).filter(
+                PermissionApproval.business_id == authority.business_id,
+                PermissionApproval.decided_membership_id == str(membership.id),
+                PermissionApproval.state == APPROVAL_APPROVED, PermissionApproval.consumed_at.is_(None)).all():
+            approval.state = APPROVAL_VOIDED
+            voided += 1
+        others = [m for m in _active(db.query(Membership).filter(
+            Membership.business_id == authority.business_id, Membership.user_uuid == membership.user_uuid,
+            Membership.role == perms.MANAGER, Membership.id != membership.id), now).all()]
+        for invitation in db.query(MembershipInvitation).filter(
+                MembershipInvitation.business_id == authority.business_id,
+                MembershipInvitation.invited_by == membership.user_uuid,
+                MembershipInvitation.state == INVITATION_PENDING).all():
+            if any(o.shop_id is None or o.shop_id == invitation.shop_id for o in others):
+                continue
+            invitation.state, invitation.revoked_by, invitation.revoked_at = INVITATION_REVOKED, authority.user_uuid, now
+            invitation.revocation_reason = "the inviting Manager was removed"
+            withdrawn += 1
     record_decision(db, authority, permission, outcome=perms.ALLOWED, effect=EFFECT_PERFORMED,
                     operation_ref=operation_ref, shop_id=membership.shop_id,
                     detail={"membership_id": str(membership.id), "member": membership.user_uuid,
-                            "approvals_voided": voided})
+                            "approvals_voided": voided, "invitations_withdrawn": withdrawn})
+    db.commit()
+    db.refresh(membership)
+    return membership
+
+
+def deactivate_membership(db: Session, authority: Authority, membership_id: str, reason: Optional[str] = None,
+                          operation_ref: str = "deactivate-membership") -> Membership:
+    """The Owner, or a Manager within its scope, DEACTIVATES a Staff member (OD-30): the membership stays — same
+    person, shop and duty profile — but is not in force, so the person is refused on the NEXT request, as after a
+    removal, until it is reactivated. Who, when and why are on the row; the act is in the decision log.
+    409 ``deactivation-staff-only`` (a Manager is appointed and removed by the Owner; it is not deactivated),
+    ``membership-not-active`` (revoked or past its end), ``membership-deactivated`` (already)."""
+    membership, authority = _governed_member(db, authority, membership_id, "staff.member.deactivate", operation_ref)
+    if membership.role != perms.STAFF:
+        db.rollback()
+        raise GovernanceError(409, "deactivation-staff-only")
+    if authority.outcome("staff.staff.deactivate") != perms.ALLOWED:
+        raise _refused(db, authority, "staff.staff.deactivate", operation_ref, "permission-denied",
+                       shop_id=membership.shop_id)
+    state = membership_state(membership)
+    if state != STATE_ACTIVE:
+        db.rollback()
+        raise GovernanceError(409, "membership-deactivated" if state == STATE_DEACTIVATED else "membership-not-active")
+    membership.suspended_by, membership.suspended_at = authority.user_uuid, utcnow()
+    membership.suspension_reason = _clean_reason(reason)
+    record_decision(db, authority, "staff.staff.deactivate", outcome=perms.ALLOWED, effect=EFFECT_PERFORMED,
+                    operation_ref=operation_ref, shop_id=membership.shop_id,
+                    detail={"membership_id": str(membership.id), "member": membership.user_uuid})
+    db.commit()
+    db.refresh(membership)
+    return membership
+
+
+def reactivate_membership(db: Session, authority: Authority, membership_id: str,
+                          operation_ref: str = "reactivate-membership") -> Membership:
+    """The Owner, or a Manager within its scope, lifts a deactivation: the membership is in force again EXACTLY as
+    it was granted (nothing is granted anew, so nothing can be widened). 409 ``membership-not-deactivated``;
+    ``membership-not-active`` when it was revoked or reached its end meanwhile."""
+    membership, authority = _governed_member(db, authority, membership_id, "staff.member.deactivate", operation_ref)
+    if authority.outcome("staff.staff.reactivate") != perms.ALLOWED:
+        raise _refused(db, authority, "staff.staff.reactivate", operation_ref, "permission-denied",
+                       shop_id=membership.shop_id)
+    state = membership_state(membership)
+    if state != STATE_DEACTIVATED:
+        db.rollback()
+        raise GovernanceError(409, "membership-not-deactivated" if state == STATE_ACTIVE else "membership-not-active")
+    if not grant_within_authority(authority, membership.role, membership.duty_profile):
+        raise _refused(db, authority, "staff.staff.reactivate", operation_ref, "grant-beyond-authority",
+                       shop_id=membership.shop_id)
+    previous = {"deactivated_by": membership.suspended_by}
+    membership.suspended_by = membership.suspended_at = membership.suspension_reason = None
+    record_decision(db, authority, "staff.staff.reactivate", outcome=perms.ALLOWED, effect=EFFECT_PERFORMED,
+                    operation_ref=operation_ref, shop_id=membership.shop_id,
+                    detail={"membership_id": str(membership.id), "member": membership.user_uuid, **previous})
     db.commit()
     db.refresh(membership)
     return membership

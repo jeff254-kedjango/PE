@@ -12,6 +12,13 @@
 > never read as one. Two statements below were true on 2026-12-06 and are now history, marked in place: defect 3 of
 > §4 (the stale F-1 note is now annotated in `tenant-isolation.md`) and the "pins will fail" remark of §5 / §6 (the
 > integrator applied the two lines; `weespas/tests/test_db_readiness_unit.py` carries them at `6934d44`).
+>
+> **Reconciliation 2026-12-15 — OD-29 and OD-30 are DECIDED (Project Owner, 8 December 2026); not reopened.** This
+> record is the state of 2026-12-06 / 07 and is kept as written. Where it says "OD-29 … open", "the details of OD-30
+> … unresolved", "safe minimum" for who manages Staff, or "awaiting the Owner" about those two decisions, **§7**
+> supersedes it: what the Owner decided, what was built for it on 2026-12-15, which rows of this record changed
+> meaning, and the one item that is still the Owner's (the per-operation content of each duty profile). Still an
+> engineering record — not an acceptance by the Project Owner.
 
 ## 0. Status at a glance — four things kept apart
 
@@ -143,3 +150,35 @@ Deployment order is unchanged: provision the role model (it re-applies the grant
 on `service_purpose_records` only), `db_migrate apply`, start the release. No new setting is required;
 `COMMERCE_PERMISSION_GRID_FILE`, `MEMBERSHIP_INVITATION_TTL_HOURS`, `MEMBERSHIP_INVITATION_MAX_TTL_HOURS` and
 `APPROVAL_TTL_MINUTES` are optional.
+
+## 7. Reconciliation 2026-12-15 — OD-29 and OD-30 as decided by the Project Owner (8 December 2026)
+
+Engineering record of the M9 / WP-C9 completion work of 2026-12-15 on baseline `10b4fa9` (uncommitted at the time of
+this note). Nothing above was rewritten. Built behaviour: [shop-governance.md §8](shop-governance.md). Evidence
+(commands, counts, logs, JUnit): [wp-c9-acceptance-record.md §7](wp-c9-acceptance-record.md).
+
+### 7.1 The four kinds of §0, as they stand now
+
+| Kind | 2026-12-15 |
+|---|---|
+| **Implemented behaviour** | as §0, **plus**: a Manager invites, assigns a predefined duty profile to, deactivates, reactivates and removes **Staff within the scope of its own membership** — API, permission engine and database policies; Staff manage nobody; the Owner alone appoints and removes a Manager. Deactivation is a reversible suspension of a Staff membership, refused on the next request / statement like a revocation. Every duty-profile bundle is still **empty** |
+| **Passing test evidence** (engineering; not an Owner acceptance) | the WP-C8 criteria were not re-established as a whole by this note. Re-run on 2026-12-15, after the change, with the result recorded in the WP-C9 record §7: `test_memberships.py`, `test_permission_engine.py`, `test_permission_coverage.py`, `test_revocation_midsession.py`, `test_governance_isolation_postgres.py`, `test_governance_migration.py`, `test_tenant_isolation_api.py`, and the new `test_staff_management.py`, `test_staff_management_postgres.py`, `test_staff_management_migration.py` |
+| **Proposed policy — awaiting the Owner, not in force** | unchanged in substance: the permission-grid proposal is still a proposal (NOT POLICY, no approval reference, refused by the loader). It is now what the Owner is asked to approve as **the content of the approved duty profiles** |
+| **Owner decisions** | **Decided 2026-12-08, recorded 2026-12-15:** OD-29 (the model: predefined, Owner-approved duty profiles; default deny; Staff grant nothing) and OD-30 (the Owner alone appoints and removes Managers; Managers manage Staff within their scope; no Manager appoints or removes a Manager; nobody grants beyond their own permissions and scope). **Still the Owner's:** the per-operation content of each duty profile (no Owner-approved record of it exists in the repository); how many Managers per scope; removal notice and hand-over; what happens to grants and approvals of a removed Manager; who accepts a shop-building review; whether the public fields outside §14.2 stay public (AC-C8-3); OD-31 (WP-C10) |
+
+### 7.2 Statements of this record that changed meaning (kept above as history)
+
+| Where | Was (2026-12-06 / 07) | Is (2026-12-15) |
+|---|---|---|
+| §0 "Implemented behaviour"; §1 AC-C8-2 "exact reach of 12 principals" | a Manager reads no membership but its own | a Manager also reads the **Staff** memberships and Staff invitations of its scope; never a Manager's. The pinned reach matrix of `test_governance_isolation_postgres.py` was changed for the three Managers of its fixture, and nothing else in it |
+| §1 AC-C8-2 "15 cross-boundary writes touch 0 rows; 44 forgery statements refused" | included a business-wide Manager revoking a Staff member, withdrawing a Staff invitation and inviting Staff — refused | those three are now the Manager's right. Each was **replaced** by the same statement from a Manager outside the scope, plus statements against a Manager and against itself: 18 cross-boundary writes and 47 forgery statements in that file today; the Manager boundary itself is `test_staff_management_postgres.py` |
+| §1 "Memberships, invitations, governance rules — `test_memberships.py` (39 tests)" | "only the Owner invites, removes and reads the members" for a Manager **and** a Staff member | the Staff case stays (extended to deactivation and to self-invitation); the Manager case moved to `test_staff_management.py` and asserts the decision |
+| §1 "Permission engine — safe minimum" | kind `governance` held every `staff.*` management permission: Manager denied | kind `staff_management` (Owner, Manager; fixed; no grid) holds the Staff-management permissions; `governance` keeps what names a Manager and the audit log |
+| §5 "No Owner-approved grid" | open decision | the model is decided; the content is still not approved — unchanged in effect: every bundle is empty |
+
+### 7.3 Defects found on 2026-12-15 in the WP-C8 code
+
+| # | Defect | Where | State |
+|---|---|---|---|
+| 4 | **A Staff invitation or membership with NO duty profile passed the database.** `ck_membership_invitations_duty_profile` / `ck_memberships_duty_profile` are `… OR (role = 'staff' AND duty_profile IN (…))`; with `duty_profile` NULL the expression is NULL, and a CHECK passes on NULL. The service refused it (422), so no route could write one; a holder of the runtime credential with an Owner's verified context could, by direct SQL. Such a Staff member would have held the member basics only (no profile: every operation denied) — fail-closed, but not the "predefined duty profile" rule | `commerce/models/governance.py` `_ROLE_PROFILE_CHECK` (M8) | **Fixed at the guards** (`membership_invitations_guard`, `memberships_guard`: 23514 for every writer; the SQLite insert trigger too). The CHECK text was left as it is — replacing a constraint is not additive; the guard is installed by the same migration run on a fresh and on an upgraded database. Proven: `test_staff_management_postgres.py::…[a-manager-assigns-staff-without-a-profile]` |
+| 5 | The evidence directory this record cites (`~/.local/share/pe-evidence/m8-s7b1ace5/commerce/`) is **not present** on the machine of 2026-12-15 | this record, header | Not recoverable by engineering. The PASS statuses above therefore rest on the record's own text, not on logs that can be opened today; what was re-run on 2026-12-15 is listed in the WP-C9 record §7 with its own logs |

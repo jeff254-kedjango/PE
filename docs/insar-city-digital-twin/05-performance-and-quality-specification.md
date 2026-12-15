@@ -345,3 +345,9 @@ real-world county-scale quality: large-scale acquisition, processing and real-da
 | Rainfall | > 2 days |
 | Services / commerce | > 6 months unconfirmed |
 | Boundaries | On notice of re-delimitation |
+
+*Note 2026-12-15 (M10).* This table has no row for infrastructure (roads, bridges, dams, utilities, facilities): its
+freshness target is **not defined** and is an Owner decision ([23 §11](23-m10-critical-infrastructure.md)). Until it
+is, the M10 quality report states infrastructure freshness as NOT VERIFIED. The §6.8 infrastructure thresholds
+remain provisional engineering targets, not Owner-approved acceptance thresholds, and positional accuracy cannot be
+reported as PASS without the independent reference sample §6.8 requires.

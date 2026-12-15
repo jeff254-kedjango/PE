@@ -1,6 +1,12 @@
-// InviteForm — the Owner invites ONE Weespas person as Manager, or as Staff with a duty profile, for the
-// whole business or one of its shops. Nothing is granted until that person accepts (they find the
-// invitation under "My roles" after signing in — there is no invitation link or token).
+// InviteForm — ONE Weespas person is invited: by the Owner as Manager, or as Staff with a duty profile, for
+// the whole business or one of its shops; by a Manager (OD-30, decided 2026-12-08) as Staff with a duty
+// profile, within the shop or business its Manager role covers. Nothing is granted until that person accepts
+// (they find the invitation under "My roles" after signing in — there is no invitation link or token).
+//
+// What a Manager is OFFERED here follows the backend's introspection (`canAppointManager`: is
+// `staff.manager.appoint` allowed; `wholeBusiness`: does the caller's authority cover the whole business).
+// It is presentation only: the backend refuses a Manager invitation or a scope outside the Manager's own,
+// whatever is sent.
 //
 // The checks here MIRROR the backend's so an obvious slip is caught before a round trip; they never replace
 // it. Only what the request schema itself fixes is refused locally (a missing invitee, Staff without a duty
@@ -11,7 +17,7 @@
 // The duty profiles offered are the ones GET /permissions/catalogue returns; the shops are the ones
 // GET /me/memberships lists for this business.
 //
-// How many Managers a business may have and how a Manager is replaced are NOT decided (OD-30 details). The
+// How many Managers a scope may have and how a Manager is replaced are NOT decided (not addressed by OD-30). The
 // form states no such rule as policy: it says what to do if the service answers that the scope already has a
 // Manager, and — while the backend names the provisional policy (`provisional`) — that the rule is awaiting
 // the Project Owner's decision.
@@ -36,6 +42,10 @@ interface InviteFormProps {
   profiles: DutyProfileOut[] | undefined;
   /** The backend's `policy` label names the provisional (safe-minimum) policy — teamText.isSafeMinimum. */
   provisional?: boolean;
+  /** `staff.manager.appoint` === 'allowed' for the caller (the Owner). Default true: the Owner's form. */
+  canAppointManager?: boolean;
+  /** The caller's authority covers the whole business (the Owner; a business-wide Manager). Default true. */
+  wholeBusiness?: boolean;
 }
 
 interface Errors {
@@ -45,13 +55,17 @@ interface Errors {
   ends?: string;
 }
 
-const InviteForm: React.FC<InviteFormProps> = ({ session, businessId, shops, profiles, provisional = false }) => {
+const InviteForm: React.FC<InviteFormProps> = ({
+  session, businessId, shops, profiles, provisional = false, canAppointManager = true, wholeBusiness = true,
+}) => {
   const { toast } = useToast();
   const create = useCreateInvitation(session, businessId);
   const [invitee, setInvitee] = useState('');
   const [role, setRole] = useState<MemberRole>('staff');
   const [profile, setProfile] = useState('');
-  const [shopId, setShopId] = useState('');
+  const [chosenShop, setShopId] = useState('');
+  // A shop-scoped Manager has no "whole business" to offer: its own shop is the scope.
+  const shopId = chosenShop || (wholeBusiness ? '' : shops[0]?.shop_id ?? '');
   const [hours, setHours] = useState('');
   const [endsAt, setEndsAt] = useState('');
   const [errors, setErrors] = useState<Errors>({});
@@ -130,19 +144,25 @@ const InviteForm: React.FC<InviteFormProps> = ({ session, businessId, shops, pro
         {errors.invitee && <p className="seller-field__error" role="alert">{errors.invitee}</p>}
       </div>
 
-      <fieldset className="team__fieldset">
-        <legend>Role</legend>
-        <label className="seller-toggle">
-          <input type="radio" name="invite-role" value="staff" checked={role === 'staff'} disabled={busy}
-                 onChange={() => setRole('staff')} />
-          Staff — works to a duty profile
-        </label>
-        <label className="seller-toggle">
-          <input type="radio" name="invite-role" value="manager" checked={role === 'manager'} disabled={busy}
-                 onChange={() => setRole('manager')} />
-          Manager
-        </label>
-      </fieldset>
+      {canAppointManager ? (
+        <fieldset className="team__fieldset">
+          <legend>Role</legend>
+          <label className="seller-toggle">
+            <input type="radio" name="invite-role" value="staff" checked={role === 'staff'} disabled={busy}
+                   onChange={() => setRole('staff')} />
+            Staff — works to a duty profile
+          </label>
+          <label className="seller-toggle">
+            <input type="radio" name="invite-role" value="manager" checked={role === 'manager'} disabled={busy}
+                   onChange={() => setRole('manager')} />
+            Manager
+          </label>
+        </fieldset>
+      ) : (
+        <p className="seller-field__hint" data-testid="invite-staff-only">
+          You are inviting a Staff member. A Manager is appointed and removed by the business Owner only.
+        </p>
+      )}
 
       {role === 'staff' && (
         <div className="seller-field">
@@ -179,7 +199,7 @@ const InviteForm: React.FC<InviteFormProps> = ({ session, businessId, shops, pro
       <div className="seller-field">
         <label htmlFor="invite-scope">Scope</label>
         <select id="invite-scope" value={shopId} disabled={busy} onChange={(e) => setShopId(e.target.value)}>
-          <option value="">Whole business</option>
+          {wholeBusiness && <option value="">Whole business</option>}
           {shops.map((s) => (
             <option key={s.shop_id} value={s.shop_id}>Shop: {s.name}</option>
           ))}

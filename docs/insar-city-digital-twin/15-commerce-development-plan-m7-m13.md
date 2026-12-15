@@ -524,6 +524,13 @@ stay public. **Settled, not re-asked:** the direction of OD-27 / OD-28; the busi
 Manager and reads financial records read-only. **Open defect carried from M7:** the heartbeat 500 of the acceptance
 record §4 no. 2.
 
+*Reconciliation 2026-12-15 (WP-C8; the record above is kept as written).* OD-29 and OD-30 were decided by the
+Project Owner on 8 December 2026 (§16). The "safe minimum … an engineering default, not an approved policy" and
+"Unresolved: OD-29; the details of OD-30" above are the state of 2026-12-07. In force now: default deny with
+predefined duty profiles (their per-operation content still awaits the Owner — bundles empty), and Manager governance
+as decided, built with the M9 completion work ([`shop-governance.md` §8](../commerce/shop-governance.md),
+[WP-C8 record §7](../commerce/wp-c8-acceptance-record.md)).
+
 ## 7. WP-C9 — M9: Core shop operations
 
 1. **Original objective** (07 §2): *Landslide and Slope Instability Intelligence* — "Susceptibility for 3 counties
@@ -599,6 +606,14 @@ permission-grid proposal now carries cells for the M9 operations — still NOT P
 **Unresolved:** OD-29 (until then Staff cannot operate any M9 route); the details of OD-30; whether the public
 fields outside §14.2 — including the new M9 ones listed in the acceptance record §5 — stay public.
 
+*Reconciliation 2026-12-15 (WP-C9; the record above is kept as written).* OD-30 is built (a Manager manages the
+Staff of its own scope: API, engine, database policies; deactivation as a reversible suspension). AC-C9-1 … 4:
+PASS. AC-C9-5 and AC-C9-6: PASS WITH LIMITATIONS (no Owner-approved duty-profile content, so "allowed with the
+permission" is shown only under a test grid; the pre-existing public fields outside §14.2 are unchanged). The
+seller-console browser journeys remain NOT RUN. An M9 shop order still carries `financial_state = "none"`: money is
+WP-C10. Record: [`wp-c9-acceptance-record.md` §7](../commerce/wp-c9-acceptance-record.md) — engineering, not an
+Owner acceptance.
+
 ## 8. WP-C10 — M10: Orders to money — financial integrity, delegation, receipts, notifications, WeeStock, eTIMS path
 
 1. **Original objective** (07 §2): *Critical Infrastructure Intelligence* — "Roads, bridges, dams, utilities,
@@ -669,6 +684,37 @@ fields outside §14.2 — including the new M9 ones listed in the acceptance rec
     (end-to-end acceptance).
 - **Evidence.** Per-role prohibited-operation matrix; outbox fault-injection report; contract document. **Exclusions.**
   No live eTIMS submission before OD-34; no WhatsApp in production before procurement and consent design.
+
+### 8.1 WP-C10 — status record (2026-12-15)
+
+Engineering record, not an acceptance by the Project Owner; M10 is not complete. The full record is
+[`docs/commerce/wp-c10-acceptance-record.md`](../commerce/wp-c10-acceptance-record.md); design and HTTP contract:
+[`financial-records.md`](../commerce/financial-records.md); the WeeStock contract:
+[`weestock-financial-record-contract.md`](../commerce/weestock-financial-record-contract.md). Built on `10b4fa9`,
+uncommitted at the time of this note. §8 above is the plan as written on 2026-12-04 and is unchanged. All evidence
+is SQLite or disposable PostgreSQL with fake providers; no live rail, no external message, no real account.
+
+| Criterion | Recorded status | Note |
+|---|---|---|
+| AC-C10-1 | PASS | seven financial tables; every non-migrator role refused UPDATE / DELETE / TRUNCATE by grant and by trigger, per role |
+| AC-C10-2 | PASS | refund as a new linked record; original and hash chain unchanged; totals reconcile; the database verifies the chain |
+| AC-C10-3 | PASS for the **engine**, under test-only financial authorities | in production no delegation can be granted: the Manager's financial authority is not established (below) |
+| AC-C10-4 | PASS WITH LIMITATIONS | exactly one receipt and one inbox notification under 100 injected failures; the Commerce outbox and the Weespas consumer were tested separately, not against each other as running services |
+| AC-C10-5 | PASS | every template of every channel |
+| AC-C10-6 | PASS for the consumable field set | the "protected" set is an engineering proposal (OD-32 option b), awaiting the Owner |
+| AC-C10-7 | PASS | every receipt says NOT A TAX INVOICE; with eTIMS disabled no request is made; enabling it refuses the start |
+
+**Item 11 of §8** names test files as planned; `postgres/test_financial_records_append_only.py` was built as
+`tests/test_financial_records_append_only_postgres.py` (the repository's convention). The cross-service suite was
+not extended. No frontend was built (delegation, preferences, a receipt page).
+
+**Policy and decisions.** In force: every financial write denied — which financial writes a Manager holds, and which
+it may lend, is not established by the plan or the register and was not decided by engineering (the mechanism is an
+Owner-approved financial authority document; a proposal or unapproved file refuses the start). **Open:** OD-31 …
+OD-34, each on its safe default (register, Update — 2026-12-15); whether the 3 % commission applies to shop-order
+sales; whether a Manager reads financial records; whether shop-order sales enter WeeStock figures. **Schema:**
+additive, proven on disposable PostgreSQL including an upgrade from the baseline; not applied to the standing
+`commerce` database — the Owner's step, without which Commerce of this code refuses to start against it.
 
 ## 9. WP-C11 — M11: Social Commerce and Twin City Commerce discovery
 
@@ -1041,6 +1087,21 @@ repository; the approval is therefore dated "on or before 2026-12-05", and no ot
 details of OD-30 are: how many Managers; whether a Manager may appoint a Manager; removal notice and hand-over; what
 happens to grants after a removal; who accepts a shop-building review (today, unchanged: the Owner-designated
 reviewer of M7). WP-C8 was built on the safe minimum for each ([§6.1](#61-wp-c8--status-record-2026-12-07)).
+
+*Reconciliation 2026-12-15 (supersedes, for OD-29 and OD-30, the status in the table rows above, in the notes of
+2026-12-06 / 07 and in §6.1 / §7.1; all are kept as the history of their dates).* The Project Owner **decided OD-29
+and OD-30 on 8 December 2026** (recorded in the owner-decision register,
+[Update — 2026-12-15](m5-2/owner-decision-register.md#update--2026-12-15-od-29-and-od-30-decided-by-the-project-owner-8-december-2026-od-40--od-45-opened-for-m17)).
+**OD-29:** predefined, Owner-approved Staff duty profiles; default deny; Staff hold only the approved permissions of
+their profile; Managers assign only approved profiles within their scope; Staff grant nothing; no permission is
+invented. **OD-30:** the Owner alone appoints and removes Managers; Managers invite, deactivate, remove and assign
+approved duty profiles to Staff within their scope; a Manager never appoints or removes a Manager and never grants
+beyond their own permissions and scope. They are not open and are not re-asked. **One item remains the Owner's:**
+the per-operation content of each approved duty profile — no Owner-approved record of it is in the repository (the
+generated grid proposal is still NOT POLICY), so every profile bundle stays empty (default deny) until it is
+approved. Still on their recorded safe minimums, not addressed by the decision: the number of Managers per scope,
+removal notice and hand-over, the fate of a removed Manager's grants, and who accepts a shop-building review.
+**OD-31 … OD-34** remain open (WP-C10, §8.1).
 
 Already open and referenced, not re-decided: OD-21 (ADC in M13), OD-22 (privacy policy status; its Commerce
 scheduling gap is answered for Commerce by this plan), OD-23 (exceptional access), OD-24 (retention), OD-25 (contact

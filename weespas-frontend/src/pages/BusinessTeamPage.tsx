@@ -1,11 +1,14 @@
-// BusinessTeamPage (/trade/sell/team/businesses/:businessId) — the Owner's staff-and-role management for one
-// business: members, invitations (invite / pending / withdraw), the activity log, the permission catalogue.
+// BusinessTeamPage (/trade/sell/team/businesses/:businessId) — staff-and-role management for one business:
+// members, invitations (invite / pending / withdraw), the activity log, the permission catalogue. For the
+// Owner: everybody. For a Manager (OD-30, decided 2026-12-08): the Staff of the shop or business its Manager
+// role covers — invite, deactivate / reactivate, remove; never a Manager, never the activity log.
 //
 // AUTHORISATION IS THE BACKEND'S. The page first asks GET /businesses/{id}/permissions/mine:
 //   * refused (the uniform 404 for a person with no role there, or any other refusal) → the refusal is the
 //     page. No management request is made and no data is shown — whoever typed the address.
 //   * answered → each section is offered only where that answer says the permission is `allowed`
-//     (staff.member.read, staff.invitation.read / .create / .revoke, staff.member.remove, staff.audit.read).
+//     (staff.member.read, staff.invitation.read / .create / .revoke, staff.member.remove,
+//     staff.member.deactivate, staff.manager.appoint, staff.audit.read).
 //     Where it does not, the section says so and asks for nothing.
 // Showing a section or a control is presentation only: every request is authorised again by the backend, and
 // a refusal at that point is displayed in place.
@@ -61,9 +64,15 @@ const BusinessTeam: React.FC<{ session: CommerceSession; businessId: string }> =
 
   const me = memberships.data?.user_uuid ?? null;
   // Names and shops of the business as GET /me/memberships lists them for the caller's authority in it.
-  const authority = memberships.data?.authorities.find((a) => a.business_id === businessId && !a.shop_id)
-    ?? memberships.data?.authorities.find((a) => a.business_id === businessId);
-  const shops = authority?.shops ?? [];
+  // For a Manager only its MANAGER authorities count (a person may also hold a Staff role elsewhere in the
+  // business): the scope the form offers is the scope the Manager role covers. Presentation — the backend
+  // decides the scope of every request again.
+  const here = (memberships.data?.authorities ?? []).filter((a) => a.business_id === businessId);
+  const governing = permitted.role === 'manager' ? here.filter((a) => a.role === 'manager') : here;
+  const authority = governing.find((a) => !a.shop_id) ?? governing[0] ?? here[0];
+  const shops = authority && !authority.shop_id
+    ? authority.shops
+    : governing.flatMap((a) => a.shops).filter((s, i, all) => all.findIndex((x) => x.shop_id === s.shop_id) === i);
   const profiles = catalogue.data?.duty_profiles;
 
   return (
@@ -94,7 +103,9 @@ const BusinessTeam: React.FC<{ session: CommerceSession; businessId: string }> =
         {tab === 'members' && (
           allowed(permitted, 'staff.member.read')
             ? <MembersPanel session={session} businessId={businessId} shops={shops} profiles={profiles} me={me}
-                            canRemove={allowed(permitted, 'staff.member.remove')} />
+                            canRemove={allowed(permitted, 'staff.member.remove')}
+                            canDeactivate={allowed(permitted, 'staff.member.deactivate')}
+                            canAppointManager={allowed(permitted, 'staff.manager.appoint')} />
             : <NotAllowed mine={permitted} what="seeing the members" permission="staff.member.read" />
         )}
 
@@ -102,7 +113,9 @@ const BusinessTeam: React.FC<{ session: CommerceSession; businessId: string }> =
           <>
             {allowed(permitted, 'staff.invitation.create')
               ? <InviteForm session={session} businessId={businessId} shops={shops} profiles={profiles}
-                            provisional={isSafeMinimum(permitted.policy)} />
+                            provisional={isSafeMinimum(permitted.policy)}
+                            canAppointManager={allowed(permitted, 'staff.manager.appoint')}
+                            wholeBusiness={permitted.role === 'owner' || (!!authority && !authority.shop_id)} />
               : <NotAllowed mine={permitted} what="inviting people" permission="staff.invitation.create" />}
             {allowed(permitted, 'staff.invitation.read')
               ? <InvitationsPanel session={session} businessId={businessId} shops={shops} profiles={profiles}

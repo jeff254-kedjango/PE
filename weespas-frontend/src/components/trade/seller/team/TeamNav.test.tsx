@@ -79,14 +79,31 @@ describe("TeamNav", () => {
     expect(links[1]).toHaveAttribute("href", "/trade/sell/team/businesses/biz-2");
   });
 
+  // Reconciliation 2026-12-15 (OD-30, decided 2026-12-08): until then a Manager was a second case of this test
+  // ("NO management entry"). A Manager now manages the Staff of its scope — the test below; a Staff member still
+  // gets no management entry of any kind.
   it.each([
-    ["Manager", authority({ role: "manager", membership_id: "m-1" }), MANAGER],
     ["Staff member", authority({ role: "staff", duty_profile: "cashier", membership_id: "m-2" }), STAFF],
   ] as const)("a %s gets “My roles” and NO management entry", async (_label, own, user) => {
     mockMemberships.mockResolvedValue(myMemberships([own], user));
     renderNav();
     expect(await screen.findByTestId("team-nav-mine")).toHaveTextContent(/^My roles$/);
     expect(screen.queryByTestId("team-nav-manage")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("team-nav-manage-staff")).not.toBeInTheDocument();
+  });
+
+  it("a Manager gets “Manage staff” for the business (OD-30) — never “Manage people”, which is the Owner’s", async () => {
+    mockMemberships.mockResolvedValue(myMemberships([
+      authority({ role: "manager", membership_id: "m-1", shop_id: "shop-1" }),
+      authority({ role: "manager", membership_id: "m-3", shop_id: "shop-2" }),      // two shops of ONE business: one entry
+    ], MANAGER));
+    renderNav();
+    const links = await screen.findAllByTestId("team-nav-manage-staff");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", `/trade/sell/team/businesses/${BUSINESS}`);
+    expect(links[0]).toHaveTextContent(/^Manage staff$/);
+    expect(screen.queryByTestId("team-nav-manage")).not.toBeInTheDocument();
+    expect(screen.getByTestId("team-nav-mine")).toHaveTextContent(/^My roles$/);
   });
 
   it("a person with no authority but a waiting invitation gets “My roles”, counted — and no management entry", async () => {

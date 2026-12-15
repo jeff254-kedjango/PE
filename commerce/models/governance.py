@@ -13,10 +13,14 @@ this release needs no data change to keep working: its Owner is already where th
   memberships              a person's Manager or Staff role in a business — business-wide (``shop_id`` NULL) or for one
                            shop location. Created ONLY by the invited person accepting a pending invitation, exactly
                            as it was offered (a database guard, whoever writes). HISTORY: a row is never deleted and
-                           never edited; the one change it admits is its revocation, once (who, when, why). An end
-                           date (``ends_at``) is fixed when granted.
-  membership_invitations   the Owner's offer to ONE named Weespas person. No token: only that person, signed in, can
-                           accept or decline it; the Owner can revoke it while pending; it expires.
+                           what was granted is never edited; the changes it admits are its revocation, once (who,
+                           when, why), and — a STAFF membership only — its DEACTIVATION and reactivation
+                           (``suspended_*``: who, when, why; OD-30, decided 2026-12-08). A deactivated membership is
+                           not in force: it opens nothing on the next request, exactly as a revoked one, and comes
+                           back exactly as it was granted. An end date (``ends_at``) is fixed when granted.
+  membership_invitations   the offer to ONE named Weespas person — by the Owner (a Manager or a Staff member) or, for
+                           Staff within the scope of its own membership, by a Manager (OD-30). No token: only that
+                           person, signed in, can accept or decline it; it can be revoked while pending; it expires.
   permission_approvals     a Manager's (or the Owner's) in-app approval of ONE approval-required operation of a
                            member: bound to the actor, the shop, the permission and the operation; decided once, by
                            another person; used once.
@@ -25,8 +29,9 @@ this release needs no data change to keep working: its Owner is already where th
   service_purpose_records  APPEND-ONLY: each cross-shop service operation, written by the purpose's OWN database role
                            (core/tenancy.py purpose_session) — the role is the database's ``session_user``.
 
-Safe minimum awaiting OD-30 (the detailed governance rules are open): at most ONE active Manager per scope (the
-business as a whole, and each shop location) — ``uq_memberships_active_manager``; relaxing it is one index.
+Safe minimum, not addressed by the Owner's decision of 2026-12-08 (how many Managers may hold one scope is still the
+Owner's): at most ONE active Manager per scope (the business as a whole, and each shop location) —
+``uq_memberships_active_manager``; relaxing it is one index.
 """
 import uuid
 
@@ -43,6 +48,11 @@ _PROFILES = ("'sales_assistant', 'cashier', 'stock_assistant', 'catalogue_assist
 _ROLE_PROFILE_CHECK = (
     "(role = 'manager' AND duty_profile IS NULL) OR "
     "(role = 'staff' AND duty_profile IN (" + _PROFILES + "))")
+
+# Only a Staff membership is deactivated, and a deactivation names who and when (the same text is the PostgreSQL
+# upgrade's constraint: core/rls_governance.py GOVERNANCE_ADDITIVE_DDL).
+SUSPENSION_CHECK = ("(suspended_at IS NULL AND suspended_by IS NULL AND suspension_reason IS NULL) OR "
+                    "(suspended_at IS NOT NULL AND suspended_by IS NOT NULL AND role = 'staff')")
 
 INVITATION_PENDING, INVITATION_ACCEPTED, INVITATION_DECLINED, INVITATION_REVOKED = (
     "pending", "accepted", "declined", "revoked")
@@ -73,12 +83,17 @@ class Membership(Base):
     duty_profile = Column(String(32), nullable=True)
     # The accepted invitation this membership came from — exactly one membership per invitation.
     invitation_id = Column(String, ForeignKey("membership_invitations.id"), nullable=False, unique=True)
-    granted_by = Column(String, nullable=False)                 # the business Owner who invited
+    granted_by = Column(String, nullable=False)                 # who invited: the Owner, or (Staff) a Manager
     granted_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
     ends_at = Column(DateTime(timezone=True), nullable=True)    # fixed at the grant; NULL = until revoked
     revoked_by = Column(String, nullable=True)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     revocation_reason = Column(String(REASON_MAX), nullable=True)
+    # OD-30 (decided 2026-12-08): a STAFF membership may be DEACTIVATED — not in force while ``suspended_at`` is set,
+    # reversible (reactivation clears the three columns; the history of both is in permission_decisions).
+    suspended_by = Column(String, nullable=True)
+    suspended_at = Column(DateTime(timezone=True), nullable=True)
+    suspension_reason = Column(String(REASON_MAX), nullable=True)
 
     __table_args__ = (
         CheckConstraint("role IN ('manager', 'staff')", name="ck_memberships_role"),
@@ -86,6 +101,7 @@ class Membership(Base):
         CheckConstraint("(revoked_at IS NULL AND revoked_by IS NULL AND revocation_reason IS NULL) OR "
                         "(revoked_at IS NOT NULL AND revoked_by IS NOT NULL)", name="ck_memberships_revocation"),
         CheckConstraint("ends_at IS NULL OR ends_at > granted_at", name="ck_memberships_ends_after_grant"),
+        CheckConstraint(SUSPENSION_CHECK, name="ck_memberships_suspension"),
         # One membership in force per person and scope; one Manager in force per scope (safe minimum, OD-30).
         Index("uq_memberships_active_scope", "business_id", text("coalesce(shop_id, '')"), "user_uuid", unique=True,
               postgresql_where=text("revoked_at IS NULL"), sqlite_where=text("revoked_at IS NULL")),
@@ -239,15 +255,29 @@ SQLITE_GOVERNANCE_DDL: tuple[tuple[str, str], ...] = (
      "BEGIN SELECT RAISE(ABORT, 'memberships: a membership is never deleted (it is revoked)'); END"),
     ("memberships",
      "CREATE TRIGGER IF NOT EXISTS trg_memberships_guard_u BEFORE UPDATE ON memberships "
-     "WHEN OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL OR NEW.revoked_by IS NULL "
+     "WHEN OLD.revoked_at IS NOT NULL "
      "OR NEW.id IS NOT OLD.id OR NEW.business_id IS NOT OLD.business_id OR NEW.shop_id IS NOT OLD.shop_id "
      "OR NEW.user_uuid IS NOT OLD.user_uuid OR NEW.role IS NOT OLD.role OR NEW.duty_profile IS NOT OLD.duty_profile "
      "OR NEW.invitation_id IS NOT OLD.invitation_id OR NEW.granted_by IS NOT OLD.granted_by "
      "OR NEW.granted_at IS NOT OLD.granted_at OR NEW.ends_at IS NOT OLD.ends_at "
-     "BEGIN SELECT RAISE(ABORT, 'memberships: the only change of a membership is its revocation, once'); END"),
+     # exactly one of: the revocation (once; a deactivation it finds stays as it was) — the deactivation of a Staff
+     # membership (who, when) — its reactivation (the three columns cleared)
+     "OR NOT ((NEW.revoked_at IS NOT NULL AND NEW.revoked_by IS NOT NULL "
+     "AND NEW.suspended_at IS OLD.suspended_at AND NEW.suspended_by IS OLD.suspended_by "
+     "AND NEW.suspension_reason IS OLD.suspension_reason) "
+     "OR (NEW.revoked_at IS NULL AND NEW.revoked_by IS NULL AND NEW.revocation_reason IS NULL "
+     "AND OLD.suspended_at IS NULL AND NEW.suspended_at IS NOT NULL AND NEW.suspended_by IS NOT NULL "
+     "AND NEW.role = 'staff') "
+     "OR (NEW.revoked_at IS NULL AND NEW.revoked_by IS NULL AND NEW.revocation_reason IS NULL "
+     "AND OLD.suspended_at IS NOT NULL AND NEW.suspended_at IS NULL AND NEW.suspended_by IS NULL "
+     "AND NEW.suspension_reason IS NULL)) "
+     "BEGIN SELECT RAISE(ABORT, 'memberships: the only changes of a membership are its revocation, once, and the "
+     "deactivation or reactivation of a Staff membership'); END"),
     ("memberships",
      "CREATE TRIGGER IF NOT EXISTS trg_memberships_guard_i BEFORE INSERT ON memberships "
-     "WHEN NEW.revoked_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM membership_invitations i "
+     "WHEN NEW.revoked_at IS NOT NULL OR NEW.suspended_at IS NOT NULL OR NEW.suspended_by IS NOT NULL "
+     "OR (NEW.role = 'staff' AND NEW.duty_profile IS NULL) "      # OD-29 (a CHECK passes on NULL)
+     "OR NOT EXISTS (SELECT 1 FROM membership_invitations i "
      "WHERE i.id = NEW.invitation_id AND i.state = 'pending' AND i.invitee_user_uuid = NEW.user_uuid "
      "AND i.business_id = NEW.business_id AND i.shop_id IS NEW.shop_id AND i.role = NEW.role "
      "AND i.duty_profile IS NEW.duty_profile AND i.invited_by = NEW.granted_by) "

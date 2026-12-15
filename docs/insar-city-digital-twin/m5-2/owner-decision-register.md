@@ -1125,3 +1125,132 @@ now marks PostGIS's bounding-box function `geometry_overlaps` — the `&&` opera
 keeps its index (measured on 20 000 synthetic footprints: p50 2.6 s without, 0.05 s with; docs 12 §16). It changes a
 property of an extension function and is re-applied by every provisioning run; the alternative is to accept the
 slower lookup.
+
+---
+
+# Update — 2026-12-15: OD-29 and OD-30 decided by the Project Owner (8 December 2026); OD-40 … OD-45 opened for M17
+
+**What directs it.** The Project Owner's assignment of 2026-12-15 (M9 completion, M10 implementation, documentation
+reconciliation, M17) states that the direction of OD-29 and OD-30 was **decided by the Project Owner and communicated
+on 8 December 2026**, and that the older records which show them as "awaiting Owner approval" are to be reconciled —
+not reopened. The entries OD-29 and OD-30 above, their status notes of 2026-12-04 and 2026-12-07, the summary rows in
+[15 §16](../15-commerce-development-plan-m7-m13.md#16-open-owner-decisions) and the WP-C8 / WP-C9 records are kept as
+the history of their dates. Where they say "OPEN", "not decided", "awaiting the Owner" or "safe minimum" about the
+two points below, this update supersedes them. As with OD-27 / OD-28 (note of 2026-12-07 in 15 §16), no separate
+approval document with its own date is in the repository: the decision is recorded here as the Owner states it in
+the assignment, dated as the Owner dates it.
+
+## OD-29 — Staff duty-profile permissions — **DECIDED (Project Owner, 8 December 2026)**
+
+- Use **predefined, Owner-approved Staff duty profiles**.
+- **Default deny.** Staff receive only the approved permissions assigned to their duty profile.
+- Managers may assign **only approved duty profiles**, within their authorised business or shop scope.
+- Staff cannot grant themselves permissions or assign permissions to other Staff.
+- No permission may be invented merely because it is useful to an operation.
+
+**What this settles.** The model: Staff authority is a duty profile from a predefined approved set, nothing else,
+default-deny; who may assign a profile and within what scope; that Staff grant nothing.
+
+**What it does not settle, and stays the Owner's (the one remaining item of OD-29).** The assignment adds: *"The
+implementation must still preserve the exact scope and contents of approved duty profiles. If the detailed
+permission allocation for a particular operation is not evidenced by the Owner-approved record, do not invent it."*
+The repository holds **no Owner-approved record of which operation each duty profile contains**: the only artefact
+is the generated proposal (`docs/commerce/permission-grid-proposal.md` / `.json`), still marked NOT POLICY and still
+refused by the grid loader. Until the Owner approves the per-operation content of each profile (by approving,
+changing or replacing that proposal, with an approval reference the loader accepts), **every duty-profile bundle
+stays empty in production** — which is the decision's own default-deny, not a gap in it: a Staff member holds the
+member basics only. The six profile names in force are those agreed in 15 §6 (sales, cashier, stock, catalogue,
+customer and fulfilment assistant).
+
+*Search of 2026-12-15:* no Owner-approved record of the content of any duty profile exists in the repository, and no
+grid file is configured. In force: every bundle empty. The planned catalogue key `staff.permission.change`
+(per-person permissions, `planned: OD-29`) has no basis in the decision as stated; it is unused, cannot be declared
+by a route, and awaits the Owner's confirmation of its removal.
+
+## OD-30 — Manager governance — **DECIDED (Project Owner, 8 December 2026)**
+
+- The **Owner has exclusive authority to appoint and remove Managers**.
+- **Managers can invite, deactivate, remove and assign approved duty profiles to Staff within their authorised
+  scope.**
+- Managers cannot appoint or remove other Managers.
+- Managers cannot grant authority beyond their own permissions and assigned scope.
+
+**What this changes in the implementation.** Until this update the code enforced a narrower engineering safe minimum
+("only the Owner invites and removes members; a Manager manages no Staff" — note of 2026-12-07 above). The decision
+is implemented by the M9 / WP-C9 completion work of 2026-12-15 at the permission engine and in the database
+policies; the record of what was built and tested is
+[`docs/commerce/shop-governance.md`](../../commerce/shop-governance.md) and the
+[WP-C9 acceptance record](../../commerce/wp-c9-acceptance-record.md) (reconciliation of 2026-12-15).
+
+*Built 2026-12-15 (record: `docs/commerce/shop-governance.md` §8; evidence: `wp-c9-acceptance-record.md` §7).* A fixed
+permission kind `staff_management` (Owner and Manager; no grid can change it; never held by a duty profile). A
+Manager's reach is limited — in the service and in the database policies — to Staff memberships and Staff
+invitations inside the scope of its own Manager membership in force (a shop-scoped Manager: that shop only).
+"Deactivate" is a reversible suspension of a Staff membership, refused on the next request and the next statement,
+and attributed. A membership is accepted only while its inviter still holds the authority to grant it. The schema
+change is additive (three columns and one CHECK on `memberships`, two owner-owned views; no role, grant or
+SECURITY DEFINER function). **Not applied to the real `commerce` database** — the Owner's step:
+`python -m PE.commerce.scripts.db_migrate apply`, then `status`.
+
+*Engineering choices inside the decision, open to the Owner's review:* reactivation by whoever may deactivate,
+restoring exactly what was granted; a Manager may withdraw a pending Staff invitation of its scope; only Staff are
+deactivated; when a Manager is removed its unused approvals are voided and its unanswered Staff invitations
+withdrawn, while accepted Staff memberships stand.
+
+**Details of the 2026-12-07 note that the decision does not mention — still open, each on its recorded safe
+minimum:** how many Managers may hold one scope; removal notice and hand-over; what happens to grants and approvals
+made by a Manager who is later removed; who has authority to accept a shop-building review (unchanged: the
+Owner-designated reviewer of M7). "Whether a Manager may appoint another Manager" is **closed** by the decision: no.
+
+## OD-31 … OD-34 (WP-C10) — status on 2026-12-15
+
+Still **open**; none is made by engineering. The M10 / WP-C10 work builds each entry's "Proceeds meanwhile" and the
+mechanism behind it; what was built, the safe default in force, the alternatives with their technical consequences
+and the point at which each blocks acceptance are recorded in the
+[WP-C10 acceptance record](../../commerce/wp-c10-acceptance-record.md).
+
+| ID | Safe default in force (2026-12-15) | Built without the decision | Blocks acceptance when |
+|---|---|---|---|
+| OD-31 | limits off; a grant that carries a limit is refused; no value exists anywhere | delegation bounded by shop, exact actions, time window, the granting Manager's own authority and both memberships; a per-grant limits mechanism, switched off | delegation is used with real money |
+| OD-32 | WeeStock reads exactly what it read before and reaches no M10 row | contract `pe-commerce-financial-record/1`, its consumable field set taken from WeeStock's own readers; the "protected" set is an engineering proposal (option b) | the "protected fields" half of AC-C10-6 is to be accepted |
+| OD-33 | in-app only; with several channels enabled and no precedence chosen, none is attempted | exactly-once in-app delivery through a transactional outbox; push, SMS and WhatsApp adapters behind one interface, disabled, fakes only; in-app retry values are engineering defaults | any external channel is switched on |
+| OD-34 | disabled; `ETIMS_ENABLED=true` refuses the start; no legal or tax rule encoded | "NOT A TAX INVOICE" on every receipt; adapter interface; statutory-invoice reference link | go-live for a business to which eTIMS applies |
+
+**A decision that precedes all four (new, found while building WP-C10; not numbered by engineering).** Plan 15 and
+this register establish that the Owner reads finances read-only, that a Manager cannot rewrite financial history and
+that a Manager lends bounded authority to Staff — but not **which financial writes a Manager itself holds** (take a
+payment, record cash, refund, reverse, correct, adjust, record a chargeback) **nor which of them it may lend**.
+Engineering did not decide it: the outcome in force is deny for everybody, so in production no payment can be
+recorded and no delegation granted until the Owner approves a financial authority document (the mechanism:
+`COMMERCE_FINANCIAL_AUTHORITY_FILE`; a proposal or an unapproved file refuses the start). Also the Owner's, recorded
+in the WP-C10 record: whether the 3 % commission of the locked trade model applies to shop-order sales (recorded as
+a figure, nothing collected); whether a Manager reads financial records; whether shop-order sales enter WeeStock
+figures (not in contract `/1`); whether the receipt dispatcher gets its own database role.
+
+## OD-40 … OD-45 — opened for M17 (defined, not started)
+
+The Owner added M17 (final milestone, after M16) on 2026-12-15:
+[24 — M17](../24-m17-regional-accessibility-adaptive-security-pq-agility.md). Its definition leaves six decisions
+open. None is needed before M17 starts; each has a safe default; the full statement of each is 24 §8.
+
+| ID | Decision | M17 workstream | Needed by | Safe default meanwhile |
+|---|---|---|---|---|
+| OD-40 | Translation sourcing; the named human reviewers per language; who signs off financial, legal, contractual, privacy and security text | A | start of coverage (24 §7, phase 17.2) | no locale ships with unreviewed protected-class text |
+| OD-41 | Whether listings and other user-generated content are translated, by whom, and how provenance is shown | A | before work package A6 | originals only |
+| OD-42 | Location: purposes, stored precision per purpose, retention, processors and the final notice wording (with counsel; relates to OD-22, OD-24) | B | before work package B3 | no device location without an explicit choice; coarse by default |
+| OD-43 | Adaptive-security thresholds and the permitted automated responses per trigger; which responses always need a human | C | before work package C5 | detection and alerting only |
+| OD-44 | The independent security assessor and the independent cryptographic reviewer; scope and timing | C, D | start of phase 17.4 | no acceptance of C or D without them |
+| OD-45 | Which cryptographic purposes migrate first, the migration windows, and approval to enable any post-quantum algorithm in production | D | before work package D9 | prototypes stay outside production |
+
+## M10 Core (critical infrastructure) — decisions recorded with the M10 record, 2026-12-15
+
+Eight decisions arose while building the M10 infrastructure foundations. They are stated in full, each with the safe
+default in force, in [23 §11](../23-m10-critical-infrastructure.md) under the working identifiers OD-M10-1 … OD-M10-8
+(not renumbered into this register's OD sequence by engineering): applying twin migration `0026` to the standing
+database (default: not applied, version 25); which real assets are class C0 and which C4 (default: none ingested;
+only "a utility is C4" is taken from 04 / 06); whether C4 presence is published generalised and at what cell size
+(default: withheld); a freshness target for infrastructure (default: none; NOT VERIFIED); approval of the 05 §6.8
+thresholds and a positional-validation protocol (default: provisional; never PASS); who is granted C4 access
+(default: nobody); ADR-0008 and per-source licence verification (default: no source ingestible); a reclassification
+path between classes (default: none — the register is append-only). The external dependencies (agencies, agreements,
+the independent reference sample) are listed there too; risk R-01 is unchanged.

@@ -50,7 +50,11 @@ _FUNCTIONS_AFTER_0010 = ("twin_contribution_submission_stamp", "twin_contributio
                          "twin_flood_coverage_validated_check",
                          # twin 0025 (M9 landslide screening): no landslide coverage record can say validated — likewise a
                          # guard on coverage_record
-                         "twin_landslide_coverage_never_validated")
+                         "twin_landslide_coverage_never_validated",
+                         # twin 0026 (M10 infrastructure): the guard on coverage_record (no validated or synthetic
+                         # infrastructure coverage) and the deferred check on asset (an infrastructure asset exists only
+                         # with its register row) — both on tables that exist at version 10
+                         "twin_infrastructure_coverage_check", "twin_asset_infrastructure_required")
 
 
 def MODEL_AT_0010(model):

@@ -19,6 +19,17 @@ territories of Nairobi, Mombasa and Nakuru counties**.
 > | M6 — 3D digital twin baseline **2026-12-04: vertical datum corrected** (owner-approved; scene heights WGS 84 ellipsoidal, h = H + N, for buildings and terrain; orthometric source values kept; full output 0 findings) — P-07 / P-08 still open | **substantially complete, with outstanding engineering blockers** (2026-12-03): the full three-county LoD1 output (4,563,860 buildings, OGC 3D Tiles 1.1 — the owner-approved delivery architecture) is built, validated and integrated in the client; elevation findings M6-E01 – E04 corrected. **Not accepted:** the approved performance targets P-07 and P-08 are missed on the LC-like machine measured; the reference environment is not available; the renderer is not decided. **2026-12-04 (hardening, 14 §12):** tile format /3 — first load P75 16.8 → 6.6 s, frame rate 8.6 → 15 FPS on that machine, both still short of the targets; the selection finding closed (a harness defect); the vertical-datum offset measured (12 – 30 m) and put to the owner as decision M6-VD-1 | [14](14-m6-3d-twin-baseline.md) §13 (vertical datum), §12 (current), §11, [`twin/tiles3d/README.md`](../../twin/tiles3d/README.md) |
 > | M7–M16 | **not started**. M7 – M13 each carry a **Commerce work package** (owner directive 2026-12-04; planned, not built) | [07](07-milestone-dependencies-and-risk-register.md), [15](15-commerce-development-plan-m7-m13.md) |
 >
+> **Current status (reconciled 2026-12-15, `main` at `10b4fa9` + the uncommitted M9 / M10 work).** The table above
+> is the reconciliation of 2026-11-30 and is kept as written; where it says "M7–M16 not started" it is the record of
+> that date. The current state of every milestone — M7, M8 and M9 implemented by engineering and not accepted; M10 in
+> progress; M11 – M16 not started; **M17 added after M16** (Owner-directed, defined, not started) — is
+> [07 §2.1](07-milestone-dependencies-and-risk-register.md#21-current-development-status-reconciled-2026-12-15).
+> Records added since: [16](16-m7-csv-data-contribution.md) – [18](18-m7-security-hardening-2026-12-06.md) (M7),
+> [20](20-m8-flood-hazard-screening.md) – [21](21-m8-hardening-completion-2026-12-07.md) (M8),
+> [22](22-m9-landslide-susceptibility-screening.md) (M9), [23](23-m10-critical-infrastructure.md) (M10),
+> [24](24-m17-regional-accessibility-adaptive-security-pq-agility.md) (M17), and the Commerce records in
+> [`docs/commerce/`](../commerce/).
+>
 > - Statements about existing code in [01-current-state-audit.md](01-current-state-audit.md) are as of baseline
 >   commit `694fd0e` (Milestone 1); later documents cite their own commits.
 > - Performance figures in 05 are targets; the measurements made since are in 08, 09, 11, 12 and their reports, and
@@ -37,7 +48,7 @@ territories of Nairobi, Mombasa and Nakuru counties**.
 | 4 | [04-spatial-asset-data-model.md](04-spatial-asset-data-model.md) | Entity catalogue, permanent identity, matching, lineage, provenance and confidence |
 | 5 | [05-performance-and-quality-specification.md](05-performance-and-quality-specification.md) | Reference environments, test protocol, performance budgets P-01–P-13, capacity estimates, data-quality metrics |
 | 6 | [06-security-privacy-governance.md](06-security-privacy-governance.md) | Classification, access categories, controls, retention, evidence states, professional governance |
-| 7 | [07-milestone-dependencies-and-risk-register.md](07-milestone-dependencies-and-risk-register.md) | Milestones 2–16, open questions, risk register |
+| 7 | [07-milestone-dependencies-and-risk-register.md](07-milestone-dependencies-and-risk-register.md) | Milestones 2–17 (M17 added 2026-12-15), current development status (§2.1), open questions, risk register |
 | 8 | [08-m2-spatial-foundation.md](08-m2-spatial-foundation.md) | **Milestone 2 (implemented):** the `twin` PostGIS database, roles, migrations, the source-neutral provenance / observation contract, the InSAR publication boundary, CRS and performance measurements, verification evidence |
 | 9 | [09-m3-environmental-acceptance.md](09-m3-environmental-acceptance.md) | **Milestone 3 (QA, integration, acceptance):** inventory, coverage and quality per county, boundaries, hydrology, processing extents, twin integration, performance; current decision (§F, 2026-11-24): technical **ACCEPTED WITH LIMITATIONS**, external distribution **NOT CLEARED**. The earlier "PARTIALLY ACCEPTED" (§1) and "INCOMPLETE" (§R) decisions are kept as history |
 | 10 | [`twin/inventory/README.md`](../../twin/inventory/README.md) | **Milestone 4 (building inventory):** the batch pipeline, remediations R1 / R2, the Stage 3 real-data execution and what acceptance still needs (§F). The planned `10-m4-building-inventory.md` was never written; that README is the M4 record |

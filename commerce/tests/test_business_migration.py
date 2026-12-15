@@ -208,7 +208,14 @@ def _snapshot(url: str) -> dict:
                                                              "catalogue_events", "offers", "inventory_ledger",
                                                              "suppliers", "supplier_prices", "stock_transfers",
                                                              "baskets", "basket_lines", "shop_orders",
-                                                             "shop_order_lines", "shop_order_events"}):
+                                                             "shop_order_lines", "shop_order_events",
+                                                             # M10 / WP-C10: the financial tables (their own upgrade
+                                                             # test: tests/test_financial_records_append_only_
+                                                             # postgres.py) — new tables, no pre-M7 data
+                                                             "financial_records", "financial_delegations",
+                                                             "financial_delegation_revocations", "shop_receipts",
+                                                             "receipt_outbox", "receipt_delivery_attempts",
+                                                             "receipt_statutory_references"}):
             out["counts"][table] = c.execute(text(f"SELECT count(*) FROM {table}")).scalar()   # nosec B608
         cast = "CAST({} AS TEXT)" if eng.dialect.name == "sqlite" else "{}::text"
         shop_cols = ", ".join(cast.format(col) if col in ("created_at", "building_identity_checked_at") else col

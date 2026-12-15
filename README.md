@@ -103,7 +103,7 @@ the most constrained path in the system.
 
 ## Milestones, workstreams and progress
 
-The digital-twin roadmap has 16 milestones ([07 §2](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md#2-milestone-mapping));
+The digital-twin roadmap has 17 milestones (M17 — regional language accessibility, adaptive AI-era cybersecurity and post-quantum cryptographic agility — was added after M16 on 2026-12-15: [24](docs/insar-city-digital-twin/24-m17-regional-accessibility-adaptive-security-pq-agility.md); defined, not started). M2 – M16 are unchanged ([07 §2](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md#2-milestone-mapping));
 the trading layer has its own locked sequencing (`weespas_trade_architecture.md` §10). From M7 to M13 every milestone
 also carries a Commerce work package (owner directive 2026-12-04):
 [15 — Commerce development plan](docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md).
@@ -119,7 +119,10 @@ also carries a Commerce work package (owner directive 2026-12-04):
 | M5.2 Workstream 1 — identity operations, twin API, review workbench, security hardening | **implemented**; engineering acceptance in progress (register) | [12](docs/insar-city-digital-twin/12-m5-2-identity-operations.md), [`m5-2/`](docs/insar-city-digital-twin/m5-2/ws1-bandit-closure-report.md) |
 | M5.2 Workstream 2 — Weespas listings, Commerce shops, InSAR references → `wsp:` identities | **implemented (committed by the owner as `1a7ef10`) and verified in CI** — suites on SQLite and PostgreSQL, and the release-tier cross-service check over real processes (2026-12-02; hardening uncommitted); **NOT ACCEPTED**; no real record linked | [13](docs/insar-city-digital-twin/13-m5-2-ws2-application-integration.md) |
 | M6 — 3D digital twin baseline | **substantially complete, not accepted** (P-07 / P-08 open; vertical datum corrected 2026-12-04) | [14](docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md) |
-| M7 – M16 (real InSAR, hazards, infrastructure, field intelligence, 4D, production release; Commerce work packages in M7 – M13) | **not started** | [07](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md) |
+| M7 – M9 *(row reconciled 2026-12-15; until then this row read "M7 – M16 … not started")* | **implemented by engineering, not accepted**: M7 hardening and WP-C7; M8 regional flood screening (validation data-blocked) and WP-C8; M9 regional landslide terrain screening (unvalidated, not registered in the standing database) and WP-C9 | [07 §2.1](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md#21-current-development-status-reconciled-2026-12-15) |
+| M10 — critical infrastructure + Commerce WP-C10 (orders to money) | **in progress**: infrastructure foundations built, no dataset acquired; financial records, delegation, receipt outbox, WeeStock contract and eTIMS path built by engineering, Owner decisions OD-31 … OD-34 open; schemas prepared, not applied | [23](docs/insar-city-digital-twin/23-m10-critical-infrastructure.md), [WP-C10 record](docs/commerce/wp-c10-acceptance-record.md) |
+| M11 – M16 (planning, building condition, field intelligence, neighbourhood, 4D, production release; Commerce work packages to M13) | **not started** | [07](docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md) |
+| M17 — regional language accessibility, adaptive AI-era cybersecurity, post-quantum cryptographic agility (added 2026-12-15, after M16) | **defined, not started** | [24](docs/insar-city-digital-twin/24-m17-regional-accessibility-adaptive-security-pq-agility.md) |
 | Trading layer: Commerce | **implemented** (live payment rail pending); further development planned across M7 – M13 | [`commerce/README.md`](commerce/README.md), [15](docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md) |
 | Trading layer: Mobility | **dispatch spine implemented**; bargaining, settlement and durable store planned | [`mobility/README.md`](mobility/README.md) |
 

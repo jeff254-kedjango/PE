@@ -418,7 +418,13 @@ COMMERCE = RoleModel(
                  # M9 / WP-C9 (core shop operations): the inventory ledger (every stock change: a mistake is corrected
                  # by a compensating row), stock transfers, the publication history of a catalogue item, the price
                  # snapshot of a shop order's lines and its fulfilment history.
-                 "inventory_ledger", "stock_transfers", "catalogue_events", "shop_order_lines", "shop_order_events"),
+                 "inventory_ledger", "stock_transfers", "catalogue_events", "shop_order_lines", "shop_order_events",
+                 # M10 / WP-C10 (orders to money; commerce/models/finance.py): the hash-chained financial records of
+                 # a shop order (a correction is a new linked row), the financial delegations and their revocations,
+                 # the receipts of shop-order sales, the receipt outbox with its delivery attempts, and the statutory
+                 # invoice references — every one append-only for every runtime and purpose role.
+                 "financial_records", "financial_delegations", "financial_delegation_revocations", "shop_receipts",
+                 "receipt_outbox", "receipt_delivery_attempts", "receipt_statutory_references"),
     # Written by the migration credential only (building_references designate-reviewer / withdraw-reviewer): no
     # runtime or service role can designate a reviewer, itself included.
     migration_only=("building_reviewer_designations",),
@@ -474,6 +480,30 @@ COMMERCE = RoleModel(
         Guard("listing_variants", "trg_listing_variants_party_write_guard", "listing_variants_party_write_guard",
               ROW_BEFORE_UPDATE_TGTYPE),
         Guard("shops", "trg_shops_member_write_guard", "shops_member_write_guard", ROW_BEFORE_UPDATE_TGTYPE),
+        # M10 / WP-C10 orders to money (commerce/core/rls_financial.py FINANCIAL_GUARD_DDL), for every writer: the
+        # seven financial tables are append-only (the statement trigger refuses the owner of the tables too); a
+        # financial record continues the hash chain of its order, IS what its row_hash says, references a record of
+        # the same order when it corrects one, keeps the order's net between zero and its payment, is never written
+        # by the business Owner, and — written by a Staff member — names a delegation in force for that person, shop
+        # and action at this statement; a delegation is granted by a Manager in force to a Staff member in force and
+        # lends payment actions only; a revocation is the Owner's or a covering Manager's; a receipt states exactly
+        # the settlement record it binds. A database without them lets a writer rewrite or forge financial history.
+        Guard("financial_records", "trg_financial_records_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("financial_records", "trg_financial_records_guard", "financial_records_guard", 1 | 2 | 4),
+        Guard("financial_delegations", "trg_financial_delegations_append_only", "commerce_append_only",
+              APPEND_ONLY_TGTYPE),
+        Guard("financial_delegations", "trg_financial_delegations_guard", "financial_delegations_guard", 1 | 2 | 4),
+        Guard("financial_delegation_revocations", "trg_financial_delegation_revocations_append_only",
+              "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("financial_delegation_revocations", "trg_financial_delegation_revocations_guard",
+              "financial_delegation_revocations_guard", 1 | 2 | 4),
+        Guard("shop_receipts", "trg_shop_receipts_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("shop_receipts", "trg_shop_receipts_guard", "shop_receipts_guard", 1 | 2 | 4),
+        Guard("receipt_outbox", "trg_receipt_outbox_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("receipt_delivery_attempts", "trg_receipt_delivery_attempts_append_only", "commerce_append_only",
+              APPEND_ONLY_TGTYPE),
+        Guard("receipt_statutory_references", "trg_receipt_statutory_references_append_only", "commerce_append_only",
+              APPEND_ONLY_TGTYPE),
     ),
     # PostGIS is not a trusted extension (superuser only); pg_trgm backs the search indexes.
     extensions=("postgis", "pg_trgm"),
@@ -493,6 +523,9 @@ COMMERCE_ROW_SECURITY = (
     "shop_settings", "shop_opening_hours", "shop_hours_exceptions", "listing_variants", "catalogue_events", "offers",
     "inventory_ledger", "suppliers", "supplier_prices", "stock_transfers", "baskets", "basket_lines", "shop_orders",
     "shop_order_lines", "shop_order_events",
+    # M10 / WP-C10: orders to money (confidential: commerce/core/rls_financial.py CLASSIFICATION)
+    "financial_records", "financial_delegations", "financial_delegation_revocations", "shop_receipts",
+    "receipt_outbox", "receipt_delivery_attempts", "receipt_statutory_references",
 )
 
 # The digital-twin spatial core (docs/insar-city-digital-twin/08-m2-spatial-foundation.md): its own
@@ -537,7 +570,12 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      "flood_validation_approval", "flood_validation_evidence",
                      # 0025 (M9 landslide screening): the register of landslide terrain screening products (regional,
                      # provisional, unvalidated — no row can claim a validation result)
-                     "landslide_product")
+                     "landslide_product",
+                     # 0026 (M10 infrastructure): the ingested datasets, the register of infrastructure assets with their
+                     # sensitivity class, the generalised public cells of C4 assets, the Owner's grants to read C4 and
+                     # the committed requests of restricted infrastructure reads
+                     "infrastructure_dataset", "infrastructure_public_generalised", "infrastructure_asset",
+                     "infrastructure_access_grant", "infrastructure_read_request")
 # (ROW_BEFORE_UPDATE_DELETE_TGTYPE — the row guard on the mutable identity tables — is defined above.)
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
 ROW_AFTER_INSERT_TGTYPE = 1 | 4
@@ -581,6 +619,19 @@ TWIN_CONTRIBUTION_ROW_SECURITY = {
 # that requires one) — the last two under the row security above.
 TWIN_CONTRIBUTOR_READS = ("twin_database_identity", "twin_schema_migrations", "contribution_submission",
                           "twin_operator_designation")
+# twin 0026 (M10 Core, critical infrastructure; 06 §2: C0 public geographic / C4 sensitive infrastructure). The
+# register infrastructure_asset has row-level security ENABLED and FORCED with exactly the three policies of the 0018
+# pattern (`_public`: C0 rows; `_registrar`: the worker; `_owner`), and asset / wsp_identity_ledger each carry ONE
+# additional RESTRICTIVE policy `<t>_infrastructure` (FOR SELECT TO PUBLIC): an asset of an infrastructure kind is
+# visible only with a register row the caller can read. C4 rows are read through the two audited SECURITY DEFINER
+# functions only. A twin database without them is not ready (twin/schema_check.py reads these constants).
+TWIN_INFRASTRUCTURE_VERSION = 26
+TWIN_INFRASTRUCTURE_KINDS = ("road_segment", "bridge", "dam_reservoir", "utility_asset", "facility")
+TWIN_INFRASTRUCTURE_REGISTER = "infrastructure_asset"
+TWIN_INFRASTRUCTURE_RESTRICTIVE_POLICIES = {"asset": "asset_infrastructure",
+                                            "wsp_identity_ledger": "wsp_identity_ledger_infrastructure"}
+TWIN_INFRASTRUCTURE_READ_REQUEST_FUNCTION = "twin_infrastructure_read_request(jsonb, text, text)"
+TWIN_INFRASTRUCTURE_READ_FUNCTION = "twin_infrastructure_read(uuid)"
 
 TWIN = RoleModel(
     service="twin",
@@ -603,11 +654,19 @@ TWIN = RoleModel(
     # restricted_access_audit (twin 0018, OD-12 (b)): who read which dwelling and why is not readable by the API's
     # credentials — the reviewer writes it (its submitter INSERT stays), the worker and the backup read it.
     # restricted_read_request (0021): who asked to read which restricted record, and why — like the audit trail.
-    restricted_read=("contribution_original", "restricted_access_audit", "restricted_read_request"),
+    # infrastructure_access_grant / infrastructure_read_request (0026, M10): who the Owner granted a read of C4
+    # infrastructure, and who asked to read which and why — not readable by the API's credentials either.
+    restricted_read=("contribution_original", "restricted_access_audit", "restricted_read_request",
+                     "infrastructure_access_grant", "infrastructure_read_request"),
     # twin 0021: the reviewer reads a dwelling ONLY through these two functions — a committed request, then the read
     # (0018's single function took the reviewer as arguments and is dropped).
+    # twin 0026 (M10): C4 infrastructure is read ONLY through the two infrastructure functions — the same two steps,
+    # for a database-verified account that holds an Owner grant for the family and county; every asset returned is
+    # audited. The credential is the API's review credential (twin_reviewer); the authority is the grant, not the role.
     definer_functions=((TWIN_RESTRICTED_READ_REQUEST_FUNCTION, ("twin_reviewer",)),
-                       (TWIN_RESTRICTED_READ_FUNCTION, ("twin_reviewer",))),
+                       (TWIN_RESTRICTED_READ_FUNCTION, ("twin_reviewer",)),
+                       (TWIN_INFRASTRUCTURE_READ_REQUEST_FUNCTION, ("twin_reviewer",)),
+                       (TWIN_INFRASTRUCTURE_READ_FUNCTION, ("twin_reviewer",))),
     # twin 0018: `geometry && geometry` (a bounding-box comparison; its only error does not depend on a stored row) —
     # without it the API's spatial lookups on asset_geometry_version could not use ix_asset_geometry_geom.
     leakproof_functions=("geometry_overlaps(geometry, geometry)",),
@@ -625,10 +684,12 @@ TWIN = RoleModel(
     # match_label_set_legacy (0021): the independent references whose provenance cannot be verified.
     # flood_validation_approval (0024): the Project Owner's approvals of the CSI threshold and the binary-extent rule
     # for formal flood validation — no runtime credential can approve its own evidence. EMPTY: nothing is approved.
+    # infrastructure_access_grant (0026, M10): the Owner's grants to read C4 infrastructure — like a designation. EMPTY.
+    # infrastructure_read_request (0026, M10): written by the audited infrastructure-read function (owner rights) only.
     migration_only=("twin_schema_migrations", "twin_database_identity", "data_source", "identity_policy",
                     "match_validation", "match_config_promotion", "identity_operation_authority",
                     "twin_operator_designation", "restricted_read_request", "match_label_set_legacy",
-                    "flood_validation_approval"),
+                    "flood_validation_approval", "infrastructure_access_grant", "infrastructure_read_request"),
     guards=(
         *(Guard(t, f"trg_{t}_append_only", "twin_meta_append_only" if t == "twin_schema_migrations"
                 else "twin_append_only", APPEND_ONLY_TGTYPE) for t in _TWIN_APPEND_ONLY),
@@ -740,6 +801,24 @@ TWIN = RoleModel(
         # that says 'validated' or 'validated_with_limitations' for one is refused, whoever writes it. A twin database
         # without this lets a writer declare an unvalidated screening layer validated.
         Guard("coverage_record", "trg_coverage_record_landslide_validated", "twin_landslide_coverage_never_validated",
+              ROW_BEFORE_INSERT_TGTYPE),
+        # 0026 (M10 infrastructure): a dataset is synthetic exactly when its source and generation are, and a real source
+        # only with a verified licence and the Owner's authorisation; a register row agrees with its asset, dataset,
+        # provenance, geometry and county, and derives the generalised public cell of a C4 asset; an asset of an
+        # infrastructure kind cannot be committed without its register row (and so without a sensitivity class); the
+        # generalised cells are written by the database only; no infrastructure coverage record is validated or rests
+        # on synthetic records; a grant is stamped by the database. A twin database without these lets a writer store
+        # an unclassified or mislabelled infrastructure asset.
+        Guard("infrastructure_dataset", "trg_infrastructure_dataset_check", "twin_infrastructure_dataset_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("infrastructure_asset", "trg_infrastructure_asset_check", "twin_infrastructure_asset_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("asset", "trg_asset_infrastructure_required", "twin_asset_infrastructure_required", ROW_AFTER_INSERT_TGTYPE),
+        Guard("infrastructure_public_generalised", "trg_infrastructure_public_generalised_guard",
+              "twin_infrastructure_generalised_guard", ROW_BEFORE_INSERT_TGTYPE),
+        Guard("coverage_record", "trg_coverage_record_infrastructure_check", "twin_infrastructure_coverage_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        Guard("infrastructure_access_grant", "trg_infrastructure_access_grant_stamp", "twin_infrastructure_access_grant_stamp",
               ROW_BEFORE_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.

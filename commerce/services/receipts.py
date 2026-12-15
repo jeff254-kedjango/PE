@@ -109,6 +109,10 @@ def issue_receipt(db: Session, order, *, chain_tip_hash: str) -> Receipt:
     )
     db.add(receipt)
     db.flush()  # surface a UNIQUE(order_id) race as an IntegrityError inside settle's txn
+    # M10 / WP-C10 (F-33, F-37): the receipt's ``commerce.receipt.issued`` event joins THIS transaction — the
+    # transactional outbox (services/receipt_outbox.py). The settlement flow itself is unchanged.
+    from PE.commerce.services import receipt_outbox
+    receipt_outbox.enqueue_order_receipt(db, receipt)
     return receipt
 
 

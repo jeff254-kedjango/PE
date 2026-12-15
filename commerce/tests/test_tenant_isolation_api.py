@@ -119,7 +119,10 @@ def _path_values(w) -> dict:
             # M9 / WP-C9
             "supplier_id": w["supplier_id"], "price_id": w["price_id"], "offer_id": w["offer_id"],
             "basket_id": w["basket_id"], "shop_order_id": w["shop_order_id"], "variant_id": w["variant_id"],
-            "on_date": w["on_date"]}
+            "on_date": w["on_date"],
+            # M10 / WP-C10: B's (legacy) receipt id, and a delegation id that is nobody's (B's shop holds none —
+            # tests/test_financial_permissions.py aims at real ones)
+            "receipt_id": w["receipt_id"], "delegation_id": "c10-no-such-delegation"}
 
 
 # order_id: the open bargain for the seller's moves, the settled order for the rest
@@ -213,6 +216,11 @@ SELF_REFUSED = {("POST", "/api/v1/orders/{order_id}/settle"), ("POST", "/api/v1/
                 ("GET", "/api/v1/me/shop-orders/{shop_order_id}"),
                 ("POST", "/api/v1/me/shop-orders/{shop_order_id}/cancel"),
                 ("POST", "/api/v1/me/shop-orders/{shop_order_id}/notes"),
+                # M10 / WP-C10: the receipt and the money state of B's customer's order, B's receipt
+                ("GET", "/api/v1/me/shop-orders/{shop_order_id}/receipt"),
+                ("GET", "/api/v1/me/shop-orders/{shop_order_id}/financial"),
+                ("GET", "/api/v1/me/shop-receipts/{receipt_id}"),
+                ("GET", "/api/v1/me/shop-receipts/{receipt_id}/text"),
                 ("POST", "/api/v1/shops/{shop_id}/basket/checkout")}
 
 
@@ -243,8 +251,8 @@ def _expectation(method, template, declared, params):
     aimed = any(p in TENANT_PARAMS for p in params)
     if declared.permission == perms.PLATFORM:
         return {403}, "platform"
-    if declared.binding == perms.MEMBERSHIP:
-        return {404}, "membership-bound"
+    if declared.binding in (perms.MEMBERSHIP, perms.FINANCIAL):         # M10 / WP-C10: the financial engine resolves
+        return {404}, "membership-bound"                                # the tenant exactly as the general one
     if declared.binding == perms.OWNER_ACCOUNT and aimed:
         return {403, 404}, "owner-account, aimed at B"
     if key in SELF_REFUSED:
@@ -275,7 +283,7 @@ def test_ac_c8_1_no_cross_business_read_or_write_over_the_full_route_inventory(c
                 summary["refused"] += 1
                 if response.status_code not in allowed:
                     problems.append(f"{where}: expected {sorted(allowed)} ({why}) — {response.text[:200]}")
-                if declared.binding == perms.MEMBERSHIP and code(response) != "not-found":
+                if declared.binding in (perms.MEMBERSHIP, perms.FINANCIAL) and code(response) != "not-found":
                     problems.append(f"{where}: not the uniform refusal — {response.text[:200]}")
             else:
                 summary["own_or_public"] += 1
@@ -309,7 +317,10 @@ def test_ac_c8_1_counter_proof_the_owner_of_b_reads_and_writes_its_own_records_o
     _a, b = world
     routes = perms.route_declarations(app)
     reads = [(m, t, d) for m, t, d in routes if m == "GET" and d.permission in perms.PERMISSIONS
-             and "/permissions/mine" not in t]
+             and "/permissions/mine" not in t
+             # M10 / WP-C10: this world holds no shop receipt and no financial delegation of B to read by id (the
+             # Owner's reads of real ones: tests/test_financial_permissions.py, tests/test_financial_delegation.py)
+             and not t.endswith(("/shop-receipts/{receipt_id}", "/financial-delegations/{delegation_id}"))]
     assert len(reads) >= 20
     for method, template, declared in reads:
         response, _params = _request(client, BOB, method, template, b)

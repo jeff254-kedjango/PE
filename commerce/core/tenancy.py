@@ -255,6 +255,7 @@ def _operations_criteria(p: str, my_businesses):
     from PE.commerce.models.seller import Shop
     now = utcnow()
     in_force = (Membership.user_uuid == p, Membership.revoked_at.is_(None),
+                Membership.suspended_at.is_(None),          # OD-30: a deactivated membership is not in force
                 or_(Membership.ends_at.is_(None), Membership.ends_at > now))
     operated = select(Shop.id).where(or_(
         Shop.business_id.in_(my_businesses),
@@ -299,11 +300,29 @@ def _governance_criteria(p: str, my_businesses):
         or_(Membership.shop_id.is_(None), Membership.shop_id == PermissionApproval.shop_id),
         Membership.role == "manager", Membership.revoked_at.is_(None),
         or_(Membership.ends_at.is_(None), Membership.ends_at > now))
+
+    # OD-30 (decided 2026-12-08): a Manager reaches the STAFF memberships and Staff invitations of its own scope —
+    # the rule of pe_member_select / pe_party_select and of the view commerce_manager_scopes. The Manager's own
+    # membership is read through a plain table alias: no loader criterion applies to it (it is the principal's row).
+    # A DEACTIVATED membership is hidden from its own holder, as in the database.
+    mgr = Membership.__table__.alias("pe_mgr_scope")
+
+    def managed(business_column, shop_column):
+        return exists().where(
+            mgr.c.user_uuid == p, mgr.c.role == "manager", mgr.c.business_id == business_column,
+            or_(mgr.c.shop_id.is_(None), mgr.c.shop_id == shop_column), mgr.c.revoked_at.is_(None),
+            mgr.c.suspended_at.is_(None), or_(mgr.c.ends_at.is_(None), mgr.c.ends_at > now))
+
     return (
-        with_loader_criteria(Membership, (Membership.user_uuid == p) | Membership.business_id.in_(my_businesses),
+        with_loader_criteria(Membership, ((Membership.user_uuid == p) & Membership.suspended_at.is_(None))
+                             | Membership.business_id.in_(my_businesses)
+                             | ((Membership.role == "staff") & managed(Membership.business_id, Membership.shop_id)),
                              include_aliases=True),
         with_loader_criteria(MembershipInvitation, (MembershipInvitation.invitee_user_uuid == p)
-                             | MembershipInvitation.business_id.in_(my_businesses), include_aliases=True),
+                             | MembershipInvitation.business_id.in_(my_businesses)
+                             | ((MembershipInvitation.role == "staff")
+                                & managed(MembershipInvitation.business_id, MembershipInvitation.shop_id)),
+                             include_aliases=True),
         with_loader_criteria(PermissionApproval, (PermissionApproval.requested_by == p)
                              | PermissionApproval.business_id.in_(my_businesses) | covering_manager,
                              include_aliases=True),

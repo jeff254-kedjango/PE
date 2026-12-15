@@ -65,7 +65,13 @@ def test_role_model_counts_and_shape():
                                            "building_reviewer_designations", "permission_decisions",
                                            "service_purpose_records",
                                            "inventory_ledger", "stock_transfers", "catalogue_events",
-                                           "shop_order_lines", "shop_order_events"}
+                                           "shop_order_lines", "shop_order_events",
+                                           # M10 / WP-C10 (commerce/models/finance.py): the financial records of a
+                                           # shop order, the delegations and their revocations, the shop receipts,
+                                           # the receipt outbox, its delivery attempts, the statutory references
+                                           "financial_records", "financial_delegations",
+                                           "financial_delegation_revocations", "shop_receipts", "receipt_outbox",
+                                           "receipt_delivery_attempts", "receipt_statutory_references"}
     # every Weespas guard has its trigger SHAPE pinned (events + level), not only its name
     assert all(g.tgtype is not None for g in P.WEESPAS.guards)
     shapes = {}

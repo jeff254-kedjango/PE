@@ -13,6 +13,7 @@ export function roleLabel(role: string): string {
 
 const STATE_LABELS: Record<string, string> = {
   active: 'Active',
+  deactivated: 'Deactivated',
   expired: 'Expired',
   revoked: 'Removed',
   pending: 'Pending',
@@ -100,6 +101,14 @@ export function refusalMessage(err: unknown, context: RefusalContext = {}): stri
       return 'You cannot decide your own request. The Owner or another Manager of the shop must decide it.';
     case 'grant-beyond-authority':
       return 'You cannot give a role beyond your own authority.';
+    case 'outside-scope':
+      return 'That is outside the shop or business your Manager role covers. Nothing was changed.';
+    case 'membership-deactivated':
+      return 'This person is already deactivated.';
+    case 'membership-not-deactivated':
+      return 'This person is not deactivated — there is nothing to reactivate.';
+    case 'deactivation-staff-only':
+      return 'Only a Staff member can be deactivated. A Manager is appointed and removed by the Owner.';
     case 'invitation-pending':
       return 'This person already has a pending invitation here. Withdraw it first, or wait for their answer.';
     case 'membership-exists':

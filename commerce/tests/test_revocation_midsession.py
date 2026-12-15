@@ -157,3 +157,65 @@ def test_ac_c8_5_a_removed_member_cannot_use_an_approval_it_obtained_before(clie
     finally:
         perms.apply_grid(None)
         db_session.rollback()
+
+
+# ----------------------------- OD-30 (decided 2026-12-08): deactivated / removed by the Manager -----------------------------
+
+def test_od30_a_staff_member_deactivated_by_its_manager_is_refused_on_the_next_request_while_the_session_stays_valid(
+        client, weespas, shop):
+    """The Manager of the shop — acting on its own token, within its scope — deactivates the Staff member, whose
+    Weespas session stays valid and whose token never changes: the VERY NEXT request is refused (≤ 1 request).
+    Reactivated, the same token works again; removed by the Manager, it is refused again, for good."""
+    token, manager = shop["tokens"][STAFF], shop["tokens"][MANAGER]
+    base = f"{API}/businesses/{shop['business_id']}/members/{shop[STAFF]}"
+    assert [r.status_code for r in _shop_requests(client, shop, token)] == [200, 200, 200]
+    calls_before = len(weespas.calls)
+
+    r = client.post(f"{base}/deactivate", json={"reason": "deactivated mid-session"}, headers=_h(manager))
+    assert r.status_code == 200 and (r.json()["state"], r.json()["deactivated_by"]) == ("deactivated", MANAGER)
+
+    first = client.get(f"{API}/shops/{shop['shop_id']}/approvals", headers=_h(token))
+    assert first.status_code == 404 and code(first) == "not-found"
+    assert [(r.status_code, code(r)) for r in _shop_requests(client, shop, token)] == [(404, "not-found")] * 3
+    mine = [c for c in weespas.calls[calls_before:] if c["token"] == token]
+    assert len(mine) == 4 and weespas.mode == "active"                      # the session authority said "active"
+    assert client.get(f"{API}/me/saves", headers=_h(token)).status_code == 200
+    r = client.get(f"{API}/me/memberships", headers=_h(token))
+    assert r.status_code == 200 and r.json() == {"user_uuid": STAFF, "authorities": []}
+    # a deactivated Staff member cannot lift its own deactivation, or anybody's
+    r = client.post(f"{base}/reactivate", headers=_h(token))
+    assert r.status_code == 404 and code(r) == "not-found"
+    # the Manager, untouched, goes on — and lifts it: the same token works again on the next request
+    assert [r.status_code for r in _shop_requests(client, shop, manager)] == [200, 200, 200]
+    r = client.post(f"{base}/reactivate", headers=_h(manager))
+    assert r.status_code == 200 and r.json()["state"] == "active"
+    assert [r.status_code for r in _shop_requests(client, shop, token)] == [200, 200, 200]
+
+    r = client.post(f"{base}/revoke", json={"reason": "removed mid-session"}, headers=_h(manager))
+    assert r.status_code == 200 and (r.json()["state"], r.json()["revoked_by"]) == ("revoked", MANAGER)
+    first = client.get(f"{API}/shops/{shop['shop_id']}/permissions/mine", headers=_h(token))
+    assert first.status_code == 404 and code(first) == "not-found"
+    r = client.post(f"{base}/reactivate", headers=_h(manager))
+    assert r.status_code == 409 and code(r) == "membership-not-active"       # a removal is final
+    assert weespas.mode == "active"
+
+
+def test_od30_a_removed_manager_manages_no_staff_on_the_next_request(client, weespas, shop):
+    """The Owner removes the Manager mid-session: the Manager's very next staff-management request is refused, and
+    the Staff member it would have reached is untouched."""
+    manager = shop["tokens"][MANAGER]
+    base = f"{API}/businesses/{shop['business_id']}"
+    assert client.get(f"{base}/members", headers=_h(manager)).status_code == 200
+    r = client.post(f"{base}/members/{shop[MANAGER]}/revoke", json={"reason": "removed"}, headers=_h(shop["tokens"][OWNER]))
+    assert r.status_code == 200
+    attempts = [
+        client.post(f"{base}/members/{shop[STAFF]}/deactivate", json={}, headers=_h(manager)),
+        client.post(f"{base}/members/{shop[STAFF]}/revoke", json={}, headers=_h(manager)),
+        client.post(f"{base}/invitations", headers=_h(manager),
+                    json={"invitee_user_uuid": "rev-late", "role": "staff", "duty_profile": "cashier",
+                          "shop_id": shop["shop_id"]}),
+        client.get(f"{base}/members", headers=_h(manager)),
+    ]
+    assert [(r.status_code, code(r)) for r in attempts] == [(404, "not-found")] * 4
+    assert [r.status_code for r in _shop_requests(client, shop, shop["tokens"][STAFF])] == [200, 200, 200]
+    assert weespas.mode == "active"

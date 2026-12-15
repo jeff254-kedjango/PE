@@ -54,6 +54,9 @@ def test_the_catalogue_covers_the_nine_areas_of_the_agreement():
 
 SAFE_MINIMUM = {                 # kind: (owner, manager, staff)
     perms.GOVERNANCE: ("allowed", "denied", "denied"),
+    # OD-30 (decided 2026-12-08; pin EXTENDED on 2026-12-15, nothing loosened): managing Staff is the Owner's and a
+    # Manager's — within the scope of its membership (tests/test_staff_management.py) — and never a Staff member's.
+    perms.STAFF_MANAGEMENT: ("allowed", "allowed", "denied"),
     perms.OPERATION: ("allowed", "allowed", "denied"),
     perms.APPROVAL: ("allowed", "allowed", "denied"),
     perms.FINANCIAL_READ: ("allowed", "denied", "denied"),
@@ -291,16 +294,27 @@ def test_permission_introspection(client, world):
     assert set(listed) == set(perms.PERMISSIONS)
     assert listed["staff.manager.appoint"]["owner"] == "allowed" and listed["staff.manager.appoint"]["manager"] == "denied"
     assert set(listed["payments.refund.issue"]["staff"].values()) == {"denied"}
-    assert listed["payments.refund.issue"]["planned"] == "WP-C10"
+    # (pin moved by M10 / WP-C10: payments.refund.issue is in use since then — still denied to every role by this
+    # engine; payments.settlement.manage is the financial write that is still only planned)
+    assert listed["payments.refund.issue"]["planned"] is None and listed["payments.refund.issue"]["owner"] == "denied"
+    assert listed["payments.refund.issue"]["manager"] == "denied"
+    assert listed["payments.settlement.manage"]["planned"] == "WP-C10"
     owner = client.get(f"{API}/businesses/{world['business_id']}/permissions/mine", headers=auth(OWNER)).json()
     assert owner["role"] == "owner" and owner["membership_id"] is None and owner["shop_id"] is None
     assert owner["permissions"]["staff.manager.appoint"] == "allowed"
     assert owner["permissions"]["records.receipt.read"] == "allowed"
-    assert not any(k.startswith("payments.") for k in owner["permissions"])       # planned: not listed as usable
+    # (pin extended by M10 / WP-C10: the payment permissions are in use and therefore listed — and the Owner, who
+    # reads the finances read-only, is DENIED every one of them; the planned one is still not listed)
+    payments = {k: v for k, v in owner["permissions"].items() if k.startswith("payments.")}
+    assert len(payments) == 7 and set(payments.values()) == {"denied"} and "payments.settlement.manage" not in payments
     manager = client.get(f"{API}/shops/{world['shop1']}/permissions/mine", headers=auth(MANAGER)).json()
     assert manager["role"] == "manager" and manager["membership_id"] == world["manager"]
     assert manager["permissions"]["staff.approval.decide"] == "allowed"
-    assert manager["permissions"]["staff.staff.assign"] == "denied"
+    # OD-30 (decided 2026-12-08; until 2026-12-15 this pinned "denied", the superseded safe minimum): a Manager
+    # manages Staff within its scope — and still appoints and removes no Manager, and reads no audit log
+    assert manager["permissions"]["staff.staff.assign"] == "allowed"
+    assert manager["permissions"]["staff.manager.appoint"] == manager["permissions"]["staff.manager.remove"] == "denied"
+    assert manager["permissions"]["staff.audit.read"] == "denied"
     assert manager["permissions"]["records.receipt.read"] == "denied"
     staff = client.get(f"{API}/shops/{world['shop1']}/permissions/mine", headers=auth(SALES)).json()
     assert {k for k, v in staff["permissions"].items() if v != "denied"} == {

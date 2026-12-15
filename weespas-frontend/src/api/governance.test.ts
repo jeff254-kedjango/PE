@@ -11,6 +11,7 @@ import {
   approvalRequestedBy,
   cancelApproval,
   createInvitation,
+  deactivateMembership,
   decideApproval,
   declineInvitation,
   getApproval,
@@ -25,6 +26,7 @@ import {
   listMyInvitations,
   listPermissionDecisions,
   listShopApprovals,
+  reactivateMembership,
   retryWithApproval,
   revokeInvitation,
   revokeMembership,
@@ -142,6 +144,22 @@ describe('members', () => {
     const without = await one('POST /businesses/biz-1/members/m-1/revoke', () =>
       revokeMembership(SESSION, 'biz-1', 'm-1'));
     expect(without.body).toEqual({});
+  });
+
+  // OD-30 (decided 2026-12-08): commerce/routers/governance.py deactivate_membership / reactivate_membership
+  it('POST …/members/{id}/deactivate sends the reason, or an empty object', async () => {
+    const withReason = await one('POST /businesses/biz-1/members/m-2/deactivate', () =>
+      deactivateMembership(SESSION, 'biz-1', 'm-2', 'on leave'));
+    expect(withReason.body).toEqual({ reason: 'on leave' });
+    const without = await one('POST /businesses/biz-1/members/m-2/deactivate', () =>
+      deactivateMembership(SESSION, 'biz-1', 'm-2'));
+    expect(without.body).toEqual({});
+  });
+
+  it('POST …/members/{id}/reactivate sends no body', async () => {
+    const call = await one('POST /businesses/biz-1/members/m-2/reactivate', () =>
+      reactivateMembership(SESSION, 'biz-1', 'm-2'));
+    expect(call.body).toBeUndefined();
   });
 });
 

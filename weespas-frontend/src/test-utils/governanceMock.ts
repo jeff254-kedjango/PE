@@ -26,6 +26,8 @@ export const GOVERNANCE_NETWORK_FUNCTIONS = [
   'declineInvitation',
   'listMembers',
   'revokeMembership',
+  'deactivateMembership',
+  'reactivateMembership',
   'listShopApprovals',
   'getApproval',
   'decideApproval',

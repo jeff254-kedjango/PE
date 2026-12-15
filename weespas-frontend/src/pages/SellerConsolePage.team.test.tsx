@@ -44,11 +44,15 @@ describe('SellerConsolePage — the staff-and-roles entry', () => {
     expect(screen.getByRole('navigation', { name: 'Staff and roles' })).toBeInTheDocument();
   });
 
-  it('a Manager finds “My roles” and no management entry', async () => {
+  // Reconciliation 2026-12-15 (OD-30, decided 2026-12-08): this test was "a Manager finds My roles and no
+  // management entry". A Manager now manages the Staff of its scope: it finds “Manage staff” — and still never
+  // “Manage people”, the Owner’s entry.
+  it('a Manager finds “My roles” and “Manage staff” — not the Owner’s “Manage people”', async () => {
     mockMemberships.mockResolvedValue(myMemberships([authority({ role: 'manager', membership_id: 'm-1' })], MANAGER));
     renderTeam(<SellerConsolePage />, '/trade/sell');
     expect(await screen.findByRole('link', { name: 'My roles' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Manage people/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Manage staff' })).toHaveAttribute('href', '/trade/sell/team/businesses/biz-1');
   });
 
   it('a seller with no authority in any business sees no entry — the console is otherwise unchanged', async () => {

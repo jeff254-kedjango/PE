@@ -62,6 +62,8 @@ export function myMemberships(authorities: AuthorityOut[] = [authority()], user 
 const OWNER_OUTCOMES: Record<string, PermissionOutcome> = {
   'staff.member.read': 'allowed',
   'staff.member.remove': 'allowed',
+  'staff.member.deactivate': 'allowed',
+  'staff.manager.appoint': 'allowed',
   'staff.invitation.read': 'allowed',
   'staff.invitation.create': 'allowed',
   'staff.invitation.revoke': 'allowed',
@@ -73,15 +75,32 @@ const OWNER_OUTCOMES: Record<string, PermissionOutcome> = {
   'payments.refund.issue': 'denied',
 };
 
-/** GET …/permissions/mine for a role under the safe minimum. */
+/** What the backend answers a MANAGER since OD-30 (decided 2026-12-08; commerce/core/permissions.py
+ *  `staff_management`): it manages Staff — never a Manager, never the audit log. Pass as
+ *  `permissionsMine('manager', { permissions: { ...permissionsMine('manager').permissions, ...MANAGER_STAFF_MANAGEMENT } })`. */
+export const MANAGER_STAFF_MANAGEMENT: Record<string, PermissionOutcome> = {
+  'staff.member.read': 'allowed',
+  'staff.member.remove': 'allowed',
+  'staff.member.deactivate': 'allowed',
+  'staff.invitation.read': 'allowed',
+  'staff.invitation.create': 'allowed',
+  'staff.invitation.revoke': 'allowed',
+  'staff.manager.appoint': 'denied',
+  'staff.audit.read': 'denied',
+};
+
+/** GET …/permissions/mine for a role. `manager` / `staff` default to a role that manages nobody (what a Staff
+ *  member is answered; for a Manager see MANAGER_STAFF_MANAGEMENT). */
 export function permissionsMine(
   role: 'owner' | 'manager' | 'staff' = 'owner',
   over: Partial<PermissionsMineOut> = {},
 ): PermissionsMineOut {
   const permissions: Record<string, PermissionOutcome> = { ...OWNER_OUTCOMES };
   if (role !== 'owner') {
-    for (const k of ['staff.member.read', 'staff.member.remove', 'staff.invitation.read', 'staff.invitation.create',
-      'staff.invitation.revoke', 'staff.audit.read']) permissions[k] = 'denied';
+    for (const k of ['staff.member.read', 'staff.member.remove', 'staff.member.deactivate', 'staff.manager.appoint',
+      'staff.invitation.read', 'staff.invitation.create', 'staff.invitation.revoke', 'staff.audit.read']) {
+      permissions[k] = 'denied';
+    }
   }
   if (role === 'staff') {
     permissions['staff.approval.decide'] = 'denied';

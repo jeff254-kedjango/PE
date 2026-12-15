@@ -37,7 +37,7 @@ from PE.twin.identity import keys as K
 from PE.twin.identity import matching as M
 from PE.twin.identity.admission import IdempotencyConflict
 
-from . import API_VERSION, audit, config, contributions, flood, landslide, limits, queries as Q, tiles3d
+from . import API_VERSION, audit, config, contributions, flood, infrastructure, landslide, limits, queries as Q, tiles3d
 from .auth import Principal, authenticate, reviewer
 from .errors import ApiError
 from .session_authority import SessionAuthority
@@ -1029,6 +1029,11 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
 
     # ---- M9: landslide layers — coverage states and product metadata, never a susceptibility value (twin/api/landslide.py)
     landslide.register(app, settings, reading=reading, responses=_ERRORS)
+
+    # ---- M10: critical infrastructure — coverage states, public (C0) assets, the audited read of sensitive (C4)
+    # infrastructure under an Owner grant (twin/api/infrastructure.py; twin 0026)
+    infrastructure.register(app, settings, reading=reading, review_engine=review_engine, rid=_rid,
+                            audit_fields=_audit_fields, check_bbox=_check_bbox, responses=_ERRORS)
 
     # ---- M7: CSV data contribution (twin/api/contributions.py) -----------------------------------------------------
     contributions.register(app, settings, engine=contribution_engine, reading=reading, rid=_rid, audit_fields=_audit_fields,

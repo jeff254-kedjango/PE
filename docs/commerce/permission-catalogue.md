@@ -2,25 +2,26 @@
 
 # Commerce permission catalogue — what is in force (M8 / WP-C8)
 
-> **Policy in force: the SAFE MINIMUM**, awaiting the Project Owner's decisions OD-29 (the detailed grid) and OD-30 (the detailed governance rules). Nothing in this document is an Owner-approved grid. The proposal prepared for the Owner is a separate document: [permission-grid-proposal.md](permission-grid-proposal.md).
+> **Policy in force.** OD-29 and OD-30 were **decided by the Project Owner on 8 December 2026** (owner-decision register, update of 2026-12-15) and are built: Staff authority is a predefined, Owner-approved duty profile and nothing else, default deny, and Staff grant nothing (OD-29); the Owner alone appoints and removes a Manager, and a Manager manages the Staff of the scope of its own membership (OD-30). **One thing is still the Owner's:** which operation each duty profile holds. No Owner-approved record of it exists, so every bundle is **empty** — the decision's own default deny, here called the SAFE MINIMUM. Nothing in this document is an Owner-approved grid. The proposal prepared for the Owner is a separate document: [permission-grid-proposal.md](permission-grid-proposal.md).
 
 ## 1. Roles, duty profiles, outcomes
 
 - **Roles in a business:** `owner` (the business owner — `businesses.owner_user_uuid`, never a membership row), `manager`, `staff`. A business role is not a Weespas role.
 - **Duty profiles of Staff** (a named bundle of permissions; the person stays Staff): `sales_assistant` (Sales assistant), `cashier` (Cashier), `stock_assistant` (Stock assistant), `catalogue_assistant` (Catalogue assistant), `customer_assistant` (Customer assistant), `fulfilment_assistant` (Fulfilment assistant).
-- **Bundles in force:** `sales_assistant`: empty; `cashier`: empty; `stock_assistant`: empty; `catalogue_assistant`: empty; `customer_assistant`: empty; `fulfilment_assistant`: empty. The content of each bundle is the grid the Owner has not approved (OD-29).
+- **Bundles in force:** `sales_assistant`: empty; `cashier`: empty; `stock_assistant`: empty; `catalogue_assistant`: empty; `customer_assistant`: empty; `fulfilment_assistant`: empty. The content of each bundle is not evidenced by an Owner-approved record (the one open item of OD-29): until it is, a Staff member holds the member basics only.
 - **Outcomes:** `allowed`, `denied`, `approval_required` (the approval of a Manager covering the shop, or of the Owner — given in the app by that signed-in person; a PIN is not built).
 
 ## 2. The safe minimum, by kind of permission
 
 | Kind | Owner | Manager | Staff | Changeable by an approved grid |
 |---|---|---|---|---|
-| `governance` — governance: the business, its people, its consents | allowed | denied | denied | no — fixed |
+| `governance` — governance: the business, its Managers (appointing and removing one is the Owner's alone — OD-30), its consents, its audit log | allowed | denied | denied | no — fixed |
 | `operation` — operations of a shop | allowed | allowed | by duty profile (bundles empty: denied) | yes (Manager, Staff profiles) |
 | `approval` — deciding approval requests | allowed | allowed | denied | no — fixed |
 | `financial_read` — reading financial records (the Owner: read-only) | allowed | denied | denied | no — fixed |
 | `financial_write` — payments, refunds, delegation — built in WP-C10; nothing is delegable here | denied | denied | denied | no — fixed |
 | `member` — a member's own authority and own approval requests | allowed | allowed | allowed | no — fixed |
+| `staff_management` — managing STAFF (OD-30): inviting, assigning an approved duty profile, deactivating, reactivating, removing — a Manager only for the Staff of the scope of its own membership, never a Manager | allowed | allowed | denied | no — fixed |
 
 A route bound `owner-account` (§4) is reached by the business Owner only, whatever the table says for Manager: it is an M7 route keyed on the caller's own seller account. Its records are re-keyed to a shop — and opened to members through this engine — by the package that owns the operation (WP-C9 / WP-C10).
 
@@ -81,22 +82,25 @@ A route bound `owner-account` (§4) is reached by the business Owner only, whate
 
 | Permission | What | Kind | Status | Owner | Manager | Staff | Attributed | Routes |
 |---|---|---|---|---|---|---|---|---|
-| `payments.payment.take` | Take a payment | financial_write | planned (WP-C10) | denied | denied | denied | yes | — |
-| `payments.cash.record` | Record cash | financial_write | planned (WP-C10) | denied | denied | denied | yes | — |
-| `payments.refund.issue` | Issue a refund | financial_write | planned (WP-C10) | denied | denied | denied | yes | — |
-| `payments.reversal.issue` | Reverse a payment | financial_write | planned (WP-C10) | denied | denied | denied | yes | — |
+| `payments.payment.take` | Take a payment through the payment rail | financial_write | in use | denied | denied | denied | yes | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/payments/rail` |
+| `payments.cash.record` | Record cash received | financial_write | in use | denied | denied | denied | yes | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/payments/cash` |
+| `payments.refund.issue` | Issue a refund (a new record linked to the payment) | financial_write | in use | denied | denied | denied | yes | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/refunds` |
+| `payments.reversal.issue` | Reverse a payment (a new record linked to it) | financial_write | in use | denied | denied | denied | yes | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/reversals` |
+| `payments.correction.record` | Record a correction of a financial record (a new linked record) | financial_write | in use | denied | denied | denied | yes | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/corrections` |
+| `payments.adjustment.record` | Record an adjustment of a payment (a new linked record) | financial_write | in use | denied | denied | denied | yes | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/adjustments` |
+| `payments.chargeback.record` | Record a chargeback of a rail payment (a new linked record) | financial_write | in use | denied | denied | denied | yes | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/chargebacks` |
 | `payments.settlement.manage` | Manage settlements | financial_write | planned (WP-C10) | denied | denied | denied | yes | — |
 
 ### 3.6 Receipts, invoices, reports and statements (`records`)
 
 | Permission | What | Kind | Status | Owner | Manager | Staff | Attributed | Routes |
 |---|---|---|---|---|---|---|---|---|
-| `records.receipt.read` | Read the shop's receipts | financial_read | in use | allowed | denied | denied | no | `GET /api/v1/me/receipts`<br>`GET /api/v1/orders/{order_id}/receipt` |
+| `records.receipt.read` | Read the shop's receipts | financial_read | in use | allowed | denied | denied | no | `GET /api/v1/me/receipts`<br>`GET /api/v1/orders/{order_id}/receipt`<br>`GET /api/v1/shops/{shop_id}/shop-receipts`<br>`GET /api/v1/shops/{shop_id}/shop-receipts/{receipt_id}` |
 | `records.credit_profile.read` | Read the business's own credit profile | financial_read | in use | allowed | denied | denied | no | `GET /api/v1/sellers/me/credit-profile` |
 | `records.ranking.read` | Read the shop's ranking card (its sales-derived rank) | financial_read | in use | allowed | denied | denied | no | `GET /api/v1/sellers/me/ranking` |
 | `records.invoice.issue` | Issue an invoice | financial_write | planned (WP-C10) | denied | denied | denied | yes | — |
 | `records.report.read` | Read sales reports | financial_read | planned (WP-C10) | allowed | denied | denied | no | — |
-| `records.statement.read` | Read statements | financial_read | planned (WP-C10) | allowed | denied | denied | no | — |
+| `records.statement.read` | Read statements: the shop's financial records and their reconciliation | financial_read | in use | allowed | denied | denied | no | `GET /api/v1/shops/{shop_id}/financial-records`<br>`GET /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/financial` |
 
 ### 3.7 Customer profile fields, presence and conversations (`customers`)
 
@@ -112,22 +116,27 @@ A route bound `owner-account` (§4) is reached by the business Owner only, whate
 
 | Permission | What | Kind | Status | Owner | Manager | Staff | Attributed | Routes |
 |---|---|---|---|---|---|---|---|---|
-| `staff.member.read` | Read the business's members and their history | governance | in use | allowed | denied | denied | no | `GET /api/v1/businesses/{business_id}/members` |
-| `staff.invitation.read` | Read the business's invitations | governance | in use | allowed | denied | denied | no | `GET /api/v1/businesses/{business_id}/invitations` |
-| `staff.invitation.create` | Invite a person into the business (then: staff.manager.appoint or staff.staff.assign) | governance | in use | allowed | denied | denied | no | `POST /api/v1/businesses/{business_id}/invitations` |
-| `staff.invitation.revoke` | Revoke a pending invitation | governance | in use | allowed | denied | denied | yes | `POST /api/v1/businesses/{business_id}/invitations/{invitation_id}/revoke` |
-| `staff.member.remove` | Remove a member (then: staff.manager.remove or staff.staff.remove) | governance | in use | allowed | denied | denied | no | `POST /api/v1/businesses/{business_id}/members/{membership_id}/revoke` |
+| `staff.member.read` | Read the members and their history (a Manager: the Staff of its scope) | staff_management | in use | allowed | allowed | denied | no | `GET /api/v1/businesses/{business_id}/members` |
+| `staff.invitation.read` | Read the invitations (a Manager: the Staff invitations of its scope) | staff_management | in use | allowed | allowed | denied | no | `GET /api/v1/businesses/{business_id}/invitations` |
+| `staff.invitation.create` | Invite a person into the business (then: staff.manager.appoint or staff.staff.assign) | staff_management | in use | allowed | allowed | denied | no | `POST /api/v1/businesses/{business_id}/invitations` |
+| `staff.invitation.revoke` | Revoke a pending invitation (a Manager: a Staff invitation of its scope) | staff_management | in use | allowed | allowed | denied | yes | `POST /api/v1/businesses/{business_id}/invitations/{invitation_id}/revoke` |
+| `staff.member.remove` | Remove a member (then: staff.manager.remove or staff.staff.remove) | staff_management | in use | allowed | allowed | denied | no | `POST /api/v1/businesses/{business_id}/members/{membership_id}/revoke` |
+| `staff.member.deactivate` | Deactivate or reactivate a Staff member (then: staff.staff.deactivate or staff.staff.reactivate) | staff_management | in use | allowed | allowed | denied | no | `POST /api/v1/businesses/{business_id}/members/{membership_id}/deactivate`<br>`POST /api/v1/businesses/{business_id}/members/{membership_id}/reactivate` |
 | `staff.manager.appoint` | Appoint a Manager (by invitation) | governance | in use | allowed | denied | denied | yes | — |
 | `staff.manager.remove` | Remove a Manager | governance | in use | allowed | denied | denied | yes | — |
-| `staff.staff.assign` | Assign a Staff member and a duty profile (by invitation) | governance | in use | allowed | denied | denied | yes | — |
-| `staff.staff.remove` | Remove a Staff member | governance | in use | allowed | denied | denied | yes | — |
+| `staff.staff.assign` | Invite a Staff member and assign an approved duty profile | staff_management | in use | allowed | allowed | denied | yes | — |
+| `staff.staff.remove` | Remove a Staff member | staff_management | in use | allowed | allowed | denied | yes | — |
+| `staff.staff.deactivate` | Deactivate a Staff member (reversible; refused on the next request) | staff_management | in use | allowed | allowed | denied | yes | — |
+| `staff.staff.reactivate` | Reactivate a deactivated Staff member, exactly as it was | staff_management | in use | allowed | allowed | denied | yes | — |
 | `staff.audit.read` | Read the permission decisions of the business | governance | in use | allowed | denied | denied | no | `GET /api/v1/businesses/{business_id}/permission-decisions` |
 | `staff.approval.read` | Read the shop's approval requests | approval | in use | allowed | allowed | denied | no | — |
 | `staff.approval.decide` | Approve or reject an approval request | approval | in use | allowed | allowed | denied | yes | `POST /api/v1/shops/{shop_id}/approvals/{approval_id}/decide` |
 | `staff.approval.request` | Read and cancel one's own approval requests | member | in use | allowed | allowed | allowed | no | `GET /api/v1/shops/{shop_id}/approvals`<br>`GET /api/v1/shops/{shop_id}/approvals/{approval_id}`<br>`POST /api/v1/shops/{shop_id}/approvals/{approval_id}/cancel` |
-| `staff.membership.read_own` | Read one's own authority in a shop or business | member | in use | allowed | allowed | allowed | no | `GET /api/v1/businesses/{business_id}/permissions/mine`<br>`GET /api/v1/shops/{shop_id}/permissions/mine` |
+| `staff.membership.read_own` | Read one's own authority in a shop or business | member | in use | allowed | allowed | allowed | no | `GET /api/v1/businesses/{business_id}/permissions/mine`<br>`GET /api/v1/shops/{shop_id}/financial-authority`<br>`GET /api/v1/shops/{shop_id}/permissions/mine` |
 | `staff.permission.change` | Change a member's individual permissions | governance | planned (OD-29) | allowed | denied | denied | yes | — |
-| `staff.delegation.grant` | Grant a temporary financial delegation | financial_write | planned (WP-C10) | denied | denied | denied | yes | — |
+| `staff.delegation.grant` | Grant a temporary financial delegation to a Staff member | financial_write | in use | denied | denied | denied | yes | `POST /api/v1/shops/{shop_id}/financial-delegations` |
+| `staff.delegation.revoke` | Revoke a financial delegation before its expiry | governance | in use | allowed | denied | denied | yes | `POST /api/v1/shops/{shop_id}/financial-delegations/{delegation_id}/revoke` |
+| `staff.delegation.read` | Read the shop's financial delegations and their uses | financial_read | in use | allowed | denied | denied | no | `GET /api/v1/shops/{shop_id}/financial-delegations`<br>`GET /api/v1/shops/{shop_id}/financial-delegations/{delegation_id}` |
 
 ### 3.9 Reviews, replies and reputation (`reputation`)
 
@@ -155,6 +164,8 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `POST /api/v1/businesses/{business_id}/invitations` | `staff.invitation.create` | membership (business) | — |
 | `POST /api/v1/businesses/{business_id}/invitations/{invitation_id}/revoke` | `staff.invitation.revoke` | membership (business) | — |
 | `GET /api/v1/businesses/{business_id}/members` | `staff.member.read` | membership (business) | — |
+| `POST /api/v1/businesses/{business_id}/members/{membership_id}/deactivate` | `staff.member.deactivate` | membership (business) | — |
+| `POST /api/v1/businesses/{business_id}/members/{membership_id}/reactivate` | `staff.member.deactivate` | membership (business) | — |
 | `POST /api/v1/businesses/{business_id}/members/{membership_id}/revoke` | `staff.member.remove` | membership (business) | — |
 | `GET /api/v1/businesses/{business_id}/permission-decisions` | `staff.audit.read` | membership (business) | — |
 | `GET /api/v1/businesses/{business_id}/permissions/mine` | `staff.membership.read_own` | membership (business) | — |
@@ -184,6 +195,7 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `POST /api/v1/listings/{listing_id}/save` | `self` | — | — |
 | `PATCH /api/v1/listings/{listing_id}/stock` | `inventory.stock.adjust` | owner-account | — |
 | `GET /api/v1/me/baskets` | `self` | — | — |
+| `GET /api/v1/me/financial-delegations` | `self` | — | — |
 | `GET /api/v1/me/inquiries` | `customers.inquiry.read` | owner-account | — |
 | `GET /api/v1/me/invitations` | `self` | — | — |
 | `POST /api/v1/me/invitations/{invitation_id}/accept` | `self` | — | — |
@@ -195,7 +207,12 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `GET /api/v1/me/shop-orders` | `self` | — | — |
 | `GET /api/v1/me/shop-orders/{shop_order_id}` | `self` | — | — |
 | `POST /api/v1/me/shop-orders/{shop_order_id}/cancel` | `self` | — | — |
+| `GET /api/v1/me/shop-orders/{shop_order_id}/financial` | `self` | — | — |
 | `POST /api/v1/me/shop-orders/{shop_order_id}/notes` | `self` | — | — |
+| `GET /api/v1/me/shop-orders/{shop_order_id}/receipt` | `self` | — | — |
+| `GET /api/v1/me/shop-receipts` | `self` | — | — |
+| `GET /api/v1/me/shop-receipts/{receipt_id}` | `self` | — | — |
+| `GET /api/v1/me/shop-receipts/{receipt_id}/text` | `self` | — | — |
 | `POST /api/v1/orders` | `self` | — | — |
 | `GET /api/v1/orders/{order_id}` | `sales.order.read` | owner-account | self |
 | `POST /api/v1/orders/{order_id}/accept` | `sales.order.negotiate` | owner-account | self |
@@ -244,6 +261,12 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `DELETE /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/variants/{variant_id}` | `catalogue.variant.manage` | membership (shop) | — |
 | `PATCH /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/variants/{variant_id}` | `catalogue.variant.manage` | membership (shop) | — |
 | `POST /api/v1/shops/{shop_id}/catalogue/items/{listing_id}/withdraw` | `catalogue.publish` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/financial-authority` | `staff.membership.read_own` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/financial-delegations` | `staff.delegation.read` | financial | — |
+| `POST /api/v1/shops/{shop_id}/financial-delegations` | `staff.delegation.grant` | financial | — |
+| `GET /api/v1/shops/{shop_id}/financial-delegations/{delegation_id}` | `staff.delegation.read` | financial | — |
+| `POST /api/v1/shops/{shop_id}/financial-delegations/{delegation_id}/revoke` | `staff.delegation.revoke` | financial | — |
+| `GET /api/v1/shops/{shop_id}/financial-records` | `records.statement.read` | membership (shop) | — |
 | `POST /api/v1/shops/{shop_id}/follow` | `self` | — | — |
 | `PATCH /api/v1/shops/{shop_id}/handle` | `shop_profile.handle.claim` | owner-account | — |
 | `POST /api/v1/shops/{shop_id}/heartbeat` | `self` | — | — |
@@ -272,9 +295,19 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `PATCH /api/v1/shops/{shop_id}/settings` | `shop_profile.settings.manage` | membership (shop) | — |
 | `GET /api/v1/shops/{shop_id}/shop-orders` | `sales.order.read` | membership (shop) | — |
 | `GET /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}` | `sales.order.read` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/adjustments` | `payments.adjustment.record` | financial | — |
 | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/cancel` | `sales.order.cancel` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/chargebacks` | `payments.chargeback.record` | financial | — |
+| `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/corrections` | `payments.correction.record` | financial | — |
+| `GET /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/financial` | `records.statement.read` | membership (shop) | — |
 | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/fulfilment` | `sales.fulfilment.update` | membership (shop) | — |
 | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/notes` | `sales.fulfilment.update` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/payments/cash` | `payments.cash.record` | financial | — |
+| `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/payments/rail` | `payments.payment.take` | financial | — |
+| `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/refunds` | `payments.refund.issue` | financial | — |
+| `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/reversals` | `payments.reversal.issue` | financial | — |
+| `GET /api/v1/shops/{shop_id}/shop-receipts` | `records.receipt.read` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/shop-receipts/{receipt_id}` | `records.receipt.read` | membership (shop) | — |
 | `GET /api/v1/shops/{shop_id}/sponsored-cap` | `catalogue.sponsored_cap.read` | owner-account | — |
 | `POST /api/v1/shops/{shop_id}/sponsored-cap` | `catalogue.sponsored_cap.manage` | owner-account | — |
 | `GET /api/v1/shops/{shop_id}/view-history` | `customers.presence.read` | owner-account | — |
@@ -287,4 +320,4 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `GET /health/authority` | `public` | — | — |
 | `GET /health/ready` | `public` | — | — |
 
-144 routes: 22 discovery, 51 membership, 42 owner-account, 3 platform, 3 public, 23 self.
+168 routes: 22 discovery, 11 financial, 58 membership, 42 owner-account, 3 platform, 3 public, 29 self.

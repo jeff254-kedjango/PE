@@ -166,7 +166,9 @@ REVIEWER_ROUTES = {("GET", "/v1/candidates/{processing_run_id}/{candidate_id}"),
                    ("GET", "/v1/assets/{wsp_id}/adjudications"), ("POST", "/v1/match-proposals/{proposal_uid}/adjudications"),
                    ("GET", "/v1/adjudications/{request_uid}"),
                    # M7: label sets that accepted contributions made available to the evaluation path
-                   ("GET", "/v1/reference-label-sets")}
+                   ("GET", "/v1/reference-label-sets"),
+                   # M10: the quality report of the infrastructure register, over what the read credential sees (C0)
+                   ("GET", "/v1/infrastructure/quality")}
 # M7: the CSV contribution path (twin/api/contributions.py) — for an account that was granted data contribution
 CONTRIBUTOR_ROUTES = {("POST", "/v1/contributions"), ("GET", "/v1/contributions"), ("GET", "/v1/contributions/contract"),
                       ("GET", "/v1/contributions/{submission_uid}")}
@@ -180,7 +182,13 @@ SESSION_ROUTES = {("GET", "/v1/me"), ("GET", "/v1/assets"), ("POST", "/v1/assets
                   # M8: flood layers (twin/api/flood.py) — coverage states and scenario metadata, never a hazard value
                   ("GET", "/v1/flood/coverage"), ("GET", "/v1/flood/products"), ("GET", "/v1/flood/at"),
                   # M9: landslide layers (twin/api/landslide.py) — coverage states and product metadata, never a value
-                  ("GET", "/v1/landslide/coverage"), ("GET", "/v1/landslide/products"), ("GET", "/v1/landslide/at")}
+                  ("GET", "/v1/landslide/coverage"), ("GET", "/v1/landslide/products"), ("GET", "/v1/landslide/at"),
+                  # M10: critical infrastructure (twin/api/infrastructure.py) — coverage states and public (class C0)
+                  # assets for any session; sensitive (class C4) assets through the same routes only under an Owner
+                  # grant that the DATABASE checks (twin 0026), with a reason, audited
+                  ("GET", "/v1/infrastructure/coverage"), ("GET", "/v1/infrastructure/assets"),
+                  ("GET", "/v1/infrastructure/assets/{wsp_id}"), ("GET", "/v1/infrastructure/restricted"),
+                  ("GET", "/v1/infrastructure/export")}
 OPEN_ROUTES = {("GET", "/healthz"), ("GET", "/readyz")}
 
 
@@ -199,6 +207,8 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
     contributor; 3 of the 35 are POST) and 2 unauthenticated service probes.
     (24 before M7: the 4 contribution routes and the reviewer's reference-label-set listing were added; 29 before M8;
     32 before M9.)
+    Since M10 (2026-12-15): 41 application routes — 39 under /v1: 25 for any session (the 5 infrastructure routes
+    added) and 10 for an identity reviewer (the infrastructure quality report added); still 3 POST. (35 before M10.)
     Development adds 4 framework routes (the contract and its pages). Nothing is mounted: the 3D tiles are served by
     routes with the session dependency, not by a static mount. A route added without a session dependency fails here."""
     from fastapi.routing import APIRoute
@@ -209,7 +219,7 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
         if isinstance(r, APIRoute):
             for m in r.methods:
                 found[(m, r.path)] = _dependencies(r.dependant)
-    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | CONTRIBUTOR_ROUTES | OPEN_ROUTES and len(found) == 35
+    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | CONTRIBUTOR_ROUTES | OPEN_ROUTES and len(found) == 41
     for key in REVIEWER_ROUTES:
         assert {"reviewer", "authenticate"} <= found[key], key
     for key in CONTRIBUTOR_ROUTES:

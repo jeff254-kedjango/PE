@@ -133,6 +133,7 @@ def _create_tables(bind, model=None) -> None:
         _upgrade_sqlite_location_revision(bind)
         _upgrade_sqlite_operations(bind)
         _upgrade_sqlite_shop_view_key(bind)
+        _upgrade_sqlite_staff_management(bind)
 
     # Seed the Nairobi-metro neighbourhood rectangles (§8 Chunk C+). Idempotent: INSERT OR
     # IGNORE / ON CONFLICT DO NOTHING per slug — a restart on an already-seeded DB is a
@@ -547,6 +548,13 @@ from PE.commerce.core.rls_operations import OPERATIONS_ADDITIVE_DDL  # noqa: E40
 
 _ADDITIVE_DDL = _ADDITIVE_DDL + OPERATIONS_ADDITIVE_DDL
 
+# OD-30 (decided 2026-12-08; M9 / WP-C9 completion of 2026-12-15): the deactivation of a Staff membership — three
+# NULLable columns on ``memberships`` and their CHECK; literal statements in core/rls_governance.py
+# (GOVERNANCE_ADDITIVE_DDL), appended so they run in the same transaction. SQLite: _upgrade_sqlite_staff_management.
+from PE.commerce.core.rls_governance import GOVERNANCE_ADDITIVE_DDL  # noqa: E402
+
+_ADDITIVE_DDL = _ADDITIVE_DDL + GOVERNANCE_ADDITIVE_DDL
+
 
 # Global trade-search trigram indexes (navbar unified search) — a PERFORMANCE optimisation applied
 # SEPARATELY from the hard additive DDL above, and fail-SOFT. services.search matches a
@@ -727,6 +735,29 @@ def _upgrade_sqlite_operations(bind) -> None:
             "FROM listings l JOIN shops s ON s.id = l.shop_id "
             "WHERE l.post_kind = 'product' AND l.has_variants = 0 AND l.stock_qty >= 0 "
             "AND NOT EXISTS (SELECT 1 FROM inventory_ledger g WHERE g.listing_id = l.id)")
+
+
+def _upgrade_sqlite_staff_management(bind) -> None:
+    """The OD-30 upgrade (2026-12-15) of a SQLite (development / test) database whose ``memberships`` table predates
+    the deactivation of a Staff membership: the three NULLable ``suspended_*`` columns (SQLite's ALTER TABLE can add
+    them; no row changes), and the two ``memberships`` triggers of models/governance.py SQLITE_GOVERNANCE_DDL in
+    their current text — a trigger has no CREATE OR REPLACE on SQLite, so the superseded ones are dropped and
+    created again, in this transaction. The SQLite spelling of GOVERNANCE_ADDITIVE_DDL + the guard of
+    core/rls_governance.py; idempotent (a no-op when the column exists). (The CHECK is part of a table create_all
+    builds; SQLite cannot add one to an existing table — the trigger refuses the same rows.)"""
+    from PE.commerce.models.governance import SQLITE_GOVERNANCE_DDL
+    with bind.begin() as conn:
+        columns = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(memberships)")]
+        if not columns or "suspended_at" in columns:
+            return
+        conn.exec_driver_sql("ALTER TABLE memberships ADD COLUMN suspended_by VARCHAR")
+        conn.exec_driver_sql("ALTER TABLE memberships ADD COLUMN suspended_at DATETIME")
+        conn.exec_driver_sql("ALTER TABLE memberships ADD COLUMN suspension_reason VARCHAR(500)")
+        for trigger in ("trg_memberships_guard_u", "trg_memberships_guard_i"):
+            conn.exec_driver_sql(f"DROP TRIGGER IF EXISTS {trigger}")
+        for table, stmt in SQLITE_GOVERNANCE_DDL:
+            if table == "memberships":
+                conn.exec_driver_sql(stmt)
 
 
 def apply_row_security(bind=None, model=None) -> dict:

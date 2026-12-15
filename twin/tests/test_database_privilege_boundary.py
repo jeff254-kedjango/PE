@@ -207,7 +207,8 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     assert (rev_t["update"], rev_t["delete"]) == (0, 0) and R["twin_reviewer"]["sequences_usage_or_update"] == 0
     # … except the three restricted-read tables, which neither reads: the original bytes of a contributed file (M7),
     # since 0018 (OD-12 (b)) the audit of restricted reads, and since 0021 the committed restricted-read requests
-    assert rev_t["select"] == api_t["select"] == rev_t["total"] - 3 == api_t["total"] - 3
+    # (twin 0026, M10: two more — the Owner's grants to read C4 infrastructure and the committed requests of such reads)
+    assert rev_t["select"] == api_t["select"] == rev_t["total"] - 5 == api_t["total"] - 5
     # twin_contributor (M7): INSERT into exactly its two tables; no UPDATE / DELETE; no sequence. Until twin 0022 it
     # held "the same reads" as twin_api (83 of 86 tables, every view, every sequence's state). Now it reads FOUR tables
     # — the two readiness records, and (rows of the verified session only: row security) its submissions and its
@@ -247,6 +248,10 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     assert all(f["owner"] == "twin_verifier" and f["search_path_set"] for f in verifier), verifier
     own = [f for f in m["security_definer_functions"] if f["extension"] is None and f not in verifier]
     assert sorted(own, key=lambda f: f["function"]) == [
+        # twin 0026 (M10): the audited read of C4 infrastructure — a committed request, then the read
+        {"function": "twin_infrastructure_read(uuid)", "owner": "twin_owner", "extension": None, "search_path_set": True},
+        {"function": "twin_infrastructure_read_request(jsonb,text,text)", "owner": "twin_owner", "extension": None,
+         "search_path_set": True},
         {"function": "twin_restricted_read(uuid,date,timestamp with time zone)", "owner": "twin_owner", "extension": None,
          "search_path_set": True},
         {"function": "twin_restricted_read_request(text,text,text,text)", "owner": "twin_owner", "extension": None,
@@ -266,7 +271,9 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     # tables — the ones the contribution credential still reads — have row security (enabled, not forced: no
     # restricted credential holds a view) with five policies; the contributor's two are bound to the verified session.
     # Nothing else has.
-    assert m["row_security"] == {"tables_with_row_security": 10, "tables_forced": 8, "policies": 29}
+    # (twin 0026, M10: + the infrastructure register — enabled and forced, three policies — and ONE restrictive policy
+    # on each of asset and wsp_identity_ledger: 11 tables, 9 forced, 29 + 3 + 2 = 34 policies)
+    assert m["row_security"] == {"tables_with_row_security": 11, "tables_forced": 9, "policies": 34}
     mine = {(p["table"], p["policy"]): p for p in m["row_security_policies"] if p["table"] in ("contribution_submission",
                                                                                                "twin_operator_designation")}
     assert {k: (p["command"], p["roles"]) for k, p in mine.items()} == {
@@ -602,9 +609,10 @@ def test_the_database_hides_a_dwelling_from_every_service_credential_but_the_wor
         refused(contrib, "SET ROLE twin_worker", "permission denied to set role")
         refused(contrib, "ALTER TABLE asset DISABLE ROW LEVEL SECURITY", "must be owner")
         # every function of the twin but the audited read runs with the CALLER's rights (row security applies inside)
-        assert q(su, """SELECT array_agg(p.proname::text ORDER BY 1) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
-                          AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.objid = p.oid AND x.deptype = 'e')""")[0][0] \
-            in (["twin_restricted_read", "twin_restricted_read_request"], ["twin_restricted_read_request", "twin_restricted_read"])
+        # (twin 0026, M10: the audited read of C4 infrastructure is the same kind of exception — exactly these four, no other)
+        assert sorted(q(su, """SELECT array_agg(p.proname::text ORDER BY 1) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
+                          AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.objid = p.oid AND x.deptype = 'e')""")[0][0]) \
+            == ["twin_infrastructure_read", "twin_infrastructure_read_request", "twin_restricted_read", "twin_restricted_read_request"]
 
         # the worker (registration, matching, lifecycle, publication) reads every row, as the superuser counts them
         assert all(n >= 1 for n in reads(worker, d["wsp_id"]).values())

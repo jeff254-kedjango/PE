@@ -34,6 +34,9 @@ PUBLIC = {
 # Authenticate a calling SERVICE by its own secret (no user session involved).
 SERVICE = {("POST", f"{API}/commerce/users/lookup"),
            ("POST", "/internal/auth/introspect"), ("GET", "/internal/auth/health"),
+           # Commerce M10 / WP-C10: the receipt-notice consumer, by Commerce's own service secret
+           # (routers/internal_commerce.py; tests/test_commerce_receipt_consumer.py proves the dependency)
+           ("POST", "/internal/commerce/receipt-issued"),
            ("GET", "/metrics")}       # the metrics scraper, by METRICS_TOKEN (core/metrics.py); off when unset
 DOCS = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
 

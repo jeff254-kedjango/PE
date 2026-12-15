@@ -203,6 +203,22 @@ review). No trained or calibrated susceptibility model exists (`landslide_suscep
 | DS-INF-007 | Kenya Master Health Facility Registry (KMHFR) | Ministry of Health | https://kmhfr.health.go.ke | Kenya | Point | Live | NOT ACQUIRED | Live | REST / CSV | NOT VERIFIED | API (login NOT VERIFIED) | Coordinate quality varies | — | — | CATALOGUE-VISIBLE | S 2026-11-24 |
 | DS-INF-008 | Schools | Ministry of Education / OSM | UNKNOWN (official); OSM per DS-BLD-006 | — | Point | — | NOT ACQUIRED | — | — | ODbL (OSM) | Download (OSM) | Official register NOT VERIFIED | — | — | NOT VERIFIED | 2026-11-24 |
 
+#### G.1 Availability for M10 critical infrastructure — checked on the build host, 2026-12-15
+
+Read-only check; **nothing was downloaded or acquired for M10**, and no source was contacted. Details:
+[23-m10-critical-infrastructure.md](23-m10-critical-infrastructure.md).
+
+- No infrastructure dataset (roads, bridges, dams, utilities, health facilities, schools) is on disk, and the twin
+  holds no DS-INF source row. DS-INF-001 … DS-INF-008 stand as recorded above: not acquired, partner-dependent or
+  unverified. Their licence state is unchanged and unverified; ADR-0008 (ODbL strategy) is still open, so OSM-derived
+  roads (DS-INF-003) and OSM bridge / school tags are not ingested — and are in any case not an official register.
+- Dams and reservoirs have no row in this section: the candidate sources are in §E (DS-FLD-011, DS-FLD-012).
+- The M10 data contract lists every one of these sources with ingestion **not permitted**; ingestion of a real
+  dataset is refused until its source row records a verified licence and an authorisation. The only source the M10
+  migration adds is `m10.synthetic_fixture` (tests only; never publishable as real).
+- Coverage state for every infrastructure family and county is therefore `not_acquired` / unavailable — never
+  "no infrastructure".
+
 ### H. Property and professional information
 
 | ID | Dataset | Source | URL | Cov | Res | Temp | Acq | Upd | Fmt | Lic | Access | Quality | Proc | Deps | Status | Evid |

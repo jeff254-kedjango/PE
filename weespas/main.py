@@ -205,6 +205,10 @@ app.include_router(commerce_router, prefix="/api/v1", tags=["commerce"])
 # Service-to-service only (commerce / InSAR → the session authority). Deliberately outside
 # /api/v1: the gateway does not route /internal/ from the internet (deploy/*.conf).
 app.include_router(internal_auth_router)
+# Commerce M10 / WP-C10: the consumer of Commerce's `commerce.receipt.issued` outbox event — one inbox notification
+# per receipt, idempotent; external channels off (routers/internal_commerce.py). Service-to-service, Commerce's secret.
+from PE.weespas.routers.internal_commerce import router as internal_commerce_router  # noqa: E402
+app.include_router(internal_commerce_router)
 
 # Serve uploaded files (images, videos)
 #

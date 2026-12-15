@@ -269,7 +269,12 @@ PRIVATE_ZERO = {t: 0 for t in ("businesses", "business_identity_events", "shop_b
                                "shop_settings", "shop_opening_hours", "shop_hours_exceptions", "listing_variants",
                                "catalogue_events", "offers", "inventory_ledger", "suppliers", "supplier_prices",
                                "stock_transfers", "baskets", "basket_lines", "shop_orders", "shop_order_lines",
-                               "shop_order_events")}
+                               "shop_order_events",
+                               # M10 / WP-C10: the financial tables hold no row here either (their own suite:
+                               # tests/test_financial_records_append_only_postgres.py)
+                               "financial_records", "financial_delegations", "financial_delegation_revocations",
+                               "shop_receipts", "receipt_outbox", "receipt_delivery_attempts",
+                               "receipt_statutory_references")}
 NO_CONTEXT = {**PUBLIC, **PRIVATE_ZERO, "boost_grants": 1, "shop_sponsored_cap_overrides": 1}
 EXPECTED = {
     None: NO_CONTEXT,

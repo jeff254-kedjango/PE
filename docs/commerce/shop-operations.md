@@ -10,6 +10,14 @@ CONTRACT-READY
 > (Owner and Manager operate; every Staff duty-profile bundle is EMPTY until the Owner approves OD-29, so **Staff are
 > refused every route of §3 that carries a permission**). The permission-grid proposal is NOT POLICY.
 > Changes made to this contract after the first `CONTRACT-READY` are listed at the end (§12).
+> **Reconciliation 2026-12-15.** OD-29 and OD-30 were decided by the Project Owner on 8 December 2026 (register,
+> update of 2026-12-15). For this contract nothing changes: the model of OD-29 is predefined, Owner-approved duty
+> profiles with default deny, and **which operation each profile holds is not evidenced by an Owner-approved record**
+> — so every bundle is still empty and Staff are still refused every permissioned route of §3. "Until the Owner
+> approves OD-29" above now reads "until the Owner approves the content of the duty profiles". No route, request or
+> response of this document changed on 2026-12-15 (the Staff-management routes are
+> [shop-governance.md §8](shop-governance.md)); a shop order still carries `financial_state: "none"` here — money is
+> M10 / WP-C10, in its own routes.
 
 Contents: §1 conventions · §2 identities and the model in one page · §3 endpoint index · §4 branch profile, settings,
 hours · §5 catalogue, variants, publishing · §6 offers and price computation · §7 inventory, suppliers, transfers ·

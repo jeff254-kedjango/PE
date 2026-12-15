@@ -1,6 +1,10 @@
 # 07 — Milestone dependencies and risk register
 
 > Status: **PROPOSED** roadmap for Milestones 2–16. This document does not commit to dates.
+> **M17 added 2026-12-15 (Owner-directed):** a final strategic milestone after M16 — regional language accessibility,
+> adaptive AI-era cybersecurity and post-quantum cryptographic agility ([24](24-m17-regional-accessibility-adaptive-security-pq-agility.md)).
+> M2 – M16 keep their numbers, order, objectives and acceptance criteria; M17 is defined, not started.
+> **Current development status (reconciled 2026-12-15):** [§2.1](#21-current-development-status-reconciled-2026-12-15).
 > Commerce: M7 – M13 each carry a Commerce work package (owner directive 2026-12-04, [ADR-0015](decisions/ADR-0015-commerce-workstream-m7-m13.md), [15](15-commerce-development-plan-m7-m13.md)); the milestones' objectives are unchanged.
 > Milestone 2 progress and its verified scope: [08-m2-spatial-foundation.md](08-m2-spatial-foundation.md)
 > (database, roles, migrations, provenance contract, publication boundary; boundaries, tiles and the
@@ -39,6 +43,7 @@ flowchart LR
   M15 --> M16[M16 UX, hardening, release]
   M11 --> M16
   M14 --> M16
+  M16 --> M17[M17 Language accessibility, adaptive security, PQ agility]
 ```
 
 ## 2. Milestone mapping
@@ -60,6 +65,7 @@ flowchart LR
 | 14 | Neighbourhood and Commerce Intelligence | M5 | ADR-0003 (xref commerce `shops`) | Business/service locations linked to buildings; licence-filtered places. Scope unchanged; Commerce's own shops are WP-C7 (M7) and M14 consumes the Commerce public discovery contract of WP-C11 — relation to be confirmed (OD-39) | Per-feature licence check 100% (DS-COM-001) |
 | 15 | 4D Digital Twin and Integrated Risk Intelligence | M6, M7, M8, M9, M10, M13 | ADR-0004 bi-temporal | History APIs, temporal comparison, integrated risk with coverage-aware composition | Bi-temporal correctness tests; never "safe" from missing inputs |
 | 16 | Complete UX, Production Hardening and County-Wide Release | All | All | Containerised deployment, gateway wiring (incl. commerce), HA, SLO monitoring, security review, removal of dev seed credentials | 05 P-01–P-13 all measured and passing; DR drill; pen test |
+| 17 | Regional Language Accessibility, Adaptive AI-Era Cybersecurity and Post-Quantum Cryptographic Agility *(added 2026-12-15, Owner-directed; final milestone; defined, not started)* | M16 (the released interface, deployment and security review); WP-C10 receipt / notification text (M10); the open decisions OD-40 … OD-45 | [24](24-m17-regional-accessibility-adaptive-security-pq-agility.md); 06 (classification, audit); `ops/db` role and assertion model; ADR-0003 (identities stay distinct) | **A** five initial locales (`en-KE`, `sw-TZ`, `fr-CD`, `so-SO`, `am-ET`) with the LAN selector beside the Weespas logo, the whole product translated, human-reviewed protected text; **B** informed, explicit, revocable location choice with a technically accurate VPN statement; **C** threat model, compartment map, adaptive responses, containment and recovery, AI guardrails; **D** cryptographic inventory, algorithm / key versioning, isolated ML-KEM hybrid and ML-DSA prototypes, controlled migration | 24 §2.4 AC-17A-1 … 8, §3.4 AC-17B-1 … 7, §4.4 AC-17C-1 … 8, §5.4 AC-17D-1 … 7; independent security and cryptographic review; no claim of immunity; no experimental cryptography in production |
 
 **Commerce workstream (owner directive, 2026-12-04; [ADR-0015](decisions/ADR-0015-commerce-workstream-m7-m13.md)).**
 Every milestone from M7 to M13 carries a Commerce work package (WP-C7 … WP-C13) beside its unchanged objective; the
@@ -92,6 +98,78 @@ inventory is **NOT VERIFIED — DATA-BLOCKED**: the inventory gap of the row (DS
 LHASA are not acquired (requirements and procedure: 22 §5). "Susceptibility for 3 counties" is therefore delivered
 only as a terrain screening, not as a validated susceptibility model. The twin has no path that lets a landslide
 layer be recorded as validated (migration 0025). *Commerce WP-C9:* recorded elsewhere.
+
+**M9 reconciliation (2026-12-15; engineering record, not an Owner acceptance — supersedes, as current status, the
+M9 status note of 2026-12-07 above, which is kept as written).** *Landslide (Core M9):* the record run
+`m9l-411a46d3a3c5f7207fac` was re-verified against the files on disk without being re-run — integrity, inputs,
+three-county coverage, CRS, resolution, NoData, three byte-identical stored reproductions and a bit-identical
+partial recomputation ([22 §10](22-m9-landslide-susceptibility-screening.md)). **It is not registered in the standing
+twin database:** that database is at schema version 25 with the landslide register and its guards installed, and
+holds no landslide product, coverage record or generation and no county geography — its state is "no record", not
+`processed_awaiting_qc`; registration (after the M3 geography) is the Owner's step. One defect was corrected
+(ingestion dropped one hashed input from the recorded lineage). Statistical validation is unchanged: **NOT VERIFIED
+— DATA-BLOCKED** (DS-LS-004 unavailable; DS-LS-001 / 002 not acquired, licences not verified; no Owner-approved
+protocol). *Commerce WP-C9:* implemented and re-verified by engineering on SQLite and disposable PostgreSQL; OD-29
+and OD-30 are decided by the Owner (8 December 2026) and built — a Manager manages the Staff of its own scope; the
+per-operation content of each approved duty profile still awaits the Owner, so Staff hold no M9 operation in
+production; not accepted by the Project Owner ([WP-C9 record §7](../commerce/wp-c9-acceptance-record.md)).
+
+**M10 status note (2026-12-15; engineering record, not an Owner acceptance — the M10 row above is unchanged; M10 is
+not complete).** *Critical infrastructure (Core M10):* engineering foundations exist — twin migration `0026`
+(register of roads, bridges, dams / reservoirs, utilities and facilities on the existing asset identity; a mandatory
+sensitivity class from the 06 §2 scheme, C0 or C4, never defaulted; forced row-level security; audited, Owner-granted
+C4 reads; C4 public output withheld unless a recorded decision allows a generalised cell), a versioned data
+contract, validated idempotent ingestion, a quality report and API routes
+([23](23-m10-critical-infrastructure.md)). **No infrastructure dataset is acquired or ingested** (DS-INF-001 … 008
+unchanged: not acquired, partner-dependent or unverified; R-01 open); every test used synthetic fixtures on
+disposable PostgreSQL — software verification only. Against the row's verification requirement: sensitivity
+assignment is enforced at 100 % by the database for any registered asset; positional accuracy (05 §6.8) is **NOT
+VERIFIED** (no independent reference sample); attribute completeness on real data is **NOT RUN**; freshness has no
+defined target. Migration `0026` is **prepared, not applied**: the standing twin database stays at version 25 until
+the Owner approves, and the twin API of this code refuses a version-25 database (readiness is fail-closed).
+*Commerce WP-C10:* engineering scope built — append-only financial records with database guards, corrections as
+linked records, time-bounded financial delegation, shop receipts with a transactional notification outbox, the
+WeeStock contract `pe-commerce-financial-record/1`, the "NOT A TAX INVOICE" label and a disabled eTIMS adapter;
+AC-C10-1 … 7 statuses are in the [WP-C10 record](../commerce/wp-c10-acceptance-record.md). OD-31 … OD-34 remain
+open on their safe defaults, and **no financial write is possible in production** until the Owner approves which
+financial authority a Manager holds. Its schema is likewise prepared, not applied to the standing `commerce`
+database.
+
+### 2.1 Current development status (reconciled 2026-12-15)
+
+Published baseline: `main` at `10b4fa9` ("Implement PE security and experience hardening"), equal to `origin/main`.
+This table is the current-status view of the roadmap; the milestone rows of §2 and the dated notes above are the
+plan and its history and are not rewritten. "Engineering" statuses are not Owner acceptances. Test evidence for the
+work of 2026-12-15: [acceptance register §11.2](engineering-acceptance-register.md#112-m9-completion-and-m10--rows-added-2026-12-15).
+
+| M | State on 2026-12-15 | Record |
+|---|---|---|
+| 2 | implemented and verified | [08](08-m2-spatial-foundation.md) |
+| 3 | technical ACCEPTED WITH LIMITATIONS; external distribution not cleared (legal review) | [09](09-m3-environmental-acceptance.md) |
+| 4 | implemented and executed on real data; not accepted (no independent reference sample) | `twin/inventory/README.md` |
+| 5 | M5.1 implemented, full-scale population loaded and verified; M5.2 WS1 / WS2 implemented; D-1 and D-2 approved (2026-12-04); D-3 real-world evaluation deferred | [11](11-m5-1-identity-foundation.md), [12](12-m5-2-identity-operations.md), [13](13-m5-2-ws2-application-integration.md) |
+| 6 | substantially complete, not accepted (P-07 / P-08 open) | [14](14-m6-3d-twin-baseline.md) |
+| 7 | engineering hardening complete; real county-wide InSAR generations not produced (the active generation is synthetic); WP-C7 implemented; not accepted | [16](16-m7-csv-data-contribution.md), [17](17-m7-engineering-hardening-2026-12-05.md), [18](18-m7-security-hardening-2026-12-06.md) |
+| 8 | regional flood screening implemented; event-based validation NOT VERIFIED — DATA-BLOCKED; coastal inundation and event observations not produced; R-02 open; WP-C8 implemented, OD-29 / OD-30 since decided (see M9); not accepted | [20](20-m8-flood-hazard-screening.md), [21](21-m8-hardening-completion-2026-12-07.md), [WP-C8 record](../commerce/wp-c8-acceptance-record.md) |
+| 9 | Core: terrain screening re-verified, unvalidated, not registered in the standing database. WP-C9: implemented, re-verified, Manager governance built. Not accepted | note above; [22](22-m9-landslide-susceptibility-screening.md); [WP-C9 record](../commerce/wp-c9-acceptance-record.md) |
+| 10 | **in progress.** Core: foundations built, no data. WP-C10: engineering scope built, decisions open. Schemas prepared, not applied | note above; [23](23-m10-critical-infrastructure.md); [WP-C10 record](../commerce/wp-c10-acceptance-record.md) |
+| 11 – 16 | not started; order and scope unchanged | §2 |
+| 17 | defined 2026-12-15, not started | [24](24-m17-regional-accessibility-adaptive-security-pq-agility.md) |
+
+**Work published between the M9 engineering commit (`8dbe3a0`, 2026-12-08) and the baseline — recorded here because
+no roadmap document carried it.** `a071ac7` (2026-12-11) and `749af00` (2026-12-12): the InSAR-led digital-city
+frontend, media handling and visual identity. `75452dc` (2026-12-14): Weespas end-to-end and database-recovery test
+coverage. `10b4fa9` (2026-12-15): Weespas security and API hardening (the session-authority introspection route
+authenticates before it validates; test runs can no longer publish to a developer's live workers); Commerce
+governance and isolation test reconciliation with M9; the InSAR control API authenticates before validation; the
+Commerce trending feed no longer serves withdrawn listings from its cache; interactive API documentation and the
+OpenAPI schema are not served by a production instance of Weespas, Commerce, Mobility or the two InSAR services;
+bounded development worker pools, opt-in reload and a dedicated (prepared) Weespas worker database identity; the
+mobile advert carousel and the scoped visual refinements; the InSAR analysis shown per Twin building and the shop
+markers in the 3D city (verified on mocked data — the standing data links no shop or InSAR record to a Twin
+building); test-harness corrections. Performance measurements of that work were taken on a shared development
+machine and are comparisons, not acceptance against an approved target. These are completed, published engineering
+work; none is an Owner acceptance of a milestone.
 
 ## 3. Decision register status summary
 

@@ -208,6 +208,10 @@ def ingest(engine, doc: dict, *, check_ready: bool = True) -> dict:
            g=gen, s=SOURCE_SYSTEM, r=f"bundle sha256 {sha}; run {doc['run_id']}; regional, provisional, unvalidated screening "
                                      f"products: {len(doc['products'])}")
         by_input = {i["path"]: i for i in doc["inputs"]}
+        # hashed inputs of the run that NO product names (a real run: the county-boundary archive, used only to count
+        # cells in / outside a county): recorded on every county's run as 'run_level:<role>' — they fed no raster, but
+        # the run id and the manifest's county counts depend on them, so their checksum belongs to the lineage
+        run_level = sorted(set(by_input) - {i for p in doc["products"] for i in p["inputs"]})
         inputs, products, coverage = [], [], []
         produced = set()
         for iso in sorted({p["county_iso"] for p in doc["products"]}):
@@ -220,6 +224,10 @@ def ingest(engine, doc: dict, *, check_ready: bool = True) -> dict:
             for path in sorted({i for p in mine for i in p["inputs"]}):
                 i = by_input[path]
                 inputs.append({"r": run, "p": path, "h": i["sha256"], "b": i.get("bytes"), "role": i.get("role") or "input"})
+            for path in run_level:
+                i = by_input[path]
+                inputs.append({"r": run, "p": path, "h": i["sha256"], "b": i.get("bytes"),
+                               "role": f"run_level:{i.get('role') or 'input'}"})
             for p in mine:
                 inputs.append({"r": run, "p": f"{C.STORAGE_AREA}:{p['path']}", "h": p["sha256"], "b": p["bytes"],
                                "role": "screening_product"})

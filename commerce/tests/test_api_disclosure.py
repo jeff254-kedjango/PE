@@ -245,6 +245,9 @@ def test_ac_c9_6_live_no_customer_response_carries_the_shops_stock_or_supplier_d
     for method, template in reads:
         if any(p not in values for p in re.findall(r"{(\w+)}", template)):
             continue                                          # (an invitation / approval id: not a shop record)
+        if template.endswith("/shop-orders/{shop_order_id}/receipt"):
+            continue      # M10 / WP-C10: this order is unpaid — it has no receipt (404 by design; the paid case
+                          # and what a customer's receipt carries: tests/test_financial_permissions.py)
         url = template
         for name, value in values.items():
             url = url.replace("{" + name + "}", value)

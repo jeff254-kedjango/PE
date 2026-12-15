@@ -23,8 +23,8 @@ import { useCommerceSession } from "../hooks/useCommerceSession";
 import { GOVERNANCE_NETWORK_FUNCTIONS } from "../test-utils/governanceMock";
 
 import {
-  BUSINESS, MANAGER, OWNER, POLICY, SESSION, authority, catalogue, invitation, member, myMemberships, ownerMember,
-  permissionsMine, refusal, renderTeam,
+  BUSINESS, MANAGER, MANAGER_STAFF_MANAGEMENT, OWNER, POLICY, SESSION, SHOP, STAFF, authority, catalogue, invitation,
+  member, myMemberships, ownerMember, permissionsMine, refusal, renderTeam,
 } from "../test-utils/governanceHarness";
 import BusinessTeamPage from "./BusinessTeamPage";
 
@@ -241,5 +241,58 @@ describe("BusinessTeamPage — the Owner", () => {
       "Not invited. This business already has a Manager. Remove the current Manager first, then invite the new one",
     );
     expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+// OD-30 (decided by the Project Owner, 2026-12-08): the backend's introspection now allows a Manager to manage the
+// Staff of its scope. The page follows that answer: Staff rows with Deactivate / Remove, an invite form that
+// offers Staff only (and only the Manager's own shop for a shop-scoped Manager) — and still no activity log.
+describe("BusinessTeamPage — a Manager who manages the Staff of its scope (OD-30)", () => {
+  const cashier = member({ membership_id: "m-2", user_uuid: STAFF, role: "staff", duty_profile: "cashier", shop_id: SHOP });
+  beforeEach(() => {
+    mockMine.mockResolvedValue(permissionsMine("manager", {
+      permissions: { ...permissionsMine("manager").permissions, ...MANAGER_STAFF_MANAGEMENT },
+    }));
+    mockMemberships.mockResolvedValue(myMemberships(
+      [authority({ role: "manager", membership_id: "m-1", shop_id: SHOP })], MANAGER));
+    mockMembers.mockResolvedValue({ business_id: BUSINESS, members: [cashier] });      // what the backend sends a Manager
+  });
+
+  it("lists the Staff the backend sends, with Deactivate and Remove", async () => {
+    renderPage();
+    expect(await screen.findByTestId("business-team-role")).toHaveTextContent("your role: Manager");
+    await screen.findByTestId("members-table");
+    expect(mockMembers).toHaveBeenCalledWith(SESSION, BUSINESS, false);
+    expect(screen.getAllByTestId("member-row").map((r) => r.getAttribute("data-role"))).toEqual(["staff"]);
+    expect(screen.getByTestId("member-deactivate")).toBeInTheDocument();
+    expect(screen.getByTestId("member-remove")).toBeInTheDocument();
+  });
+
+  it("the invite form offers Staff only, in the Manager’s own shop only — and sends exactly that", async () => {
+    mockCreate.mockResolvedValue(invitation({ shop_id: SHOP, invited_by: MANAGER }));
+    renderPage();
+    await screen.findByTestId("members-table");
+    tab("Invitations");
+    expect(screen.getByTestId("invite-form")).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /Manager/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId("invite-staff-only")).toBeInTheDocument();
+    const scope = screen.getByLabelText("Scope") as HTMLSelectElement;
+    expect(Array.from(scope.options).map((o) => o.value)).toEqual([SHOP]);
+    await waitFor(() => expect(screen.getByLabelText("Duty profile")).toBeEnabled());
+    fireEvent.change(screen.getByLabelText("Weespas user ID"), { target: { value: "user-9" } });
+    fireEvent.change(screen.getByLabelText("Duty profile"), { target: { value: "cashier" } });
+    fireEvent.click(screen.getByTestId("invite-submit"));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledWith(SESSION, BUSINESS, {
+      invitee_user_uuid: "user-9", role: "staff", duty_profile: "cashier", shop_id: SHOP,
+    }));
+    expect(await screen.findByTestId("invitations-table")).toBeInTheDocument();
+  });
+
+  it("the activity log stays the Owner’s: said plainly, nothing requested", async () => {
+    renderPage();
+    await screen.findByTestId("members-table");
+    tab("Activity log");
+    expect(screen.getByTestId("team-not-allowed")).toHaveAttribute("data-permission", "staff.audit.read");
+    expect(mockDecisions).not.toHaveBeenCalled();
   });
 });

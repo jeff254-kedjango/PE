@@ -1,8 +1,10 @@
 // TeamNav — the staff-and-roles entries in the seller console header, drawn from the backend's
 // introspection and from nothing else:
 //
-//   * "Manage people" — one per business GET /me/memberships lists the caller as OWNER of. A person the
-//     backend does not list as an Owner gets no management entry.
+//   * "Manage people" — one per business GET /me/memberships lists the caller as OWNER of.
+//   * "Manage staff" — one per business it lists the caller as MANAGER of and not as Owner (OD-30, decided
+//     2026-12-08: a Manager manages the Staff of the shop or business its role covers). A person the backend
+//     lists as neither — a Staff member, a stranger — gets no management entry.
 //   * "My roles" — when the backend lists any authority in force, or an invitation is waiting for the
 //     caller's answer (GET /me/invitations?state=pending), which is then counted on the link.
 //
@@ -25,10 +27,13 @@ const TeamNav: React.FC<TeamNavProps> = ({ session }) => {
 
   const authorities = memberships.data?.authorities ?? [];
   const owned = authorities.filter((a) => a.role === 'owner');
+  const managed = authorities.filter((a, i, all) => a.role === 'manager'
+    && !owned.some((o) => o.business_id === a.business_id)
+    && all.findIndex((x) => x.role === 'manager' && x.business_id === a.business_id) === i);
   const waiting = invitations.data?.invitations.filter((i) => i.state === 'pending').length ?? 0;
   const showMine = authorities.length > 0 || waiting > 0;
 
-  if (owned.length === 0 && !showMine) return null;
+  if (owned.length === 0 && managed.length === 0 && !showMine) return null;
 
   return (
     <nav className="team-nav" aria-label="Staff and roles" data-testid="team-nav">
@@ -36,6 +41,12 @@ const TeamNav: React.FC<TeamNavProps> = ({ session }) => {
         <Link key={a.business_id} to={businessTeamPath(a.business_id)} className="seller-btn seller-btn--ghost"
               data-testid="team-nav-manage">
           Manage people{owned.length > 1 ? `: ${a.business_name ?? a.business_id}` : ''}
+        </Link>
+      ))}
+      {managed.map((a) => (
+        <Link key={`staff-${a.business_id}`} to={businessTeamPath(a.business_id)} className="seller-btn seller-btn--ghost"
+              data-testid="team-nav-manage-staff">
+          Manage staff{managed.length > 1 ? `: ${a.business_name ?? a.business_id}` : ''}
         </Link>
       ))}
       {showMine && (

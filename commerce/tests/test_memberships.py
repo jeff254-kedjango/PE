@@ -6,8 +6,15 @@ role under the production row-level security (every request binds its own verifi
   * the Owner is ``businesses.owner_user_uuid`` — never a membership row;
   * a membership exists only when the INVITED person accepts; nobody else can, whatever they know;
   * invitations expire and can be revoked; a membership ends by date or by revocation and stays as history;
-  * only the Owner appoints, replaces and removes the Manager, and assigns Staff (safe minimum, OD-30);
+  * only the Owner appoints and removes the Manager (OD-30, decided 2026-12-08); Staff manage nobody (OD-29).
+    What a Manager may do for the Staff of its scope: tests/test_staff_management.py;
   * nobody grants beyond their own authority; every governance change is attributed.
+
+Reconciliation 2026-12-15: three tests here pinned the superseded engineering safe minimum "a Manager manages no
+Staff" (the ``manager`` case of ``test_only_the_owner_invites_removes_and_reads_the_members``, two assertions of
+``test_nobody_grants_beyond_their_own_authority`` and the Staff case of
+``test_the_service_refuses_a_grant_by_a_non_owner_even_when_called_directly``). They now assert the Owner's
+decision; nothing else in them changed, and the Staff case of the first is extended, not loosened.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -230,10 +237,13 @@ def test_two_pending_manager_offers_only_one_becomes_the_manager(client, biz):
 
 # ----------------------------- who governs -----------------------------
 
-@pytest.mark.parametrize("role,profile", [("manager", None), ("staff", "sales_assistant")], ids=["manager", "staff"])
-def test_only_the_owner_invites_removes_and_reads_the_members(client, biz, role, profile):
-    """Safe minimum awaiting OD-30: a Manager manages no Staff yet; Staff never do."""
-    who = MANAGER if role == "manager" else STAFF
+@pytest.mark.parametrize("role,profile", [("staff", "sales_assistant")], ids=["staff"])
+def test_staff_invite_assign_deactivate_remove_and_read_nobody(client, biz, role, profile):
+    """OD-29 / OD-30 (decided 2026-12-08): Staff cannot grant themselves permissions or assign permissions to other
+    Staff — a Staff member reads, invites, assigns, deactivates, reactivates and removes nobody, itself included.
+    (Until 2026-12-15 this test also had a ``manager`` case, for the superseded safe minimum "a Manager manages no
+    Staff"; a Manager's rights and limits are tests/test_staff_management.py.)"""
+    who = STAFF
     mine = member(client, OWNER, biz["business_id"], who, role, duty_profile=profile)
     victim = member(client, OWNER, biz["business_id"], OTHER, "staff", duty_profile="cashier", shop_id=biz["shop1"])
     pending = invite(client, OWNER, biz["business_id"], OUTSIDER, "staff", duty_profile="cashier")
@@ -248,6 +258,11 @@ def test_only_the_owner_invites_removes_and_reads_the_members(client, biz, role,
         client.post(f"{base}/invitations/{pending['invitation_id']}/revoke", json={}, headers=auth(who)),
         client.post(f"{base}/members/{victim['membership_id']}/revoke", json={}, headers=auth(who)),
         client.post(f"{base}/members/{mine['membership_id']}/revoke", json={}, headers=auth(who)),
+        client.post(f"{base}/members/{victim['membership_id']}/deactivate", json={}, headers=auth(who)),
+        client.post(f"{base}/members/{victim['membership_id']}/reactivate", headers=auth(who)),
+        client.post(f"{base}/members/{mine['membership_id']}/deactivate", json={}, headers=auth(who)),
+        client.post(f"{base}/invitations", headers=auth(who),
+                    json={"invitee_user_uuid": who, "role": "staff", "duty_profile": "cashier"}),
     ]
     assert [(r.status_code, code(r)) for r in attempts] == [(403, "permission-denied")] * len(attempts)
     members = _members(client, biz["business_id"], include_ended="true").json()["members"]
@@ -297,19 +312,32 @@ def test_nobody_grants_beyond_their_own_authority():
     assert memberships.grant_within_authority(owner, perms.MANAGER, None)
     assert memberships.grant_within_authority(owner, perms.STAFF, "cashier")
     assert not memberships.grant_within_authority(staff, perms.MANAGER, None)     # a Manager can more than Staff
-    assert memberships.grant_within_authority(manager, perms.STAFF, "cashier")    # within authority — but …
-    assert manager.outcome("staff.staff.assign") == perms.DENIED                  # … not permitted (OD-30 open)
-    assert manager.outcome("staff.manager.appoint") == perms.DENIED
+    assert memberships.grant_within_authority(manager, perms.STAFF, "cashier")    # within authority, and …
+    assert manager.outcome("staff.staff.assign") == perms.ALLOWED                 # … permitted (OD-30, 2026-12-08)
+    assert manager.outcome("staff.manager.appoint") == manager.outcome("staff.manager.remove") == perms.DENIED
+    # (a Manager role is not "beyond" a Manager's authority — what forbids it is the Owner's exclusive permission)
+    for key in ("staff.staff.assign", "staff.staff.remove", "staff.staff.deactivate", "staff.staff.reactivate",
+                "staff.manager.appoint", "staff.manager.remove", "staff.invitation.create", "staff.member.remove"):
+        assert staff.outcome(key) == perms.DENIED, key                            # Staff grant nothing (OD-29)
     assert owner.outcome("staff.manager.appoint") == owner.outcome("staff.manager.remove") == perms.ALLOWED
 
 
 def test_the_service_refuses_a_grant_by_a_non_owner_even_when_called_directly(client, biz, db_session):
+    """The service itself — not only the route — keeps OD-30: a Manager appoints no Manager; a Staff member grants
+    nothing; and an authority that CLAIMS to be a Manager without a Manager membership in force governs nobody.
+    (Until 2026-12-15 the Manager's Staff invitation was refused here too: the superseded safe minimum.)"""
     m = member(client, OWNER, biz["business_id"], MANAGER, "manager")
-    authority = memberships.Authority(MANAGER, biz["business_id"], None, perms.MANAGER, None, m["membership_id"])
-    for role, profile in (("manager", None), ("staff", "cashier")):
+    s = member(client, OWNER, biz["business_id"], STAFF, "staff", duty_profile="cashier")
+    manager = memberships.Authority(MANAGER, biz["business_id"], None, perms.MANAGER, None, m["membership_id"])
+    staff = memberships.Authority(STAFF, biz["business_id"], None, perms.STAFF, "cashier", s["membership_id"])
+    forged = memberships.Authority(STAFF, biz["business_id"], None, perms.MANAGER, None, s["membership_id"])
+    for authority, role, profile, expected in (
+            (manager, "manager", None, "permission-denied"), (staff, "manager", None, "permission-denied"),
+            (staff, "staff", "cashier", "permission-denied"), (forged, "manager", None, "permission-denied"),
+            (forged, "staff", "cashier", "outside-scope")):
         with pytest.raises(memberships.GovernanceError) as exc:
             memberships.invite(db_session, authority, invitee_user_uuid="c8-friend", role=role, duty_profile=profile)
-        assert (exc.value.status_code, exc.value.detail) == (403, "permission-denied")
+        assert (exc.value.status_code, exc.value.detail) == (403, expected), (authority.user_uuid, role)
     assert db_session.query(MembershipInvitation).filter_by(invitee_user_uuid="c8-friend").count() == 0
 
 

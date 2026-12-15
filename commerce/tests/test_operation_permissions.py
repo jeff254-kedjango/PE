@@ -252,7 +252,10 @@ def test_every_m9_operation_has_a_probe_and_declares_an_operation_permission():
     for entry in perms.CATALOGUE:
         if entry.kind == perms.FINANCIAL_WRITE:
             assert {perms.evaluate(entry.key, r, "cashier") for r in perms.ROLES} == {"denied"}, entry.key
-            assert entry.planned, f"{entry.key}: a financial write is in use by a route"
+            # (pin extended by M10 / WP-C10: financial writes are in use since then — by FINANCIAL-bound routes
+            # only, never by a membership-bound M9 route: no M9 operation declares one)
+            assert entry.planned or entry.key in perms.FINANCIAL_BOUND, entry.key
+            assert entry.key not in used, f"{entry.key}: a financial write is declared by an M9 operation"
 
 
 # ----------------------------- 1. production: Staff are refused every operation -----------------------------

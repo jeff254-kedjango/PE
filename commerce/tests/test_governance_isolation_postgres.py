@@ -13,6 +13,14 @@ permission decisions. Then, connected as each role, with the principal a databas
            transaction, while the principal's assertion (the Weespas session) stays valid.
   AC-C8-8  each cross-shop purpose records its purpose under its OWN role; the runtime role can write none.
   readiness  production start-up refuses a database that misses one of the new protections.
+
+Reconciliation 2026-12-15 (OD-30, decided by the Project Owner on 2026-12-08: a Manager manages the STAFF of its own
+scope). Three pins of this file encoded the superseded safe minimum "a Manager reaches no membership but its own" and
+were changed to the decision — each is marked where it stands: the rows a Manager READS (``REACH``: + the Staff
+memberships and Staff invitations of its scope, never a Manager's), two ``CROSS_ZERO`` statements and one
+``FORGERIES`` statement in which a business-wide Manager acted on Staff of its own business (now legitimate; each
+was replaced by the same statement from a Manager OUTSIDE the scope, and by one against a Manager). Nothing else
+was loosened. What a Manager may and may not do at the database: tests/test_staff_management_postgres.py.
 """
 from __future__ import annotations
 
@@ -224,9 +232,12 @@ REACH = {
     ALICE: {"memberships": A_MEMBERSHIPS, "membership_invitations": A_INVITATIONS,
             "permission_approvals": {"appr-A1", "appr-A1-ok", "appr-A2"},
             "permission_decisions": {"dec-A-owner", "dec-A-staff"}},
-    AMGR: {"memberships": {"m-amgr"}, "membership_invitations": {"inv-m-amgr"},
+    # OD-30 (2026-12-08): a Manager also reads the STAFF memberships and Staff invitations of its scope — the
+    # business-wide Manager those of the business, the Manager of shop A2 those of shop A2 — and no Manager's.
+    AMGR: {"memberships": {"m-amgr", "m-astf", "m-astf2", "m-frank"},
+           "membership_invitations": {"inv-m-amgr", "inv-m-astf", "inv-m-astf2", "inv-m-frank", "inv-A-pending"},
            "permission_approvals": {"appr-A1", "appr-A1-ok", "appr-A2"}},        # the business-wide Manager
-    GINA: {"memberships": {"m-gina"}, "membership_invitations": {"inv-m-gina"},
+    GINA: {"memberships": {"m-gina", "m-astf2"}, "membership_invitations": {"inv-m-gina", "inv-m-astf2"},
            "permission_approvals": {"appr-A2"}},                                 # the Manager of shop A2 ONLY
     ASTF: {"memberships": {"m-astf"}, "membership_invitations": {"inv-m-astf"},
            "permission_approvals": {"appr-A1", "appr-A1-ok"}, "permission_decisions": {"dec-A-staff"}},
@@ -235,7 +246,8 @@ REACH = {
     FRANK: {"memberships": {"m-frank"}, "membership_invitations": {"inv-m-frank"}},      # revoked: own history only
     DORA: {"membership_invitations": {"inv-A-pending"}},
     BOB: B_ROWS,
-    BMGR: {"memberships": {"m-bmgr"}, "membership_invitations": {"inv-m-bmgr"},
+    BMGR: {"memberships": {"m-bmgr", "m-bstf"},                                 # OD-30: + the Staff of its business
+           "membership_invitations": {"inv-m-bmgr", "inv-m-bstf", "inv-B-pending"},
            "permission_approvals": {"appr-B1"}},
     BSTF: {"memberships": {"m-bstf"}, "membership_invitations": {"inv-m-bstf"},
            "permission_approvals": {"appr-B1"}},
@@ -287,12 +299,18 @@ CROSS_ZERO = [
     # (who, statement) — rows of another business, or of another shop, are INVISIBLE to the write: 0 rows
     (ALICE, "UPDATE memberships SET revoked_by = 'alice-c8', revoked_at = now() WHERE business_id = 'biz-B'"),
     (AMGR, "UPDATE memberships SET revoked_by = 'amgr-c8', revoked_at = now() WHERE business_id = 'biz-B'"),
-    (AMGR, "UPDATE memberships SET revoked_by = 'amgr-c8', revoked_at = now() WHERE id = 'm-astf'"),
+    # OD-30 (2026-12-08): until 2026-12-15 the next statement was AMGR (the business-wide Manager) revoking m-astf —
+    # now its right. The boundary it pinned is kept from OUTSIDE the scope, and against a Manager:
+    (GINA, "UPDATE memberships SET revoked_by = 'gina-c8', revoked_at = now() WHERE id = 'm-astf'"),   # another shop
+    (AMGR, "UPDATE memberships SET revoked_by = 'amgr-c8', revoked_at = now() WHERE id = 'm-gina'"),   # a Manager
+    (AMGR, "UPDATE memberships SET revoked_by = 'amgr-c8', revoked_at = now() WHERE id = 'm-amgr'"),   # itself
+    (BMGR, "UPDATE memberships SET revoked_by = 'bmgr-c8', revoked_at = now() WHERE id = 'm-astf'"),   # other business
     (ASTF, "UPDATE memberships SET revoked_by = 'astf-c8', revoked_at = now() WHERE id = 'm-astf2'"),
     (ALICE, "UPDATE membership_invitations SET state = 'revoked', revoked_by = 'alice-c8', revoked_at = now() "
             "WHERE id = 'inv-B-pending'"),
-    (AMGR, "UPDATE membership_invitations SET state = 'revoked', revoked_by = 'amgr-c8', revoked_at = now() "
-           "WHERE id = 'inv-A-pending'"),
+    # OD-30: until 2026-12-15 this was AMGR on inv-A-pending (a Staff invitation of its business: now its right)
+    (GINA, "UPDATE membership_invitations SET state = 'revoked', revoked_by = 'gina-c8', revoked_at = now() "
+           "WHERE id = 'inv-A-pending'"),                                         # a Staff invitation of shop A1
     (CAROL, "UPDATE membership_invitations SET state = 'accepted', responded_at = now() WHERE id = 'inv-A-pending'"),
     (AMGR, "UPDATE permission_approvals SET state = 'approved', decided_by = 'amgr-c8', decided_role = 'manager', "
            "decided_membership_id = 'm-amgr', decided_at = now() WHERE id = 'appr-B1'"),
@@ -335,9 +353,18 @@ _DECISION = ("INSERT INTO permission_decisions (id, actor_user_uuid, actor_role,
              "{role}, {membership}, {business}, {shop}, 'catalogue.listing.update', {outcome}, {effect}, {ref}, "
              "{approval}, {approver})")
 FORGERIES = [
-    # --- invitations: only the Owner, as itself, in its own business ---
-    ("a-manager-invites", AMGR, _INVITE.format(business="'biz-A'", shop="NULL", invitee="'mallory'", role="'staff'",
-                                               profile="'cashier'", by="'amgr-c8'")),
+    # --- invitations: the Owner, as itself, in its own business; a Manager, as itself, Staff within its scope ---
+    # OD-30 (2026-12-08): until 2026-12-15 the first case was "a-manager-invites" (AMGR, Staff, its whole business:
+    # now its right). The boundary is kept from a Manager OUTSIDE the scope:
+    ("a-shop-manager-invites-business-wide", GINA, _INVITE.format(
+        business="'biz-A'", shop="NULL", invitee="'mallory'", role="'staff'", profile="'cashier'", by="'gina-c8'")),
+    ("a-shop-manager-invites-into-another-shop", GINA, _INVITE.format(
+        business="'biz-A'", shop="'shop-A1'", invitee="'mallory'", role="'staff'", profile="'cashier'",
+        by="'gina-c8'")),
+    ("a-manager-invites-in-the-owners-name", AMGR, _INVITE.format(
+        business="'biz-A'", shop="NULL", invitee="'mallory'", role="'staff'", profile="'cashier'", by="'alice-c8'")),
+    ("a-manager-invites-into-another-business", AMGR, _INVITE.format(
+        business="'biz-B'", shop="NULL", invitee="'mallory'", role="'staff'", profile="'cashier'", by="'amgr-c8'")),
     ("a-manager-appoints-a-manager", AMGR, _INVITE.format(business="'biz-A'", shop="'shop-A1'", invitee="'mallory'",
                                                           role="'manager'", profile="NULL", by="'amgr-c8'")),
     ("staff-invites", ASTF, _INVITE.format(business="'biz-A'", shop="'shop-A1'", invitee="'mallory'", role="'staff'",

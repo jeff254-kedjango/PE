@@ -7,11 +7,21 @@
     POST /me/invitations/{invitation_id}/decline
     GET  /shops/{shop_id}/permissions/mine                        the caller's role and outcomes in this shop
     GET  /businesses/{business_id}/permissions/mine               … in this business
-    GET  /businesses/{business_id}/members                        Owner: the members and their history
-    POST /businesses/{business_id}/members/{membership_id}/revoke Owner: remove a Manager / Staff member
-    GET  /businesses/{business_id}/invitations                    Owner
-    POST /businesses/{business_id}/invitations                    Owner: invite a Manager / a Staff member
+    GET  /businesses/{business_id}/members                        Owner: the members and their history;
+                                                                  a Manager: the Staff of its scope
+    POST /businesses/{business_id}/members/{membership_id}/revoke Owner: remove a Manager / Staff member;
+                                                                  a Manager: remove a Staff member of its scope
+    POST /businesses/{business_id}/members/{membership_id}/deactivate   Owner / Manager in scope: a Staff member
+    POST /businesses/{business_id}/members/{membership_id}/reactivate   Owner / Manager in scope: a Staff member
+    GET  /businesses/{business_id}/invitations                    Owner; a Manager: Staff invitations of its scope
+    POST /businesses/{business_id}/invitations                    Owner: invite a Manager / a Staff member;
+                                                                  a Manager: invite a Staff member within its scope
     POST /businesses/{business_id}/invitations/{invitation_id}/revoke
+
+OD-30 (decided by the Project Owner, 2026-12-08): the Owner alone appoints and removes a Manager; a Manager invites,
+assigns an approved duty profile to, deactivates, reactivates and removes STAFF within the scope of its own
+membership — never a Manager, never itself, never outside that scope (services/memberships.py; the database
+policies: core/rls_governance.py). Staff are refused all of it.
     GET  /businesses/{business_id}/permission-decisions           Owner: who did what under which permission
     GET  /shops/{shop_id}/approvals                               approver: the shop's requests; a member: its own
     GET  /shops/{shop_id}/approvals/{approval_id}
@@ -133,10 +143,13 @@ def business_members(
     db: Session = Depends(scoped_db),
     ctx: Authorised = Depends(authorised),
 ) -> schemas.MembersOut:
-    """The Owner and the members in force; ``include_ended=true`` adds the expired and revoked ones (the history)."""
+    """The Owner: the Owner and the members in force. A Manager: the Staff of its scope (the whole business for a
+    business-wide membership, its one shop otherwise) — no Manager, and not the Owner's business record. A
+    deactivated Staff member is listed with ``state: "deactivated"``; ``include_ended=true`` adds the expired and
+    revoked ones (the history)."""
     business, rows = memberships.business_members(db, ctx.authority, include_ended)
-    return schemas.MembersOut(business_id=str(business.id), members=[
-        schemas.owner_member_out(business), *(schemas.to_member_out(m) for m in rows)])
+    owner = [schemas.owner_member_out(business)] if business is not None else []
+    return schemas.MembersOut(business_id=business_id, members=[*owner, *(schemas.to_member_out(m) for m in rows)])
 
 
 @router.post("/businesses/{business_id}/members/{membership_id}/revoke", response_model=schemas.MemberOut)
@@ -149,11 +162,51 @@ def revoke_membership(
     ctx: Authorised = Depends(authorised),
     _principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.MemberOut:
-    """Remove a Manager or a Staff member. The membership stays as history (who, when, why); the person is refused
-    on their next request. 409 ``membership-not-active`` if already revoked."""
+    """Remove a member: the Owner a Manager or a Staff member, a Manager a Staff member of its scope (anything else
+    is the uniform 404 for a Manager). The membership stays as history (who, when, why); the person is refused on
+    their next request. 409 ``membership-not-active`` if already revoked."""
     try:
         return schemas.to_member_out(memberships.revoke_membership(
             db, ctx.authority, membership_id, body.reason, operation_ref=ctx.operation_ref))
+    except memberships.GovernanceError as exc:
+        raise governance_error(exc)
+
+
+@router.post("/businesses/{business_id}/members/{membership_id}/deactivate", response_model=schemas.MemberOut)
+@declare("staff.member.deactivate", binding=MEMBERSHIP, scope=SCOPE_BUSINESS)
+def deactivate_membership(
+    business_id: str,
+    membership_id: str,
+    body: schemas.ReasonIn,
+    db: Session = Depends(scoped_db),
+    ctx: Authorised = Depends(authorised),
+    _principal: CommercePrincipal = Depends(_require_write),
+) -> schemas.MemberOut:
+    """Deactivate a Staff member (the Owner; a Manager within its scope). The membership is kept — same person,
+    shop and duty profile — but is not in force: the person is refused on their next request until it is
+    reactivated. 404 for a Manager outside its scope; 409 ``deactivation-staff-only`` (a Manager is not
+    deactivated), ``membership-deactivated``, ``membership-not-active``."""
+    try:
+        return schemas.to_member_out(memberships.deactivate_membership(
+            db, ctx.authority, membership_id, body.reason, operation_ref=ctx.operation_ref))
+    except memberships.GovernanceError as exc:
+        raise governance_error(exc)
+
+
+@router.post("/businesses/{business_id}/members/{membership_id}/reactivate", response_model=schemas.MemberOut)
+@declare("staff.member.deactivate", binding=MEMBERSHIP, scope=SCOPE_BUSINESS)
+def reactivate_membership(
+    business_id: str,
+    membership_id: str,
+    db: Session = Depends(scoped_db),
+    ctx: Authorised = Depends(authorised),
+    _principal: CommercePrincipal = Depends(_require_write),
+) -> schemas.MemberOut:
+    """Lift a deactivation (the Owner; a Manager within its scope): the membership is in force again exactly as it
+    was granted. 409 ``membership-not-deactivated``, ``membership-not-active``."""
+    try:
+        return schemas.to_member_out(memberships.reactivate_membership(
+            db, ctx.authority, membership_id, operation_ref=ctx.operation_ref))
     except memberships.GovernanceError as exc:
         raise governance_error(exc)
 
@@ -179,8 +232,11 @@ def create_invitation(
     ctx: Authorised = Depends(authorised),
     _principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.InvitationOut:
-    """Invite ONE Weespas person as Manager, or as Staff with a duty profile — for the whole business
-    (``shop_id`` null) or one of its shop locations. Nothing is granted until that person accepts.
+    """Invite ONE Weespas person as Manager (the Owner only), or as Staff with one of the predefined duty profiles
+    (the Owner; a Manager within the scope of its own membership) — for the whole business (``shop_id`` null) or one
+    of its shop locations. Nothing is granted until that person accepts. For a Manager: 403 ``permission-denied``
+    (a Manager invitation), 403 ``outside-scope`` (a shop or the whole business outside its membership), 403
+    ``grant-beyond-authority``.
     422 ``role-invalid`` / ``duty-profile-required`` / ``duty-profile-not-allowed`` / ``invitee-invalid`` /
     ``invitee-is-owner`` / ``shop-not-in-business`` / ``expiry-invalid`` / ``membership-end-invalid``;
     409 ``invitation-pending`` / ``membership-exists`` / ``manager-exists``."""
@@ -203,10 +259,12 @@ def revoke_invitation(
     ctx: Authorised = Depends(authorised),
     _principal: CommercePrincipal = Depends(_require_write),
 ) -> schemas.InvitationOut:
-    """Withdraw a pending invitation. 409 ``invitation-not-pending``."""
+    """Withdraw a pending invitation (a Manager: a Staff invitation of its scope; any other is 404).
+    409 ``invitation-not-pending``."""
     ctx.attribute(invitation_id=invitation_id)
     try:
-        return schemas.to_invitation_out(memberships.revoke_invitation(db, ctx.authority, invitation_id, body.reason))
+        return schemas.to_invitation_out(memberships.revoke_invitation(
+            db, ctx.authority, invitation_id, body.reason, operation_ref=ctx.operation_ref))
     except memberships.GovernanceError as exc:
         raise governance_error(exc)
 

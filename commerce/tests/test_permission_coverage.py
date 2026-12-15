@@ -76,7 +76,9 @@ def test_ac_c8_6_every_permission_in_use_is_declared_by_a_route_and_planned_ones
     declared = {d.permission for _m, _p, d, _c in _inventory()}
     # checked inside the service for the role granted / removed, under a route's general permission
     by_service = {"staff.manager.appoint", "staff.manager.remove", "staff.staff.assign", "staff.staff.remove",
-                  "staff.approval.read"}
+                  "staff.approval.read",
+                  # OD-30 (2026-12-15): under the route permission staff.member.deactivate (pin extended)
+                  "staff.staff.deactivate", "staff.staff.reactivate"}
     for permission in perms.CATALOGUE:
         if permission.planned:
             assert permission.key not in declared, permission.key
@@ -114,8 +116,18 @@ def test_ac_c8_6_an_undeclared_route_fails():
 def test_ac_c8_6_a_declaration_cannot_name_what_the_catalogue_does_not_hold():
     with pytest.raises(ValueError, match="unknown permission"):
         perms.declare("catalogue.listing.teleport", binding=perms.OWNER_ACCOUNT)
+    # (pin moved by M10 / WP-C10: payments.refund.issue is in use since then; this key is still only planned)
     with pytest.raises(ValueError, match="planned"):
-        perms.declare("payments.refund.issue", binding=perms.MEMBERSHIP, scope=perms.SCOPE_SHOP)
+        perms.declare("payments.settlement.manage", binding=perms.MEMBERSHIP, scope=perms.SCOPE_SHOP)
+    # M10 / WP-C10: a financial write is declared with the FINANCIAL binding and with nothing else — the general
+    # engine (MEMBERSHIP) and the owner-account binding can never carry one; nothing else is FINANCIAL-bound
+    for binding in (perms.MEMBERSHIP, perms.OWNER_ACCOUNT):
+        with pytest.raises(ValueError, match="financial"):
+            perms.declare("payments.refund.issue", binding=binding, scope=perms.SCOPE_SHOP)
+    with pytest.raises(ValueError, match="financial"):
+        perms.declare("catalogue.listing.update", binding=perms.FINANCIAL, scope=perms.SCOPE_SHOP)
+    with pytest.raises(ValueError, match="names its shop"):
+        perms.declare("payments.refund.issue", binding=perms.FINANCIAL, scope=perms.SCOPE_BUSINESS)
     with pytest.raises(ValueError, match="bound"):
         perms.declare("catalogue.listing.update")
     with pytest.raises(ValueError, match="scope"):

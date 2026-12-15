@@ -15,6 +15,7 @@ import {
   acceptInvitation,
   cancelApproval,
   createInvitation,
+  deactivateMembership,
   decideApproval,
   declineInvitation,
   getApproval,
@@ -27,6 +28,7 @@ import {
   listMyInvitations,
   listPermissionDecisions,
   listShopApprovals,
+  reactivateMembership,
   revokeInvitation,
   revokeMembership,
   type ApprovalOut,
@@ -173,6 +175,21 @@ export function useRevokeMembership(session: CommerceSession | null, businessId:
   const qc = useQueryClient();
   return useMutation<MemberOut, Error, { membershipId: string; reason?: string }>({
     mutationFn: ({ membershipId, reason }) => revokeMembership(need(session), businessId, membershipId, reason),
+    onSettled: (_data, error) => {
+      qc.invalidateQueries({ queryKey: key(session, 'business', businessId, 'members') });
+      reaskAuthority(qc, session, error);
+    },
+  });
+}
+
+/** Deactivate (`active: false`) or reactivate (`active: true`) a Staff member — OD-30. */
+export function useSetMembershipActive(session: CommerceSession | null, businessId: string) {
+  const qc = useQueryClient();
+  return useMutation<MemberOut, Error, { membershipId: string; active: boolean; reason?: string }>({
+    mutationFn: ({ membershipId, active, reason }) =>
+      active
+        ? reactivateMembership(need(session), businessId, membershipId)
+        : deactivateMembership(need(session), businessId, membershipId, reason),
     onSettled: (_data, error) => {
       qc.invalidateQueries({ queryKey: key(session, 'business', businessId, 'members') });
       reaskAuthority(qc, session, error);

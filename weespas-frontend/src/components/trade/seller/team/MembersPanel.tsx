@@ -1,12 +1,17 @@
-// MembersPanel — the people of a business, for its Owner: the Owner first, then each Manager / Staff member
-// with role, scope, duty profile, dates and state. "Include ended" adds expired and removed memberships (the
-// history the backend keeps). Removing a member asks for a reason and a confirmation.
+// MembersPanel — the people the backend lists for the caller. For the Owner: the Owner first, then each
+// Manager / Staff member. For a Manager (OD-30, decided 2026-12-08): the Staff of the shop or business its
+// Manager role covers — the backend sends nothing else. Each row: role, scope, duty profile, dates and state.
+// "Include ended" adds expired and removed memberships (the history the backend keeps). Removing a member
+// asks for a reason and a confirmation; a Staff member can also be deactivated (kept, refused until
+// reactivated) and reactivated.
 //
 // The Remove control is SHOWN only when the backend's introspection says `staff.member.remove` is allowed
-// (canRemove). That is presentation: the backend decides again on the request, and its refusal is displayed.
+// (canRemove), Deactivate / Reactivate only when it says `staff.member.deactivate` is (canDeactivate) and
+// only on a Staff row. That is presentation: the backend decides again on the request — whose row, in which
+// scope — and its refusal is displayed.
 import React, { useState } from 'react';
 import { useToast } from '../../../../context/ToastContext';
-import { useMembers, useRevokeMembership } from '../../../../hooks/useGovernance';
+import { useMembers, useRevokeMembership, useSetMembershipActive } from '../../../../hooks/useGovernance';
 import type { CommerceSession } from '../../../../api/commerce';
 import { REASON_MAX_LEN, type DutyProfileOut, type MemberOut, type ShopRef } from '../../../../api/governance';
 import SellerModal from '../SellerModal';
@@ -23,15 +28,38 @@ interface MembersPanelProps {
   me: string | null;
   /** From GET /businesses/{id}/permissions/mine: `staff.member.remove` === 'allowed'. */
   canRemove: boolean;
+  /** … `staff.member.deactivate` === 'allowed' (Staff rows only; the backend decides the scope). */
+  canDeactivate?: boolean;
+  /** … `staff.manager.appoint` === 'allowed': the caller may also invite a Manager (words of the empty list). */
+  canAppointManager?: boolean;
 }
 
-const MembersPanel: React.FC<MembersPanelProps> = ({ session, businessId, shops, profiles, me, canRemove }) => {
+const MembersPanel: React.FC<MembersPanelProps> = ({
+  session, businessId, shops, profiles, me, canRemove, canDeactivate = false, canAppointManager = true,
+}) => {
   const { toast } = useToast();
   const [includeEnded, setIncludeEnded] = useState(false);
   const { data, isLoading, isError, error } = useMembers(session, businessId, includeEnded);
   const revoke = useRevokeMembership(session, businessId);
+  const setActive = useSetMembershipActive(session, businessId);
   const [removing, setRemoving] = useState<MemberOut | null>(null);
   const [reason, setReason] = useState('');
+  const actions = canRemove || canDeactivate;
+
+  const toggleActive = (m: MemberOut) => {
+    if (!m.membership_id || setActive.isPending) return;
+    const active = m.state === 'deactivated';
+    setActive.mutate(
+      { membershipId: m.membership_id, active },
+      {
+        onSuccess: () => {
+          toast.success(active
+            ? 'Reactivated. Their role is in force again, exactly as it was.'
+            : 'Deactivated. They are refused on their next request until reactivated.');
+        },
+      },
+    );
+  };
 
   const openRemove = (m: MemberOut) => {
     revoke.reset();
@@ -88,7 +116,7 @@ const MembersPanel: React.FC<MembersPanelProps> = ({ session, businessId, shops,
                 <th scope="col">Since</th>
                 <th scope="col">Ends</th>
                 <th scope="col">State</th>
-                {canRemove && <th scope="col"><span className="team__sr">Actions</span></th>}
+                {actions && <th scope="col"><span className="team__sr">Actions</span></th>}
               </tr>
             </thead>
             <tbody>
@@ -107,10 +135,29 @@ const MembersPanel: React.FC<MembersPanelProps> = ({ session, businessId, shops,
                         {formatWhen(m.revoked_at)}{m.revocation_reason ? ` — ${m.revocation_reason}` : ''}
                       </span>
                     )}
+                    {m.state === 'deactivated' && (
+                      <span className="team__sub" data-testid="member-deactivated-note">
+                        {formatWhen(m.deactivated_at ?? null)}{m.deactivation_reason ? ` — ${m.deactivation_reason}` : ''}
+                        {' '}· refused until reactivated
+                      </span>
+                    )}
                   </td>
-                  {canRemove && (
+                  {actions && (
                     <td>
-                      {m.membership_id && m.state === 'active' && (
+                      {canDeactivate && m.membership_id && m.role === 'staff'
+                        && (m.state === 'active' || m.state === 'deactivated') && (
+                        <button
+                          type="button"
+                          className="seller-btn seller-btn--ghost team__btn"
+                          disabled={setActive.isPending}
+                          onClick={() => toggleActive(m)}
+                          data-testid={m.state === 'active' ? 'member-deactivate' : 'member-reactivate'}
+                        >
+                          {m.state === 'active' ? 'Deactivate' : 'Reactivate'}
+                          <span className="team__sr"> {roleLabel(m.role)} {m.user_uuid}</span>
+                        </button>
+                      )}
+                      {canRemove && m.membership_id && (m.state === 'active' || m.state === 'deactivated') && (
                         <button
                           type="button"
                           className="seller-btn seller-btn--danger team__btn"
@@ -129,10 +176,14 @@ const MembersPanel: React.FC<MembersPanelProps> = ({ session, businessId, shops,
           {members.filter((m) => m.role !== 'owner').length === 0 && (
             <p className="team__state" role="status" data-testid="members-empty">
               {includeEnded
-                ? 'Nobody else has ever had a role in this business.'
-                : 'Nobody else has a role in this business yet. Invite a Manager or a Staff member.'}
+                ? (canAppointManager ? 'Nobody else has ever had a role in this business.'
+                  : 'No Staff member has ever had a role in the scope you manage.')
+                : (canAppointManager
+                  ? 'Nobody else has a role in this business yet. Invite a Manager or a Staff member.'
+                  : 'No Staff member has a role in the scope you manage yet. Invite a Staff member.')}
             </p>
           )}
+          {setActive.isError && <Refusal error={setActive.error} lead="Not changed." />}
         </div>
       )}
 

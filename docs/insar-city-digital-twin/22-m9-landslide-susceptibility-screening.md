@@ -312,3 +312,240 @@ Not run by this work item: the full twin tier (run once by the lead), `dev/m3qa/
    limits (reporting bias, ≈ 1 km).
 5. **Authorisation of the derived products** — the data source row records none; distribution stays pending legal
    review, as for M8.
+
+## 10. Re-verification 2026-12-15
+
+- **Date:** 2026-12-15 · **Base:** `10b4fa9` + uncommitted work of this date · **Kind:** engineering verification of
+  what exists on this host today. The counties were **not** processed again; the analytical model
+  (`pe-landslide-terrain-screening` 1.0.0, §2) is unchanged; nothing was downloaded; no real database was written.
+- Sections 1 – 9 above are the record of 2026-12-07 and are left as written. Where this section differs, this
+  section is the current statement. Nothing here is an Owner decision or an Owner acceptance.
+- **Status in one line:** the run `m9l-411a46d3a3c5f7207fac` is intact, reproducible and unchanged; it is **not
+  registered in the real twin database**, which therefore answers "inputs acquired — no screening run registered" and
+  never `processed_awaiting_qc`; statistical validation remains **NOT VERIFIED — DATA-BLOCKED**.
+
+Evidence: `~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/` (file names below are in that directory).
+
+### 10.1 Which run is the record
+
+The shared output root `~/.local/share/pe-m9-landslide/runs/` holds **two** run directories.
+
+| Run directory | What it is | State today |
+|---|---|---|
+| `m9l-411a46d3a3c5f7207fac` (601 MB, 39 files) | the run of this record (§3), written by `dev/landslide` of this repository on 2026-12-07 15:38 UTC | **the current valid record** — every check of §10.2 passes |
+| `m9l-942e33755e7e7d3e6dcc` (345 MB, 25 files) | written 2026-12-07 15:53 UTC by **another landslide implementation that is not in this repository** (see the `NOTICE-runs-removed-2026-12-07.txt` in the root): 3 layers per county (Laplacian curvature, 7-cell local relief, a mid-rank percentile index of slope and relief with weights 0.5 / 0.5) | **not a record of M9.** Its files match its own manifest, but it declares the same model id and version (`pe-landslide-terrain-screening` 1.0.0) and tool name (`dev/landslide 1.0.0`) for a different method; `python3 -m landslide verify` reports 29 contract findings and `twin/ingest_landslide.check_bundle` refuses it (`bundle lacks 'validation'`; its products carry `classes` / `thresholds` keys and no labels). It cannot be registered. It was not modified or removed (`22-other-run-m9l-942e-refused.log`) |
+
+Three further directories hold byte-identical reproductions of `m9l-411a…` made on 2026-12-07 and 2026-12-08:
+`~/.local/share/pe-m9-landslide-repro`, `…-A-verify.2Cermk`, `…-verify-m10-s8dbe3a0`.
+
+A run id alone does not identify the method: the id is a hash of model id, version, parameters and inputs, and both
+directories carry the same model id and version. The record is identified by run id **and** manifest SHA-256
+`4ba64901…0f61` / bundle SHA-256 `4ee130e8…a5e9`.
+
+### 10.2 What was re-checked, and how
+
+All read-only against the data roots. Script and output: `20-verify-run-readonly.*`, `21-window-recompute.*`.
+
+| Check | Method | Result |
+|---|---|---|
+| Manifest and bundle integrity | `landslide.pipeline.verify`: 36 manifest files re-hashed (size + SHA-256), manifest and bundle against their own SHA-256, bundle against manifest, contract findings; no file on disk outside the manifest | ok, no finding |
+| Inputs against the manifest | all 9 hashed inputs (3 surface models, 3 slope rasters, extents, catchments, the geoBoundaries archive) re-hashed on disk today | 9 / 9 identical; M3 derived manifest still `24df20dc…` |
+| Source and run identity | run id recomputed from the manifest (model, parameters, input checksums) and, separately, from the parameters of the code in the working tree | both give `m9l-411a46d3a3c5f7207fac`: the code that would run today is the code that produced the record; recorded software = installed software (Python 3.10.12, GDAL 3.4.1, numpy 1.21.5, PROJ 8.2.1) |
+| County coverage | products per county in the bundle | 3 / 3 counties, 5 layers each, 15 COGs |
+| CRS, geometry, resolution | each COG opened: CRS equal to EPSG:32737; geotransform and size equal to the M3 surface model of the county; north-up, 30 m square cells; COG layout with overviews; unit of the band equal to the bundle's | 15 / 15 |
+| NoData | declared −9999 in every file, Float32, no non-finite cell; valid-cell count, minimum and maximum of every layer equal to the manifest (146,608,518 valid cells in total); index within [0, 1], aspect within [0, 360); tags state `REGIONAL, PROVISIONAL, UNVALIDATED`, the surface model and "no value — NOT stable ground, NOT low susceptibility" | 15 / 15 |
+| Reproducibility — stored reproductions | the 38 hashed files of each of the three reproduction directories compared with the record | 38 / 38 identical in each (only `run-log.json`, the wall-clock times, differs — by design) |
+| Reproducibility — partial recomputation | per county three row bands (first 96 rows, 192 rows around the row with most domain cells, last 96 rows; full width, halo of 5 rows) recomputed from the M3 surface model and slope with the working-tree `terrain.*` and compared with the stored COGs **bit for bit**, values and NoData mask, 5 layers | 45 / 45 comparisons identical (24,074,880 cells compared); M3 slope vs Horn's slope of the surface model ≤ 1.9 × 10⁻⁶ ° in every band |
+| Reproducibility — software test | `dev/landslide/tests` `RunTests.test_same_inputs_give_the_same_run_and_identical_files` (synthetic surface) | pass (§10.6) |
+
+What this does **not** establish: a full recomputation of the three counties was not made today (not required, and
+the host is shared); the last full reproductions are those of 2026-12-08.
+
+**Processing resources — as recorded at run time, not re-measured.** The record's own `run-log.json`: 191.1 s
+(Nakuru 113.3, Mombasa 44.6, Nairobi 30.3). Peak resident memory of the record run itself was not captured (§3).
+Three later full runs of the same code on the same inputs, each byte-identical to the record, were measured with
+`/usr/bin/time -v` on 2026-12-08 (`…/pe-evidence/m10-s8dbe3a0/m9-landslide/05-`, `06-`, `07-run-new-root-*.stderr`):
+peak resident set 2,310,504 / 2,360,700 / 2,371,720 kB (≈ 2.3 GB), wall clock 3:59.77 / 2:54.86 / 5:11.60 on a loaded
+host, 0 swaps. This replaces "about 2.4 GB … that log was not kept" of §3 with a kept measurement. Today's read-only
+checks: 31 s / 603 MB and 11 s / 495 MB peak.
+
+### 10.3 Registration in the twin — the real database, read-only
+
+Read as `twin_api` in a read-only session (`SELECT` only; `10-real-twin-db-readonly.log`,
+`11-real-twin-db-population-readonly.log`). §6 said "none exists"; a standing development twin database exists since
+2026-12-12 (PostgreSQL 14, 127.0.0.1:5433, database `twin`).
+
+| Fact read from the real twin database on 2026-12-15 | Value |
+|---|---|
+| Schema version | 25 (26 rows, versions 0 – 25); `0025_m9_landslide_screening` applied 2026-12-12, recorded SHA-256 `5644f54b…` = the file in the repository |
+| `landslide_product` rows | **0** |
+| `coverage_record` rows of a landslide layer (all history) / current | **0 / 0**; none `validated` |
+| `dataset_generation`, `processing_run`, `provenance`, `publication_event` of the landslide source | **0** |
+| `admin_unit`, `admin_boundary_version` | **0** — the M3 geography is not ingested either; the database holds reference rows only (28 data sources, migrations, policies) |
+| Data source `m9.landslide_terrain_screening` | present: derived, `DS-LS-003`, `licence_verified` false, `internal_use` `not_authorized`, `distribution_clearance` `pending_legal_review`, `legal_review` `pending` |
+| Guards | `trg_landslide_product_append_only`, `trg_coverage_record_landslide_validated`, `trg_coverage_record_append_only` present and enabled; all `landslide_product` check constraints present; `twin_api` holds `SELECT` only |
+
+So the coverage state in the real twin database is **not** `processed_awaiting_qc`: there is no record at all, and
+the API answers from the contract — the five screening layers `acquired` ("the inputs are acquired but no screening
+run is registered in this twin database for the county: no product exists"), the other five `unavailable` /
+`not_acquired`, every value withheld; `/v1/landslide/at` answers `no_coverage_record` for every point because no
+county boundary is ingested. No validated state exists, and none is reachable (§6, re-tested in §10.6).
+
+Registering the run there was **not done**: it is a write to the real database, it needs the M3 geography first
+(a landslide bundle never creates geography), and neither is authorised by this verification.
+
+**Registration and idempotency on disposable PostgreSQL.** The existing tests (synthetic run) were re-run (§10.6).
+In addition the **real bundle** of `m9l-411a…` — every product file re-hashed — was ingested by the working-tree code
+into a throwaway database of the twin suite's harness, with the suite's *synthetic* county geography
+(`45-real-bundle-rehearsal-disposable.*`): 15 products registered, each NOT VERIFIED / no score / exact labels /
+digital surface model / checksum of the bundle; 90 coverage records (45 `processed_awaiting_qc` for the five produced
+layers × 3 counties × 3 dimensions, 45 `unavailable` / `not_acquired` for the layers without a product); a second
+ingestion returned `already ingested` and changed no row count; `verify` six counts 0. That database no longer exists.
+
+### 10.4 Defect found and corrected: a hashed input missing from the lineage
+
+`twin/ingest_landslide.py` recorded, per county run, only the inputs a product names. The real bundle has **9** hashed
+inputs; the ninth — `m3-inputs:boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip`, used only to count cells
+inside / outside the county — is named by no product, so its checksum was written **nowhere** in the database,
+although the run id and the manifest's county counts depend on it. §6 ("every hashed input") was therefore not true
+for a real run; the synthetic test bundle has no such input, which is why the tests did not show it. The defect was
+found on the real bundle on 2026-12-08 by an earlier verification
+(`…/pe-evidence/m9h-m10-s8dbe3a0-A.KC1MEj/m9-landslide/90-landslide-fix.diff`); that change was never committed.
+
+Correction (minimal, this date): such inputs are recorded on every county run with role `run_level:<role>`.
+Regression test `test_a_hashed_input_no_product_names_is_recorded_on_every_county_run`
+(`twin/tests/test_ingest_landslide.py`); on the real bundle the rehearsal of §10.3 finds all 9 inputs in the lineage
+(30 `processing_input` rows: per county 4 named inputs + 1 run-level input + 5 product files). Nothing in the real
+database needed repair: nothing was ever ingested there. Products, coverage, contract, migration and the analytical
+model are untouched.
+
+Also changed in the same test file because twin migration `0026` (M10) now exists:
+`test_upgrade_from_24_adds_only_the_landslide_register_and_ends_as_a_fresh_install` applied "every pending
+migration" and expected `[25]`; it now applies 0025 alone, checks it as before, then continues to the release — the
+pattern of the M8 flood upgrade test. No assertion was removed.
+
+### 10.5 API and Twin presentation — the states
+
+Read in `twin/api/landslide.py`, `twin/landslide_contract.py`, `InSAR-Final-main/frontend/src/lib/workspace/layers.ts`,
+`components/workspace/LayerPanel.tsx`, `CityWorkspace.tsx`; tests in §10.6.
+
+| Situation | Twin API (`/v1/landslide/*`) | Workspace (layer panel row "Landslide screening") |
+|---|---|---|
+| Processed, awaiting QC | `state: processed_awaiting_qc`, `state_source: coverage_record`, `validation: NOT VERIFIED — DATA-BLOCKED`, value withheld | status row: "*n* of 10 landslide layers have a produced product … no value, class or raster is served, so nothing is drawn"; each layer listed with its state ("processed awaiting qc") |
+| Inputs present, no run registered (the real database today) | `state: acquired`, `state_source: landslide_contract_default`, reason given, value withheld | "0 of 10 landslide layers have a produced product …"; each layer listed with its state |
+| Source data unavailable / not acquired | `unavailable` / `not_acquired` with reason, acquisition status, external dependency and catalogue reference | listed per layer with that state |
+| Outside coverage | `/v1/landslide/at`: `coverage_state: no_coverage_record`, "nothing is known here, which is not a statement of low or no landslide susceptibility" | the workspace asks per county of one of the three cities only; a point query is not offered |
+| Invalid product record | `inconsistent_validation_record` (`coverage_record_refused` / `product_record_refused`), value withheld | listed with that state; the row stays a status |
+| Unvalidated | every product: `validation.status: NOT VERIFIED`, labels `REGIONAL, PROVISIONAL, UNVALIDATED`, the 0.75 target marked provisional | the API statement ("REGIONAL, PROVISIONAL, UNVALIDATED … Absence of a value … is not absence of landslide hazard") is shown above the list |
+| Service not answering | error envelope | "The twin's landslide coverage could not be read (…). Nothing is known here — which is not a statement of low or no hazard." |
+| Formally validated | **unreachable**: `DISCLOSABLE_STATES` is empty; the contract, ingestion, the database and the API each refuse it (§6) | never drawn: the row has kind `status`, no legend, and cannot be switched on in any state |
+
+No route returns a factor value, an index value, a statistic of values, a class or a file. No text of the API or of the
+workspace turns a missing result into "low" or "no" risk.
+
+**Limitations of the Twin presentation (recorded, not changed here).** The workspace shows a layer's state as the
+API's state word with underscores removed; it does not show the reason, the external dependency or the validation gate
+of a single layer, and gives an invalid record no emphasis of its own. Nothing of M9 is drawn on the map — by design,
+since no value is served. Until 2026-12-15 no frontend test exercised the landslide row in its answered states (only
+"service not answering"); `src/lib/workspace/landslideScreening.test.ts` was added (mocked frontend, synthetic answers).
+
+### 10.6 Tests run on 2026-12-15
+
+One process at a time, targeted files only; the full suites are the lead's run. Disposable PostgreSQL = throwaway
+clusters of `twin/tests/conftest.py`, with the CI no-skip guard. The host ran at a load of about 20 throughout.
+
+| Step | Evidence kind | Executed | Passed | Failed / error | Evidence |
+|---|---|---|---|---|---|
+| `dev/landslide/tests` (`unittest discover`, system Python + GDAL) | synthetic fixtures | 62 | 62 | 0 | `30-dev-landslide-unittest.*` (log; stdlib unittest writes no JUnit) |
+| `twin/tests/test_ingest_landslide.py`, first attempt | disposable PostgreSQL, synthetic run | 104 | 84 | 1 + 19 — every one "twin database not ready": the M10 workstream's migration 0026 and schema check changed in the shared checkout during the run | `40-…attempt1-concurrent-m10-half-done.*` |
+| `twin/tests/test_ingest_landslide.py`, second attempt | disposable PostgreSQL, synthetic run | 104 | 103 (the new regression test included) | 1 — the upgrade test's pin, `[25, 26] == [25]` (§10.4) | `41-twin-ingest-landslide.*` |
+| `twin/tests/test_twin_api_landslide.py` | disposable PostgreSQL, synthetic run | 12 | 11 | 1 error in a fixture — migration 0026 edited between that test's migrate and ingest steps | `42-twin-api-landslide.*` |
+| Real bundle of `m9l-411a…` ingested twice | disposable PostgreSQL, real bundle, synthetic geography | 1 | 1 | 0 | `45-real-bundle-rehearsal-disposable.*` |
+| Validation gate through the command line: synthetic index and labels | synthetic fixtures | 6 cases | 6 as required | 0 | `50-validation-gate-synthetic.*`, `51-validation-status.json` |
+| `landslideScreening.test.ts`, `layers.test.ts` (vitest) | mocked frontend | 21 | 21 | 0 | `60-frontend-landslide-vitest.*` |
+
+A failure caused by another workstream's unfinished change is reported as it happened; it is not counted as a pass.
+
+#### 10.6.1 Re-run of the two disturbed tests
+
+| Step | Evidence kind | Executed | Passed | Failed / error | Evidence |
+|---|---|---|---|---|---|
+| `test_ingest_landslide.py::test_upgrade_from_24_…` (re-pinned, §10.4) and `test_twin_api_landslide.py::test_products_carry_the_complete_contract_and_no_value_statistic_or_file`, with migration 0026 as it stood at 01:37 EAT | disposable PostgreSQL, synthetic run | 2 | 2 | 0 | `43-twin-landslide-rerun-of-two.*` (18 waits for the host-wide test lock) |
+
+Taken together every one of the 104 ingestion tests and of the 12 API tests has passed once on 2026-12-15 —
+**in two runs each, not in one uninterrupted run of the final tree**, while migration 0026 was still being changed.
+The lead's sequential run of the full twin tier is the run that counts for the release.
+
+### 10.7 The validation gate
+
+Unchanged and re-tested (`50-validation-gate-synthetic.json`): `validation.APPROVED_PROTOCOLS` is empty, assigned
+once and otherwise only read; `validation.py` reads no environment variable and the command line has no argument that
+carries an approval. A synthetic fixture is always `NOT VERIFIED` / `software_test`, whatever protocol is named. An
+`independent_real` comparison is **refused, with no number**, without the inventory record, without its licence and
+authorisation, without the run bundle, or when a CRS is missing. `python3 -m landslide validation-status` for the
+record: `NOT VERIFIED — DATA-BLOCKED`, AUC none, 0 approved protocols (`51-validation-status.json`).
+
+One property to be known (not changed here; it is the design of §5): when every field of the inventory record is
+filled in and the run bundle is given, the harness **computes and prints an AUC labelled EXPLORATORY**, with
+acceptance `NOT VERIFIED`, although no protocol is approved. The `licence` and `authorisation` fields are text the
+caller declares — the harness cannot check them against an Owner decision. The guarantee that no real-data AUC is
+computed from unauthorised labels therefore rests today on there being no inventory on the host, and afterwards on
+the procedure of §5.2 (step 1), not on the code. Whether an exploratory AUC may be computed at all before a protocol
+is approved is an Owner decision (§10.9).
+
+No AUC was computed on real data today or at any earlier time. The real index rasters were never opened by the
+validation harness.
+
+### 10.8 Status per requirement — M9 Core
+
+| Requirement | Status | Evidence kind | Note |
+|---|---|---|---|
+| Processing (3 counties, 30 m, DSM-based factors and index, NoData, CRS) | **PASS** | real source data, read-only re-check; partial recomputation | not re-run; integrity, grid and bitwise window checks |
+| Provenance (input checksums, manifest, bundle, lineage in the twin) | **PASS WITH LIMITATIONS** | real source data (files); disposable PostgreSQL (lineage) | files: pass. Lineage: one hashed input was dropped at ingestion — corrected today (§10.4), uncommitted. No lineage exists in the real database |
+| Reproducibility | **PASS** | real source data: hash comparison of 3 stored reproductions; partial recomputation; synthetic software test | a full recomputation was not repeated today |
+| Processing resource consumption | **PASS WITH LIMITATIONS** | recorded at run time (run log; `/usr/bin/time` of 2026-12-08) | time of the record run recorded; memory measured on three identical later runs, not on the record run; no budget is defined to judge it against |
+| Registration / ingestion idempotency | disposable PostgreSQL: **PASS** · real twin database: **NOT RUN** | disposable PostgreSQL (synthetic run; real bundle with synthetic geography); real database read-only | the real database holds no landslide product, coverage record or generation, and no county geography |
+| API | **PASS WITH LIMITATIONS** | disposable PostgreSQL, synthetic run | 12 of 12 tests passed, across two runs (§10.6, §10.6.1); not exercised against the real database (the API was not started) |
+| Coverage (states, never a value; missing ≠ low) | **PASS** (software) · real database: state is "no record", **not** `processed_awaiting_qc` | disposable PostgreSQL; real database read-only | |
+| Twin representation | **PASS WITH LIMITATIONS** | mocked frontend; code reading | status only, by design; limitations in §10.5; not viewed in a browser against the real services |
+| Statistical validation (ROC AUC, 05 §6.7) | **BLOCKED** — NOT VERIFIED, DATA-BLOCKED | none exists | §10.9 |
+
+Synthetic and mocked passes are software verification only. None of this is an accuracy claim, and none is Owner
+acceptance of M9.
+
+### 10.9 What is missing for validation — exactly
+
+Nothing below exists on this host, in the catalogue as acquired, or as a recorded Owner decision:
+
+1. **A named independent inventory** of observed landslides inside the M3 processing extents of Nakuru, Mombasa and /
+   or Nairobi. DS-LS-004 (National Disaster Operations Centre / county disaster units) is `UNAVAILABLE` — no source,
+   no contact and no agreement is recorded; DS-LS-002 (NASA GLC / COOLR) and DS-LS-001 (LHASA v2) are `NOT ACQUIRED`.
+2. **Its licence or data-sharing agreement, and the Project Owner's authorisation** to use it. The licences of
+   DS-LS-001 / DS-LS-002 are `NOT VERIFIED`; no authorisation is recorded for any of the three.
+3. **Event dates** — per landslide, a date or date range.
+4. **Geometry and CRS** — per landslide a point or, better, the source-area polygon, in a declared CRS.
+5. **Mapping method and positional uncertainty** — field survey, image interpretation or report geocoding, with the
+   uncertainty in metres (a geocoded report can be wrong by more than several 30 m cells).
+6. **Completeness** — the area and the period that were actually surveyed, and what was not.
+7. **Non-landslide sample areas** — defined from the surveyed area (minus mapped landslides plus a buffer), fixed
+   before any score is computed; never "everywhere nothing was reported".
+8. **Independent spatial and temporal hold-outs** — blocks, not single samples, with a buffer of at least half the
+   330 m relief window; landslides after a cut-off date kept apart; independence from the run and from any fitting
+   data (version 1.0.0 is fitted to nothing).
+9. **An Owner-approved protocol** — metric, acceptance threshold (ROC AUC ≥ 0.75 of 05 §6.7 is a **provisional
+   target, not evidence and not an approved threshold**), minimum numbers of landslide and non-landslide samples, the
+   hold-out rule, and whether an exploratory AUC may be computed before approval (§10.7). None is registered.
+10. Enough events for the uncertainty of an AUC to allow a decision.
+
+Until then the products stay REGIONAL, PROVISIONAL AND UNVALIDATED, `processed_awaiting_qc` is the highest state a
+registered product can have, and the twin has no path above it (twin schema 25, migration
+`0025_m9_landslide_screening.sql`, `landslide_product` — all retained unchanged).
+
+### 10.10 Open items for the Project Owner and the lead
+
+1. **Registration of `m9l-411a…` in the real twin database** — not done. It needs the M3 geography ingested first and
+   a decision to write to that database.
+2. **The second run directory `m9l-942e…`** — keep, move out of the shared root, or remove: it carries the record's
+   model id and version for a different method. Nothing was done to it.
+3. **§10.4 is uncommitted** working-tree change (`twin/ingest_landslide.py`, `twin/tests/test_ingest_landslide.py`).
+4. Items 1 – 5 of §9 are unchanged.

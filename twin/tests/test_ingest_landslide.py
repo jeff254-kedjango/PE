@@ -86,8 +86,10 @@ def test_migration_0025_is_ready_audited_and_registers_the_screening_source(twin
 def test_migration_0025_is_forward_only_and_takes_no_shortcut():
     mig = REPO / "twin" / "migrations"
     names = sorted(p.name for p in mig.glob("00*.sql"))
-    assert names[-1] == "0025_m9_landslide_screening.sql" and len([n for n in names if n < "0025"]) == 24
-    assert [n[:4] for n in names] == [f"{i:04d}" for i in range(1, 26)]   # no gap, no duplicate number
+    # (extended for twin 0026, M10 infrastructure: 0025 is the 25th migration and is followed by exactly 0026)
+    assert names[24] == "0025_m9_landslide_screening.sql" and len([n for n in names if n < "0025"]) == 24
+    assert names[25:] == ["0026_m10_infrastructure.sql"]
+    assert [n[:4] for n in names] == [f"{i:04d}" for i in range(1, 27)]   # no gap, no duplicate number
     sql = re.sub(r"--[^\n]*", "", (mig / "0025_m9_landslide_screening.sql").read_text())
     body = re.sub(r"\$check\$.*?\$check\$", "''", sql, flags=re.S)        # the owner-role check (no data, no DDL)
     body = re.sub(r"\$\$.*?\$\$", "''", body, flags=re.S)                 # the one function body
@@ -121,7 +123,7 @@ def test_upgrade_from_24_adds_only_the_landslide_register_and_ends_as_a_fresh_in
         kept = M3_TABLES + ("coverage_record", "provenance", "dataset_generation", "processing_run", "processing_input")
         before_rows = _digest(db, kept + ("data_source",))
         before = catalog_lines(su)
-        assert db.migrate() == [25] and db.migrate() == []
+        assert db.migrate(25) == [25] and db.migrate(25) == []           # 0025 alone (later migrations: below)
         after = catalog_lines(su)
         assert {x for x in before - after if not x.startswith("acl ")} == set()   # nothing of the catalogue removed or replaced
         added = {x for x in after - before if not x.startswith("acl ")}
@@ -129,12 +131,25 @@ def test_upgrade_from_24_adds_only_the_landslide_register_and_ends_as_a_fresh_in
         after_rows = _digest(db, kept)
         assert all(after_rows[t] == before_rows[t] for t in after_rows)   # every earlier record as it was
         assert q(db, "SELECT count(*) FROM data_source")[0][0] == before_rows["data_source"][0] + 1
+        fresh = new_twin(target=25)
+        fsu = fresh.superuser()
+        try:
+            assert catalog_lines(su) == catalog_lines(fsu)
+        finally:
+            fsu.dispose()
+        with su.connect() as c:
+            assert schema_check.findings(c, db.model, expected_version=25) == []
+        # … and on to this release (0026 — M10 infrastructure — and what follows; the pattern of the flood upgrade
+        # test): as a fresh install, audited and ready, with every earlier record as it was
+        assert db.migrate()[0] == 26 and db.migrate() == []
         fresh = new_twin()
         fsu = fresh.superuser()
         try:
             assert catalog_lines(su) == catalog_lines(fsu)
         finally:
             fsu.dispose()
+        after_rows = _digest(db, kept)
+        assert all(after_rows[t] == before_rows[t] for t in after_rows)
         with su.connect() as c:
             assert P.audit(c, db.model) == [] and schema_check.findings(c, db.model) == []
     finally:
@@ -496,6 +511,34 @@ def test_ingestion_registers_products_lineage_and_coverage_and_is_idempotent(lan
     assert q(landslide_db, "SELECT count(*) FROM coverage_record")[0][0] == n
     assert q(landslide_db, "SELECT count(*) FROM landslide_product") == [(N_PRODUCTS,)]
     assert q(landslide_db, "SELECT count(*) FROM dataset_generation WHERE source_system = 'landslide'") == [(1,)]
+
+
+def test_a_hashed_input_no_product_names_is_recorded_on_every_county_run(landslide_db, landslide_run):
+    """A real run (`--data-root`) hashes the county-boundary archive it uses ONLY to count cells: no product names it
+    as an input, but the run id and the manifest's county counts depend on it. Its checksum belongs to the lineage
+    (found 2026-12-08 on the real bundle and again 2026-12-15: 9 hashed inputs, 8 recorded — the row was missing).
+    The synthetic bundle has no such input, so one is added (synthetic: a test of the software only)."""
+    boundary = {"path": "m3-inputs:boundaries/geoboundaries/geoBoundaries-KEN-ADM1-all.zip", "sha256": "ab" * 32, "bytes": 5728988,
+                "role": "county_boundary_for_cell_counts_only", "source_id": "m3.geoboundaries_ken_adm1", "catalogue_ref": "DS-ADM-001"}
+    assert boundary["path"] not in {i["path"] for i in landslide_run["bundle"]["inputs"]}
+    doc = changed(landslide_run["bundle"], lambda d: d["inputs"].append(dict(boundary)))
+    out = ingest(landslide_db, doc)
+    plain = sum(len({i for p in doc["products"] if p["county_iso"] == iso for i in p["inputs"]}) for iso in C.COUNTIES)
+    assert out["input_files"] == plain + N_PRODUCTS + 3                   # product inputs + product files + the archive × 3 runs
+    rows = q(landslide_db, """SELECT r.scope, i.sha256, i.bytes, i.role FROM processing_input i JOIN processing_run r USING (run_uid)
+                               WHERE i.input_path = :p ORDER BY 1""", p=boundary["path"])
+    assert rows == [(f"landslide:{iso}", boundary["sha256"], boundary["bytes"], "run_level:county_boundary_for_cell_counts_only")
+                    for iso in sorted(C.COUNTIES)]
+    # every hashed input of the bundle is in the lineage of every county run that used it — none is dropped
+    recorded = {r[0] for r in q(landslide_db, """SELECT DISTINCT i.input_path FROM processing_input i JOIN processing_run r USING (run_uid)
+                                                  JOIN dataset_generation g USING (generation_uid) WHERE g.source_system = 'landslide'""")}
+    assert {i["path"] for i in doc["inputs"]} <= recorded
+    # it is lineage only: no product names it, and nothing else of the registration changes
+    assert q(landslide_db, "SELECT count(*) FROM landslide_product WHERE attributes -> 'inputs' ? :p", p=boundary["path"]) == [(0,)]
+    assert q(landslide_db, "SELECT count(*) FROM landslide_product") == [(N_PRODUCTS,)] and _verify(landslide_db) == {k: 0 for k in L.VERIFY}
+    again = ingest(landslide_db, doc)                                     # and the repeat is still a no-op
+    assert again["registered"] is False and q(landslide_db, "SELECT count(*) FROM processing_input WHERE input_path = :p",
+                                              p=boundary["path"]) == [(3,)]
 
 
 def test_coverage_is_recorded_per_layer_county_and_dimension_and_missing_data_is_recorded_as_missing(landslide_db, landslide_run):

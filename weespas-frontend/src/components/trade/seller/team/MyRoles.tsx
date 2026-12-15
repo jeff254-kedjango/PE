@@ -2,8 +2,10 @@
 // and each membership in force, with the shops it covers. Only authority in force is listed by the backend;
 // an ended or removed role simply is not there.
 //
-// The links are navigation only. "Manage people" is offered where the backend lists the person as Owner;
-// the management page asks the backend again and shows its refusal if the answer has changed.
+// The links are navigation only. "Manage people" is offered where the backend lists the person as Owner,
+// "Manage staff" where it lists the person as Manager (OD-30, decided 2026-12-08: a Manager manages the Staff
+// of the shop or business its role covers); the management page asks the backend again — what the person may
+// see and do there is the backend's answer — and shows its refusal if the answer has changed.
 import React from 'react';
 import { Link } from 'react-router';
 import type { DutyProfileOut, MyMembershipsOut } from '../../../../api/governance';
@@ -69,6 +71,14 @@ const MyRoles: React.FC<MyRolesProps> = ({ data, profiles }) => (
                 <Link to={businessTeamPath(a.business_id)} className="seller-btn seller-btn--primary team__btn"
                       data-testid="my-role-manage">
                   Manage people<span className="team__sr"> of {a.business_name ?? a.business_id}</span>
+                </Link>
+              </div>
+            )}
+            {a.role === 'manager' && (
+              <div className="team__card-actions">
+                <Link to={businessTeamPath(a.business_id)} className="seller-btn seller-btn--primary team__btn"
+                      data-testid="my-role-manage-staff">
+                  Manage staff<span className="team__sr"> of {a.business_name ?? a.business_id}</span>
                 </Link>
               </div>
             )}

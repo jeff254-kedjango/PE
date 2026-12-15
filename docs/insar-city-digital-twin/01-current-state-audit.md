@@ -7,6 +7,11 @@
 > No services were started and no benchmarks were re-run for this audit. The measured numbers
 > quoted in §5 come from existing committed evidence (`dev/bench/RESULTS.md`).
 
+> **Reading note, 2026-12-15.** This audit describes the repository on 2026-11-24 and is kept as written. Much of
+> what it lists as absent has since been built (the twin database, county boundaries, hazard screenings, Commerce
+> governance and operations). The current state of each milestone is
+> [07 §2.1](07-milestone-dependencies-and-risk-register.md#21-current-development-status-reconciled-2026-12-15).
+
 ## 1. Summary of findings
 
 1. **The data is neighbourhood-scale, not county-wide.** InSAR covers five AOIs. Each is a 2 km

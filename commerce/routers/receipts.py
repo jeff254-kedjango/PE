@@ -37,7 +37,7 @@ def get_order_receipt(
     rec = receipts.get_by_order(db, order_id)
     if rec is None:
         raise HTTPException(status_code=404, detail="Receipt not found")
-    return schemas.to_receipt_out(rec)
+    return schemas.to_receipt_out(rec, db)
 
 
 @router.get("/me/receipts", response_model=schemas.ReceiptPage)
@@ -54,5 +54,5 @@ def my_receipts(
         db, principal.sub, as_seller=(role == "seller"), cursor=cursor, limit=page_size,
     )
     return schemas.ReceiptPage(
-        items=[schemas.to_receipt_out(r) for r in rows], next_cursor=next_cursor,
+        items=[schemas.to_receipt_out(r, db) for r in rows], next_cursor=next_cursor,
     )

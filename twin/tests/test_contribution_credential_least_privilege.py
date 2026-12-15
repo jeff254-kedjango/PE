@@ -433,13 +433,19 @@ def test_a_version_21_database_upgrades_additively_to_the_privileges_of_a_fresh_
     # version-21 database does not have
     later = frozenset(t for v, tables in schema_check.TABLES_BY_VERSION.items() if v > 21 for t in tables)
     previous = dataclasses.replace(db.model, submitter_reads=(),
+                                   # twin 0026 (M10): its two restricted-read tables do not exist at version 21 either
+                                   restricted_read=tuple(t for t in db.model.restricted_read if t not in later),
                                    append_only=tuple(t for t in db.model.append_only if t not in later),
                                    # twin 0024: flood_validation_approval is migration-only as well as append-only
                                    migration_only=tuple(t for t in db.model.migration_only if t not in later),
                                    guards=tuple(g for g in db.model.guards if g.table not in later
                                                 and g.function not in ("twin_flood_coverage_validated_check",
                                                                        # twin 0025, M9: the guard on coverage_record
-                                                                       "twin_landslide_coverage_never_validated")))
+                                                                       "twin_landslide_coverage_never_validated",
+                                                                       # twin 0026, M10: the guards on coverage_record
+                                                                       # and on asset (tables that exist at version 21)
+                                                                       "twin_infrastructure_coverage_check",
+                                                                       "twin_asset_infrastructure_required")))
     su, con, api, worker = db.superuser(), db.engine("twin_contributor"), db.api(), db.worker()
     try:
         with su.begin() as c:
@@ -468,7 +474,9 @@ def test_a_version_21_database_upgrades_additively_to_the_privileges_of_a_fresh_
             # the same run; they add flood tables, one reference row and a guard on flood coverage records, and touch
             # nothing of the contribution path; 25 — M9 landslide screening — likewise: one register, one reference row
             # and a guard on landslide coverage records)
-            assert M.apply(eng.begin, db.model, database=db.name, log=lambda *_: None) == [22, 23, 24, 25]
+            # (26 — M10 infrastructure — likewise: its own tables, one synthetic reference row, guards on asset and on
+            # infrastructure coverage records; nothing of the contribution path)
+            assert M.apply(eng.begin, db.model, database=db.name, log=lambda *_: None) == [22, 23, 24, 25, 26]
         finally:
             eng.dispose()
         assert q(con, "SELECT count(*) FROM contribution_submission") == [(0,)]

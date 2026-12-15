@@ -58,6 +58,10 @@ TABLES_BY_VERSION = {
     24: ("flood_validation_approval", "flood_validation_evidence"),
     # 25 (M9 landslide screening): the register of landslide terrain screening products — no validated state exists.
     25: ("landslide_product",),
+    # 26 (M10 infrastructure): the ingested datasets, the register of infrastructure assets (mandatory sensitivity class),
+    # the generalised public cells of C4 assets, the Owner's grants to read C4 and the committed restricted-read requests.
+    26: ("infrastructure_dataset", "infrastructure_public_generalised", "infrastructure_asset",
+         "infrastructure_access_grant", "infrastructure_read_request"),
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (
@@ -71,6 +75,8 @@ SPATIAL_INDEXES = (
     (6, "ix_m4_candidate_geom", "m4_candidate", "gist"),
     (23, "ix_flood_product_footprint", "flood_product", "gist"),
     (25, "ix_landslide_product_footprint", "landslide_product", "gist"),
+    # 26: the bounded public read of generalised C4 cells; the asset reads use ix_asset_geometry_geom (version 2)
+    (26, "ix_infrastructure_public_generalised_cell", "infrastructure_public_generalised", "gist"),
 )
 
 
@@ -138,6 +144,8 @@ def findings(conn: Connection, model: P.RoleModel = P.TWIN, *, expected_version:
         out += row_security_findings(conn, model, version=want)
     if want >= P.TWIN_CONTRIBUTION_ROW_SECURITY_VERSION:
         out += contribution_row_security_findings(conn, model)
+    if want >= P.TWIN_INFRASTRUCTURE_VERSION:
+        out += infrastructure_row_security_findings(conn, model)
     # A transformation round trip proves the PROJ grids and pipelines the schema relies on work.
     try:
         err = _scalar(conn, """SELECT ST_Distance(p, ST_Transform(ST_Transform(p, 32737), 4326))
@@ -175,7 +183,15 @@ def row_security_findings(conn: Connection, model: P.RoleModel = P.TWIN, *, vers
             out.append(f"row-level security is not FORCED on {t} (the owner's views would return dwelling rows)")
         have = policies.get(t, {})
         want = {f"{t}_{p}" for p in P.TWIN_ROW_SECURITY_POLICIES}
-        for extra in sorted(set(have) - want):
+        # 0026 (M10): ONE additional policy on asset and on wsp_identity_ledger — RESTRICTIVE, so it can only narrow.
+        # It is expected from version 26 on (infrastructure_row_security_findings checks that it is restrictive and
+        # what it says); on an earlier version it is as unexpected as any other policy.
+        infra = P.TWIN_INFRASTRUCTURE_RESTRICTIVE_POLICIES.get(t)
+        if infra and (version is None or version >= P.TWIN_INFRASTRUCTURE_VERSION):
+            want_all = want | {infra}
+        else:
+            want_all = want
+        for extra in sorted(set(have) - want_all):
             out.append(f"unexpected row-security policy {extra} on {t}")
         for missing in sorted(want - set(have)):
             out.append(f"row-security policy {missing} on {t} is missing")
@@ -253,6 +269,80 @@ def contribution_row_security_findings(conn: Connection, model: P.RoleModel = P.
                     if "twin_verified_session()" not in expr:
                         out.append(f"row-security policy {name} on {t} is not bound to the verified session")
                         break
+    return out
+
+
+def infrastructure_row_security_findings(conn: Connection, model: P.RoleModel = P.TWIN) -> list[str]:
+    """Migration 0026 (M10 Core; 06 §2 C4): the database itself hides sensitive infrastructure. A twin database where
+    the register lacks row security, its FORCE or exactly its three policies (an extra PERMISSIVE policy would open
+    every row), where its public policy is not the C0 allow-list, where asset or wsp_identity_ledger lacks its
+    RESTRICTIVE infrastructure policy (or it is permissive, or names no register), where the register's sensitivity
+    class is nullable or has a default, or where an audited infrastructure-read function is missing or not pinned,
+    is not ready. Catalogs only."""
+    out: list[str] = []
+    s, reg = model.schema, P.TWIN_INFRASTRUCTURE_REGISTER
+    worker, owner = model.readwrite[0], model.owner
+    watched = [reg, *P.TWIN_INFRASTRUCTURE_RESTRICTIVE_POLICIES]
+    flags = conn.execute(text("""
+        SELECT c.relrowsecurity, c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = :s AND c.relname = :t AND c.relkind IN ('r', 'p')"""), {"s": s, "t": reg}).first()
+    if flags is None:
+        return [f"table {reg} is missing: sensitive infrastructure has no register"]
+    if not flags[0]:
+        out.append(f"row-level security is not enabled on {reg} (C4 infrastructure would be readable by every credential)")
+    if not flags[1]:
+        out.append(f"row-level security is not FORCED on {reg} (the owner's views would return C4 infrastructure)")
+    policies: dict = {}
+    for table, name, cmd, permissive, roles, qual in conn.execute(text("""
+            SELECT c.relname, p.polname, p.polcmd::text, p.polpermissive,
+                   ARRAY(SELECT CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r) END FROM unnest(p.polroles) r ORDER BY 1),
+                   coalesce(pg_get_expr(p.polqual, p.polrelid), '')
+              FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = :s AND c.relname = ANY(:t)"""), {"s": s, "t": watched}):
+        policies.setdefault(table, {})[name] = (cmd, permissive, list(roles), qual)
+    have = policies.get(reg, {})
+    expect = {f"{reg}_public": ("r", ["public"]), f"{reg}_registrar": ("*", [worker]), f"{reg}_owner": ("*", [owner])}
+    for extra in sorted(set(have) - set(expect)):
+        out.append(f"unexpected row-security policy {extra} on {reg}")
+    for name, (cmd, roles) in expect.items():
+        if name not in have:
+            out.append(f"row-security policy {name} on {reg} is missing")
+            continue
+        got_cmd, permissive, got_roles, qual = have[name]
+        if (got_cmd, got_roles, permissive) != (cmd, roles, True):
+            out.append(f"row-security policy {name} on {reg} applies to {got_cmd}/{','.join(got_roles)}, expected {cmd}/{','.join(roles)}")
+        if name.endswith("_public") and ("sensitivity_class" not in qual or "'C0'" not in qual or "C4" in qual
+                                         or " OR " in qual.upper()):
+            out.append(f"row-security policy {name} on {reg} is not the C0 allow-list")
+    for table, name in P.TWIN_INFRASTRUCTURE_RESTRICTIVE_POLICIES.items():
+        got = policies.get(table, {}).get(name)
+        if got is None:
+            out.append(f"row-security policy {name} on {table} is missing (C4 infrastructure identities would be readable)")
+            continue
+        cmd, permissive, roles, qual = got
+        if permissive:
+            out.append(f"row-security policy {name} on {table} is PERMISSIVE: it would open rows instead of narrowing them")
+        if (cmd, roles) != ("r", ["public"]):
+            out.append(f"row-security policy {name} on {table} applies to {cmd}/{','.join(roles)}, expected r/public")
+        if any(k not in qual for k in P.TWIN_INFRASTRUCTURE_KINDS) or "twin_restricted_record_reader()" not in qual \
+                or ("infrastructure_asset" if table == "asset" else "asset") not in qual:
+            out.append(f"row-security policy {name} on {table} does not bind every infrastructure kind to its register row")
+    col = conn.execute(text("""
+        SELECT a.attnotnull, d.adbin IS NOT NULL FROM pg_attribute a
+          JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+         WHERE n.nspname = :s AND c.relname = :t AND a.attname = 'sensitivity_class' AND NOT a.attisdropped"""),
+        {"s": s, "t": reg}).first()
+    if col is None or not col[0] or col[1]:
+        out.append(f"{reg}.sensitivity_class is missing, nullable or has a default: an asset could be stored unclassified")
+    for signature in (P.TWIN_INFRASTRUCTURE_READ_REQUEST_FUNCTION, P.TWIN_INFRASTRUCTURE_READ_FUNCTION):
+        fn = conn.execute(text("""SELECT p.prosecdef, pg_get_userbyid(p.proowner),
+                                         coalesce(array_to_string(p.proconfig, ',') LIKE '%search_path=%', false)
+                                    FROM pg_proc p WHERE p.oid = to_regprocedure(:f)"""), {"f": f"{s}.{signature}"}).first()
+        if fn is None:
+            out.append(f"the audited infrastructure read {signature} is missing")
+        elif tuple(fn) != (True, owner, True):
+            out.append(f"{signature.split('(')[0]} is not a SECURITY DEFINER function of {owner} with a pinned search_path")
     return out
 
 

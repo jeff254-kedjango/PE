@@ -85,6 +85,17 @@ statement, never asserted and never cached in a setting: an ended or revoked mem
 statement of an open transaction. Details, the API and the safe-minimum choices:
 [shop-governance.md](shop-governance.md).
 
+*Reconciliation 2026-12-15 (OD-30, decided by the Project Owner on 2026-12-08; the two table rows of `memberships`
+and `membership_invitations` above are the state of 2026-12-06 and are kept).* A **Manager** now also reads the
+**Staff** memberships and Staff invitations of the scope of its own Manager membership in force, inserts a Staff
+invitation there as itself, revokes one, and revokes / deactivates / reactivates a Staff membership there — never a
+Manager's row, never its own, never outside that scope. A membership in force is, in addition, **not deactivated**
+(`suspended_at IS NULL`); a deactivated membership is hidden from its own holder, so every membership-derived policy
+in this document fails closed for it. Two owner-owned, security-barrier, non-updatable views were added to the
+aggregate-view pattern of §1 — `commerce_manager_scopes` and `commerce_acceptable_invitations` — each exposing only
+facts about the verified principal's own rows; no `SECURITY DEFINER` function, role or grant was added. The policies,
+the guard and the evidence: [shop-governance.md §8](shop-governance.md).
+
 No denormalised scope column was added to a financial table: `orders.seller_id`, `receipts.seller_id` /
 `buyer_uuid` and `order_events.order_id` reach the owner in one hop, which the measurement below shows is cheap
 when the application also sends its predicate (it does: the scoped layer).

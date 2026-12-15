@@ -25,7 +25,10 @@ describe('MyRoles', () => {
     expect(within(role).getByTestId('my-role-shop-link')).toHaveAttribute('href', `/trade/sell/team/shops/${SHOP}`);
   });
 
-  it('a Manager or Staff member gets no “Manage people” — only their shops', () => {
+  // Reconciliation 2026-12-15 (OD-30, decided 2026-12-08): until then this test also asserted that a Manager
+  // gets no management link at all. A Manager now gets “Manage staff”; “Manage people” stays the Owner’s, and
+  // a Staff member still gets neither.
+  it('a Manager gets “Manage staff” (not “Manage people”); a Staff member gets neither — only their shops', () => {
     renderTeam(
       <MyRoles
         data={myMemberships([
@@ -46,6 +49,9 @@ describe('MyRoles', () => {
     expect(staff).toHaveTextContent('ends');
     expect(within(staff).getByTestId('my-role-shop-link')).toHaveAttribute('href', '/trade/sell/team/shops/shop-9');
     expect(screen.queryByTestId('my-role-manage')).not.toBeInTheDocument();
+    expect(within(manager).getByTestId('my-role-manage-staff')).toHaveAttribute('href', `/trade/sell/team/businesses/${BUSINESS}`);
+    expect(within(manager).getByTestId('my-role-manage-staff')).toHaveTextContent('Manage staff');
+    expect(within(staff).queryByTestId('my-role-manage-staff')).not.toBeInTheDocument();
   });
 
   it('says when an authority covers no shop yet, and falls back to the business id when no name was returned', () => {

@@ -11,7 +11,8 @@ from PE.commerce.main import app
 from PE.commerce.services import discovery
 
 from .discovery_support import (
-    WSP_EIGHT, WSP_EMPTY, WSP_ONE, WSP_REVIEW, WSP_THREE, build_market, by_id, get,
+    KILIMANI, WSP_EIGHT, WSP_EMPTY, WSP_ONE, WSP_REVIEW, WSP_THREE, build_market, by_id, drop_provenance, get,
+    place_simulated, record_synthetic,
 )
 from .governance_support import API, auth
 from .operations_support import basket_put, checkout, ok, ops_client
@@ -26,8 +27,8 @@ def client(db_session):
 
 
 @pytest.fixture
-def market(client, db_session):
-    return build_market(client, db_session)
+def market(request, client, db_session):
+    return build_market(client, db_session, request)
 
 
 def _buildings(client, *wsp_ids):
@@ -137,12 +138,62 @@ def test_one_business_with_branches_in_many_buildings(client, market):
 def test_cards_carry_the_verified_rating_without_synthetic_demo_reviews(client, market):
     card = ok(get(client, f"/discovery/shops/{market['shops']['m1']}"))["shop"]
     # the two genuine verified purchases (5, 4) — the demo-seeder review (1) is not counted
-    assert card["rating"] == {"average": 4.5, "count": 2, "basis": "verified_purchase", "scope": "seller"}
+    assert card["rating"] == {"average": 4.5, "count": 2, "available": True, "basis": "verified_purchase",
+                              "scope": "seller"}
     # the existing seller rating counts all three (the mechanism itself is unchanged)
     legacy = ok(get(client, f"/shops/{market['shops']['m1']}/profile"))
     assert legacy["review_count"] == 3
     other = ok(get(client, f"/discovery/shops/{market['shops']['p8']}"))["shop"]
-    assert other["rating"] == {"average": None, "count": 0, "basis": "verified_purchase", "scope": "seller"}
+    assert other["rating"] == {"average": None, "count": 0, "available": True, "basis": "verified_purchase",
+                               "scope": "seller"}
+
+
+def _review_of(db_session, order_id):
+    from PE.commerce.models.review import Review
+    r = db_session.query(Review).filter(Review.order_id == order_id).one()
+    out = {"id": r.id, "order_id": r.order_id, "account": r.reviewer_uuid, "listing": r.listing_id}
+    db_session.rollback()
+    return out
+
+
+@pytest.mark.parametrize("kind", ["review", "order", "account", "listing", "shop"])
+def test_a_review_resting_on_any_synthetic_record_is_not_counted_durable_provenance(request, client, market,
+                                                                                     db_session, kind):
+    """The source of truth is synthetic_provenance (the seeder's durable record), not a reviewer-name prefix: the
+    genuine-looking review by c11-buyer (rating 5) stops counting when its review / order / reviewer account / listing
+    / shop is recorded as development-generated. Nothing is deleted; one review per settled order still holds."""
+    from PE.commerce.models.review import Review
+    first = _review_of(db_session, market["steak_orders"][0])
+    ref = {"review": first["id"], "order": first["order_id"], "account": first["account"],
+           "listing": first["listing"], "shop": market["shops"]["m1"]}[kind]
+    record_synthetic(request, db_session, kind, ref)
+    card = ok(get(client, f"/discovery/shops/{market['shops']['m1']}"))["shop"]
+    if kind in ("listing", "shop"):          # every review of the steak rests on that listing / shop
+        assert card["rating"] == {"average": None, "count": 0, "available": True, "basis": "verified_purchase",
+                                  "scope": "seller"}
+    else:                                    # only buyer2's genuine review (4) is left
+        assert card["rating"]["average"] == 4.0 and card["rating"]["count"] == 1
+    assert db_session.query(Review).count() == 3          # historical (synthetic) reviews are not deleted
+    db_session.rollback()
+    # one review per settled order: a second review of the same order is still refused
+    r = client.post(f"{API}/orders/{market['steak_orders'][0]}/review", json={"rating": 5}, headers=auth(market["buyer"]))
+    assert r.status_code == 409, r.text
+
+
+def test_ratings_are_unavailable_never_computed_when_the_provenance_cannot_be_read(request, client, market,
+                                                                                   db_session):
+    """Fail safe: without a readable synthetic_provenance, no average and no count are published (available=false) —
+    an unknown-provenance review is never counted, and 'no ratings yet' is never claimed either."""
+    drop_provenance(request, db_session)
+    for path in (f"/discovery/shops/{market['shops']['m1']}", f"/discovery/shops/{market['shops']['p8']}"):
+        card = ok(get(client, path))["shop"]
+        assert card["rating"] == {"average": None, "count": None, "available": False, "basis": "verified_purchase",
+                                  "scope": "seller"}
+    # the rest of the answer is unaffected (the failed provenance read does not abort the request)
+    page = ok(get(client, "/discovery/shops", limit=50))
+    assert page["shops"] and all(c["rating"]["available"] is False for c in page["shops"])
+    prods = ok(get(client, "/discovery/products", q="steak"))["products"]
+    assert prods and prods[0]["shop"]["rating"]["available"] is False
 
 
 # ----------------------------- AC-C11-2: card → profile / catalogue → basket → order -----------------------------
@@ -175,7 +226,7 @@ def test_ac_c11_2_a_card_opens_the_shop_its_catalogue_and_an_order_is_placed_by_
 def test_discovery_routes_are_reads_only():
     from PE.commerce.core import permissions as perms
     routes = [(m, t) for m, t, d in perms.route_declarations(app) if t.startswith("/api/v1/discovery")]
-    assert len(routes) == 8
+    assert len(routes) == 9           # the 8 contract routes + the development-only simulated placements
     assert {m for m, _t in routes} == {"GET"}
     for m, t, d in perms.route_declarations(app):
         if t.startswith("/api/v1/discovery"):
@@ -220,3 +271,78 @@ def test_the_contract_summary_and_its_document(client):
     assert FORMAT in doc
     for route in body["routes"]:
         assert route.split(" ", 1)[1] in doc, route
+
+
+# ----------------------------- least privilege: the read scope -----------------------------
+
+def _token(sub: str, scopes):
+    from datetime import datetime, timedelta, timezone
+
+    import jwt
+
+    from .governance_support import _KEYS
+    claims = {"sub": sub, "role": "user", "scope": "commerce_trade", "scopes": scopes,
+              "exp": datetime.now(timezone.utc) + timedelta(minutes=2)}
+    return {"Authorization": "Bearer " + jwt.encode(claims, (_KEYS / "insar_jwt_private.pem").read_text(),
+                                                    algorithm="RS256")}
+
+
+def test_every_discovery_route_requires_the_read_scope_and_nothing_more(client, market):
+    """The token Weespas mints for the Twin's discovery door carries ONLY read:feed — enough for every discovery read;
+    a commerce token without it (e.g. another purpose's least-privilege token) is refused 403."""
+    s = market["shops"]
+    paths = [("/discovery/contract", {}), ("/discovery/neighbourhoods", {}), ("/discovery/shops", {}),
+             (f"/discovery/shops/{s['m1']}", {}), ("/discovery/products", {}),
+             ("/discovery/buildings", {"wsp_id": WSP_ONE}),
+             ("/discovery/street", {"line": "36.7800,-1.2900;36.7870,-1.2900"}), (f"/discovery/compare/{s['m1']}", {})]
+    for path, params in paths:
+        assert client.get(f"{API}{path}", params=params, headers=_token("c11-reader", ["read:feed"])).status_code == 200, path
+        r = client.get(f"{API}{path}", params=params, headers=_token("c11-reader", ["resolve:shop-owner"]))
+        assert r.status_code == 403, (path, r.status_code)
+
+
+# ----------------------------- one shop's catalogue (the Twin workbench) -----------------------------
+
+def test_products_of_one_shop_are_its_published_in_stock_items_only(client, market):
+    s = market["shops"]
+    items = ok(get(client, "/discovery/products", shop_id=s["m1"], limit=50))["products"]
+    assert [i["id"] for i in items] == [market["steak"]]                  # not the draft, not other shops
+    assert ok(get(client, "/discovery/products", shop_id=s["m3a"]))["products"] == []     # sold out → not listed
+
+
+# ----------------------------- development-only simulated placements -----------------------------
+
+def test_dev_placements_are_refused_unless_development_and_enabled(request, client, market, db_session, monkeypatch):
+    from types import SimpleNamespace
+
+    from PE.commerce.routers import discovery as discovery_router
+    place_simulated(request, db_session, market["shops"]["mw"], KILIMANI[0] + 0.001, KILIMANI[1] + 0.001)
+    bbox = {"bbox": f"{KILIMANI[1] - 0.01},{KILIMANI[0] - 0.01},{KILIMANI[1] + 0.01},{KILIMANI[0] + 0.01}"}
+    monkeypatch.delenv("COMMERCE_DISCOVERY_DEV_PLACEMENTS", raising=False)
+    assert get(client, "/discovery/dev/placements", **bbox).status_code == 404          # not enabled
+    monkeypatch.setenv("COMMERCE_DISCOVERY_DEV_PLACEMENTS", "1")
+    # never in production, whatever the flag says (the route's own gate; the rest of the production configuration —
+    # e.g. the database assertion every production request needs — is not what this proves)
+    real = discovery_router.settings
+    monkeypatch.setattr(discovery_router, "settings", SimpleNamespace(is_production=lambda: True))
+    assert discovery_router.dev_placements_enabled() is False
+    assert get(client, "/discovery/dev/placements", **bbox).status_code == 404
+    monkeypatch.setattr(discovery_router, "settings", real)
+    body = ok(get(client, "/discovery/dev/placements", **bbox))
+    assert body["simulated"] is True and body["label"] == "simulated_development_placement"
+    assert "simulated development placement" in body["statement"]
+    assert [(p["shop_id"], p["label"]) for p in body["placements"]] == [(market["shops"]["mw"],
+                                                                         "simulated_development_placement")]
+    assert set(body["placements"][0]) == {"shop_id", "name", "lat", "lng", "county_code", "label"}  # no candidate id
+    # a simulated placement is never a building link: the shop stays unlinked everywhere
+    card = ok(get(client, f"/discovery/shops/{market['shops']['mw']}"))["shop"]
+    assert card["building"] is None
+    assert get(client, "/discovery/dev/placements").status_code == 422                 # a bbox is required
+
+
+def test_dev_placements_unavailable_without_the_development_table(request, client, market, db_session, monkeypatch):
+    monkeypatch.setenv("COMMERCE_DISCOVERY_DEV_PLACEMENTS", "1")
+    from .discovery_support import drop_table
+    drop_table(request, db_session, "dev_shop_placements")
+    r = get(client, "/discovery/dev/placements", bbox="36.7,-1.4,36.9,-1.2")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "dev-placements-unavailable", r.text

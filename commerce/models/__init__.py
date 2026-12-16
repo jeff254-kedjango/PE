@@ -28,6 +28,9 @@ from PE.commerce.models.finance import (  # noqa: F401
     FinancialDelegation, FinancialDelegationRevocation, FinancialRecord, ReceiptDeliveryAttempt, ReceiptOutbox,
     ReceiptStatutoryReference, ShopReceipt,
 )
+from PE.commerce.models.development import (  # noqa: F401  (the development-data contract, dev/seed/)
+    DevShopPlacement, DevSimulatedSale, SyntheticProvenance,
+)
 
 __all__ = [
     "Seller",

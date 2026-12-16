@@ -285,6 +285,16 @@ from PE.commerce.core.rls_financial import (  # noqa: E402
 POLICIES = POLICIES + tuple(Policy(table, name, command, using=using, check=check, to=to)
                             for table, name, command, using, check, to in FINANCIAL_POLICIES)
 
+# --- the development-data contract (2026-12-16; dev/seed/): synthetic provenance, simulated shop placements and
+# simulated sales — core/rls_development.py (read by commerce_app; written only by the migration credential in a
+# database marked disposable; append-only for every role).
+from PE.commerce.core.rls_development import (  # noqa: E402
+    DEVELOPMENT_GUARD_DDL, DEVELOPMENT_GUARDS, DEVELOPMENT_POLICIES,
+)
+
+POLICIES = POLICIES + tuple(Policy(table, name, command, using=using, check=check, to=to)
+                            for table, name, command, using, check, to in DEVELOPMENT_POLICIES)
+
 # Aggregates of private rows that the public surfaces show (counts only). Owned by the owner role: a view reads its
 # tables with its OWNER's rights, and the owner's all-rows policy lets it count every row. Nothing but the
 # aggregate leaves the view.
@@ -492,7 +502,8 @@ def install(conn, model=None) -> dict:
         conn.execute(text(stmt))
     for name, query in VIEWS.items():
         conn.execute(text(f"CREATE OR REPLACE VIEW {name} AS {query}"))  # nosec B608  # constants, quoted names
-    for stmt in (*GUARD_DDL, *REVIEW_GUARD_DDL, *GOVERNANCE_GUARD_DDL, *OPERATIONS_GUARD_DDL, *FINANCIAL_GUARD_DDL):
+    for stmt in (*GUARD_DDL, *REVIEW_GUARD_DDL, *GOVERNANCE_GUARD_DDL, *OPERATIONS_GUARD_DDL, *FINANCIAL_GUARD_DDL,
+                 *DEVELOPMENT_GUARD_DDL):
         conn.execute(text(stmt))
     changed = 0
     for table in TABLES:
@@ -569,4 +580,6 @@ def findings(conn) -> list[str]:
             out.append(f"aggregate view {view} is missing")
     from PE.commerce.core import rls_financial            # M10 / WP-C10: the delegation view and the guard functions
     out += rls_financial.findings(conn)
+    from PE.commerce.core import rls_development          # the development-data contract: its guard function
+    out += rls_development.findings(conn)
     return out

@@ -1,32 +1,52 @@
 /**
  * PE's own shops in the Twin City — the client side of Commerce's public discovery contract `pe-commerce-discovery/1`
- * (M11 / WP-C11; docs/commerce/public-discovery-contract.md). Asked through Weespas (`/insar/discovery/*`,
- * weespas/routers/insar_discovery.py): this client holds a Weespas telemetry token, never a Commerce token.
+ * (M11 / WP-C11; docs/commerce/public-discovery-contract.md). Asked ONLY through Weespas (`/insar/discovery/*`,
+ * weespas/routers/insar_discovery.py): this client presents its Weespas telemetry token to Weespas and never holds,
+ * sees or stores a Commerce token (Weespas mints a short-lived one server-side for each upstream request).
  *
- * THE BUILDING RULE. A shop is drawn under a building ONLY when
+ * THE BUILDING RULE. A shop is drawn under a building marker ONLY when
  *   1. Commerce lists it for that building — which Commerce does only when the twin LINKED the shop's reference to that
  *      exact canonical `wsp_id` (never proximity, never a candidate footprint, never a derived id), and
- *   2. the twin itself says, NOW, that the identity is an ACTIVE, ADMITTED, non-simulated building
- *      (`GET /v1/assets/{wsp_id}`: kind `building`, status `active`, origin_class not `simulated`, the identity is its
- *      own current one). In the twin a non-simulated building identity exists only through an admission (twin
- *      migration 0007, trg_asset_admission_required). An identity the twin does not confirm gets NO marker — its shops
- *      stay discoverable in the ordinary lists, never under an invented marker.
- * The building identities asked about come from the drawn 3D tiles (a tile carries a `wsp_id` only from the registry's
- * identity map; a candidate is never asked about).
+ *   2. the twin itself confirms, NOW, the identity (verifyIdentity — FAIL CLOSED): the answer of
+ *      `GET /v1/assets/{wsp_id}` is a well-formed object for exactly that canonical identity, kind `building`, status
+ *      `active`, an origin class that is known and not `simulated`, an admission record present
+ *      (`admission_record.present === true`), and an `identity` block whose `status` is `active` and whose `current`
+ *      is a well-formed array of canonical identities containing the identity itself (its own current identity).
+ *      Anything missing, malformed, of another shape, not a building, simulated, retired / inactive / withdrawn,
+ *      unresolved (404), or a twin timeout / outage → NO marker. A missing field is never read as "active".
+ *   3. the identity is in a tile feature that is drawn NOW and its anchor is inside the current view (selectMarkers):
+ *      cached data never creates a marker off the visible set.
  *
- * Requests: one batched buildings request per settled view for identities never asked (≤ BATCH per request); one twin
- * identity check per building that HAS shops (cached for the page load). A degraded answer (`partial`) is not kept and
- * is asked again with the next view. INERT without a Weespas session. Never throws.
+ * FRESHNESS. Commerce cards and twin verdicts are cached per SESSION (key = telemetry token's `sid` + `ae`); a new
+ * session, epoch or token drops every cached entry. Entries live CACHE_TTL_MS; eligible identities in view are
+ * revalidated every REVALIDATE_MS, so an identity withdrawn at the twin stops being eligible on an open page within
+ * that bound; an expired verdict is not eligible (fail closed). An answer that arrives after the view moved is merged
+ * into the cache (never dropped), and what is shown is always recomputed from the CURRENT visible set (never a stale
+ * overwrite).
+ *
+ * Never throws; every failure is an explicit state (partial / unavailable / unverified), never an empty "no shops".
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { reportAccessRevoked } from "../access";
 import { WEESPAS_API, WEESPAS_WEB_ORIGIN, authHeaders, getTelemetryToken } from "../telemetry";
-import { twinApi, type Asset } from "../twinApi";
+import { twinUrl } from "../twinApi";
 
 export const DISCOVERY_FORMAT = "pe-commerce-discovery/1";
 export const BATCH = 50;
 export const SETTLE_MS = 300;
+export const CACHE_TTL_MS = 60_000;
+// a development build may shorten it for a browser journey (VITE_DISCOVERY_REVALIDATE_MS, ≥ 1 s); production: 30 s
+export const REVALIDATE_MS = import.meta.env.MODE !== "production" && Number(import.meta.env.VITE_DISCOVERY_REVALIDATE_MS) >= 1000
+  ? Number(import.meta.env.VITE_DISCOVERY_REVALIDATE_MS) : 30_000;
+export const TWIN_TIMEOUT_MS = 6_000;
+export const WEESPAS_TIMEOUT_MS = 8_000;
+export const BBOX_MAX_DEG = 0.5;
+export const SIMULATED_PLACEMENT_LABEL = "simulated_development_placement";
+const CANONICAL_BUILDING = /^wsp:building:[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+const CANONICAL_ANY = /^wsp:[a-z_]+:[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+const ORIGINS = new Set(["satellite_derived", "field_observation", "external_reference"]);
 
-export interface DiscoveryRating { average: number | null; count: number; basis: "verified_purchase"; scope: "seller" }
+export interface DiscoveryRating { average: number | null; count: number | null; available: boolean; basis: "verified_purchase"; scope: "seller" }
 export interface DiscoveryBuilding { wsp_id: string; floor: string | null; unit: string | null; shop_number: string | null; entrance: string | null; wayfinding: string | null }
 export interface DiscoveryCard {
   shop_id: string;
@@ -42,161 +62,510 @@ export interface DiscoveryCard {
   rating: DiscoveryRating;
 }
 export interface StreetCard extends DiscoveryCard { street: { along_m: number; offset_m: number } }
-export interface ComparedShop extends DiscoveryCard {
-  hours: { state: string; open_now: boolean; next_change_at: string | null };
+export interface ShopDetail extends DiscoveryCard {
+  hours: { state: string; open_now: boolean | null; next_change_at: string | null };
   fulfilment: { collection_offered: boolean | null; delivery_offered: boolean | null };
+}
+export interface ComparedShop extends ShopDetail {
   catalogue: { published_items: number; product_categories: string[]; price_range_cents: { min: number; max: number } | null; currency: string | null };
+}
+export interface ProductCard {
+  id: string; shop_id: string; business_id: string; title: string; description: string | null; media_urls: string[];
+  product_category: string | null; currency: string; price_cents: number; effective_price_cents: number; in_stock: boolean;
+  has_variants: boolean; shop: DiscoveryCard;
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const obj = (v: unknown): Record<string, unknown> | null => (typeof v === "object" && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : null);
 
 /** One card of the contract, or null when malformed. Only the contract's fields are kept (nothing else is shown). */
 export function parseCard(raw: unknown): DiscoveryCard | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const r = raw as Record<string, unknown>;
+  const r = obj(raw);
+  if (!r) return null;
   const shopId = str(r.shop_id), businessId = str(r.business_id), name = str(r.name);
   if (!shopId || !businessId || !name) return null;
-  const loc = (r.location ?? {}) as Record<string, unknown>;
-  const rat = (r.rating ?? {}) as Record<string, unknown>;
-  const media = (r.media ?? {}) as Record<string, unknown>;
-  const b = r.building as Record<string, unknown> | null | undefined;
-  const nb = r.neighbourhood as Record<string, unknown> | null | undefined;
-  const building = b && typeof b === "object" && str(b.wsp_id)
-    ? { wsp_id: str(b.wsp_id)!, floor: str(b.floor), unit: str(b.unit), shop_number: str(b.shop_number), entrance: str(b.entrance), wayfinding: str(b.wayfinding) }
+  const loc = obj(r.location) ?? {};
+  const rat = obj(r.rating) ?? {};
+  const media = obj(r.media) ?? {};
+  const b = obj(r.building);
+  const nb = obj(r.neighbourhood);
+  const wsp = b ? str(b.wsp_id) : null;
+  const building = b && wsp && CANONICAL_ANY.test(wsp)
+    ? { wsp_id: wsp, floor: str(b.floor), unit: str(b.unit), shop_number: str(b.shop_number), entrance: str(b.entrance), wayfinding: str(b.wayfinding) }
     : null;
+  const lat = num(loc.lat), lng = num(loc.lng);
+  const mapped = loc.status === "mapped" && lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
   return {
     shop_id: shopId, business_id: businessId, trading_name: str(r.trading_name), name, shop_category: str(r.shop_category),
     description: str(r.description), media: { avatar_url: str(media.avatar_url), banner_url: str(media.banner_url) },
-    location: { status: loc.status === "mapped" ? "mapped" : "unmapped", lat: num(loc.lat), lng: num(loc.lng), basis: str(loc.basis) ?? "shop_published_point" },
+    location: { status: mapped ? "mapped" : "unmapped", lat: mapped ? lat : null, lng: mapped ? lng : null, basis: str(loc.basis) ?? "shop_published_point" },
     building,
-    neighbourhood: nb && typeof nb === "object" && str(nb.slug) && str(nb.name) ? { slug: str(nb.slug)!, name: str(nb.name)! } : null,
-    // the existing verified-purchase rating only: a count of 0 is "no verified rating yet", never a score
-    rating: { average: num(rat.average), count: num(rat.count) ?? 0, basis: "verified_purchase", scope: "seller" },
+    neighbourhood: nb && str(nb.slug) && str(nb.name) ? { slug: str(nb.slug)!, name: str(nb.name)! } : null,
+    // the existing verified-purchase rating over reviews with no development provenance; unavailable is not "none"
+    rating: rat.available === true
+      ? { average: num(rat.average), count: num(rat.count) ?? 0, available: true, basis: "verified_purchase", scope: "seller" }
+      : { average: null, count: null, available: false, basis: "verified_purchase", scope: "seller" },
   };
 }
 
+export function parseDetail(raw: unknown): ShopDetail | null {
+  const card = parseCard(raw);
+  if (!card) return null;
+  const r = raw as Record<string, unknown>;
+  const hours = obj(r.hours) ?? {};
+  const f = obj(r.fulfilment) ?? {};
+  return {
+    ...card,
+    hours: { state: str(hours.state) ?? "unknown", open_now: typeof hours.open_now === "boolean" ? hours.open_now : null, next_change_at: str(hours.next_change_at) },
+    fulfilment: { collection_offered: typeof f.collection_offered === "boolean" ? f.collection_offered : null, delivery_offered: typeof f.delivery_offered === "boolean" ? f.delivery_offered : null },
+  };
+}
+
+export function parseProduct(raw: unknown): ProductCard | null {
+  const r = obj(raw);
+  if (!r) return null;
+  const shop = parseCard(r.shop);
+  const id = str(r.id), shopId = str(r.shop_id), title = str(r.title);
+  if (!shop || !id || !shopId || !title || shop.shop_id !== shopId) return null;
+  return {
+    id, shop_id: shopId, business_id: str(r.business_id) ?? shop.business_id, title, description: str(r.description),
+    media_urls: Array.isArray(r.media_urls) ? r.media_urls.filter((x): x is string => typeof x === "string") : [],
+    product_category: str(r.product_category), currency: str(r.currency) ?? "", price_cents: num(r.price_cents) ?? 0,
+    effective_price_cents: num(r.effective_price_cents) ?? num(r.price_cents) ?? 0, in_stock: r.in_stock === true,
+    has_variants: r.has_variants === true, shop,
+  };
+}
+
+// ---- the session key: the cache belongs to ONE session and epoch ------------------------------------------------------
+/** `sid:ae` of the telemetry token (read, not verified — Weespas verifies; this only scopes the cache), or null. */
+export function sessionKey(token: string | null = getTelemetryToken()): string | null {
+  if (!token) return null;
+  try {
+    const part = token.split(".")[1];
+    const json = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(part.length / 4) * 4, "="))) as Record<string, unknown>;
+    const sid = typeof json.sid === "string" ? json.sid : "-";
+    const ae = typeof json.ae === "number" ? json.ae : 0;
+    const sub = typeof json.sub === "string" ? json.sub : "-";
+    return `${sub}:${sid}:${ae}`;
+  } catch {
+    return `opaque:${token.length}:${token.slice(-12)}`;
+  }
+}
+
+// ---- one Weespas discovery request ---------------------------------------------------------------------------------
+export type Ask =
+  | { state: "ok"; body: Record<string, unknown> }
+  | { state: "unavailable"; reason: string }
+  | { state: "refused"; status: number; code: string | null }
+  | { state: "signed-out" };
+
+async function withTimeout(fetcher: typeof fetch, url: string, init: RequestInit, ms: number): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetcher(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** GET a Weespas discovery route. The Weespas door answers a Commerce failure as `partial` / `unavailable`; that is
+ *  passed on as "unavailable" (never as an empty list). Never rejects. */
+export async function askDiscovery(path: string, params: [string, string][] = [], fetcher: typeof fetch = fetch,
+  timeoutMs = WEESPAS_TIMEOUT_MS): Promise<Ask> {
+  if (!getTelemetryToken()) return { state: "signed-out" };
+  const q = new URLSearchParams(params).toString();
+  let res: Response;
+  try {
+    res = await withTimeout(fetcher, `${WEESPAS_API}/insar/discovery${path}${q ? `?${q}` : ""}`, { headers: authHeaders() }, timeoutMs);
+  } catch (err) {
+    return { state: "unavailable", reason: (err as { name?: string } | null)?.name === "AbortError" ? "weespas-timeout" : "weespas-unreachable" };
+  }
+  const body = obj(await res.json().catch(() => null));
+  if (res.status === 401) { reportAccessRevoked(); return { state: "signed-out" }; }
+  if (!res.ok) {
+    const detail = body?.detail;
+    const code = typeof detail === "string" ? detail : str(obj(detail)?.code);
+    if (res.status === 503) return { state: "unavailable", reason: str(obj(detail)?.reason) ?? "unavailable" };
+    if (res.status === 429) return { state: "unavailable", reason: "rate-limited" };
+    return { state: "refused", status: res.status, code };
+  }
+  if (!body || body.format !== DISCOVERY_FORMAT) return { state: "unavailable", reason: "malformed" };
+  if (body.partial === true || body.status === "unavailable") return { state: "unavailable", reason: str(body.reason) ?? "partial" };
+  return { state: "ok", body };
+}
+
+// ---- buildings: Commerce cards, grouped by building ----------------------------------------------------------------
 export interface BuildingsAnswer {
   /** Asked identity → its cards (each card names that building). An identity with no shops is absent. */
   byWsp: Map<string, DiscoveryCard[]>;
   answered: string[];
   partial: boolean;
+  reason: string | null;
 }
 
 /** Ask for the cards of these buildings, BATCH identities per request. Never rejects. */
 export async function fetchDiscoveryBuildings(wspIds: readonly string[], fetcher: typeof fetch = fetch): Promise<BuildingsAnswer> {
-  const out: BuildingsAnswer = { byWsp: new Map(), answered: [], partial: false };
-  const ids = [...new Set(wspIds)];
+  const out: BuildingsAnswer = { byWsp: new Map(), answered: [], partial: false, reason: null };
+  const ids = [...new Set(wspIds)].filter((w) => CANONICAL_BUILDING.test(w));
   if (!getTelemetryToken() || ids.length === 0) return out;
   const batches: string[][] = [];
   for (let i = 0; i < ids.length; i += BATCH) batches.push(ids.slice(i, i + BATCH));
   await Promise.all(batches.map(async (batch) => {
-    try {
-      const q = batch.map((w) => `wsp_id=${encodeURIComponent(w)}`).join("&");
-      const res = await fetcher(`${WEESPAS_API}/insar/discovery/buildings?${q}`, { headers: authHeaders() });
-      if (!res.ok) { out.partial = true; return; }
-      const body = (await res.json()) as { format?: unknown; partial?: unknown; buildings?: unknown } | null;
-      if (!body || body.format !== DISCOVERY_FORMAT || body.partial === true || !Array.isArray(body.buildings)) { out.partial = true; return; }
-      const asked = new Set(batch);
-      for (const entry of body.buildings as unknown[]) {
-        const e = entry as { wsp_id?: unknown; shops?: unknown } | null;
-        const wsp = str(e?.wsp_id);
-        if (!wsp || !asked.has(wsp) || !Array.isArray(e?.shops)) continue;      // only what was asked
-        const cards = (e!.shops as unknown[]).map(parseCard)
-          .filter((c): c is DiscoveryCard => c !== null && c.building?.wsp_id === wsp);   // each card names THIS building
-        if (cards.length) out.byWsp.set(wsp, cards);
-      }
-      out.answered.push(...batch);
-    } catch {
+    const a = await askDiscovery("/buildings", batch.map((w) => ["wsp_id", w] as [string, string]), fetcher);
+    if (a.state !== "ok" || !Array.isArray(a.body.buildings)) {
       out.partial = true;
+      out.reason = a.state === "unavailable" ? a.reason : a.state === "refused" ? `http-${a.status}` : a.state === "ok" ? "malformed" : a.state;
+      return;
     }
+    const asked = new Set(batch);
+    for (const entry of a.body.buildings as unknown[]) {
+      const e = obj(entry);
+      const wsp = e ? str(e.wsp_id) : null;
+      if (!e || !wsp || !asked.has(wsp) || !Array.isArray(e.shops)) continue;      // only what was asked
+      const cards = (e.shops as unknown[]).map(parseCard)
+        .filter((c): c is DiscoveryCard => c !== null && c.building?.wsp_id === wsp);   // each card names THIS building
+      if (cards.length) out.byWsp.set(wsp, cards);
+    }
+    out.answered.push(...batch);
   }));
   return out;
 }
 
-/** Is this twin answer an ACTIVE, ADMITTED, non-simulated building identity (the marker rule, point 2)? */
-export function isAdmittedActiveBuilding(asset: Pick<Asset, "wsp_id" | "kind" | "status" | "origin_class"> & { identity?: { current?: string[] } } | null, wspId: string): boolean {
-  if (!asset || asset.wsp_id !== wspId) return false;
-  if (asset.kind !== "building" || asset.status !== "active") return false;
-  if (!asset.origin_class || asset.origin_class === "simulated") return false;
-  const current = asset.identity?.current;
-  return !Array.isArray(current) || current.includes(wspId);
+// ---- the twin's independent identity verification (FAIL CLOSED) -----------------------------------------------------
+export type IdentityState = "eligible" | "ineligible" | "unverified";
+export interface IdentityVerdict { state: IdentityState; reason: string }
+
+/** Is this twin answer, for `wspId`, an ACTIVE, ADMITTED, non-simulated building that is its own current identity?
+ *  Every check must pass positively; a missing or malformed field fails. */
+export function verifyIdentity(raw: unknown, wspId: string): IdentityVerdict {
+  const no = (reason: string): IdentityVerdict => ({ state: "ineligible", reason });
+  if (!CANONICAL_BUILDING.test(wspId)) return no("not-canonical");
+  const a = obj(raw);
+  if (!a) return no("malformed");
+  if (a.wsp_id !== wspId) return no("other-identity");
+  if (a.kind !== "building") return no("not-building");
+  if (a.status !== "active") return no("inactive");
+  if (typeof a.origin_class !== "string") return no("origin-missing");
+  if (a.origin_class === "simulated") return no("simulated");
+  if (!ORIGINS.has(a.origin_class)) return no("origin-unknown");
+  const adm = obj(a.admission_record);
+  if (!adm || typeof adm.present !== "boolean") return no("admission-unknown");
+  if (adm.present !== true) return no("not-admitted");
+  const id = obj(a.identity);
+  if (!id) return no("identity-missing");
+  if (id.wsp_id !== wspId) return no("identity-other");
+  if (id.status !== "active") return no("identity-inactive");
+  const current = id.current;
+  if (!Array.isArray(current)) return no("identity-current-malformed");
+  if (current.length === 0) return no("identity-current-empty");
+  if (!current.every((c) => typeof c === "string" && CANONICAL_ANY.test(c))) return no("identity-current-malformed");
+  if (!current.includes(wspId)) return no("not-own-current");
+  return { state: "eligible", reason: "confirmed" };
 }
 
-export type IdentityCheck = "admitted" | "not_admitted" | "unverified";
+/** Ask the twin about one identity, bounded by `timeoutMs`. A 404 is "unresolved" (ineligible); a timeout, an outage,
+ *  a non-JSON body or any other status is "unverified" — not a yes. Never rejects. */
+export async function checkIdentity(wspId: string, fetcher: typeof fetch = fetch, timeoutMs = TWIN_TIMEOUT_MS): Promise<IdentityVerdict> {
+  if (!CANONICAL_BUILDING.test(wspId)) return { state: "ineligible", reason: "not-canonical" };
+  let res: Response;
+  try {
+    res = await withTimeout(fetcher, twinUrl(`/v1/assets/${encodeURIComponent(wspId)}`),
+      { headers: { Accept: "application/json", ...authHeaders() } }, timeoutMs);
+  } catch (err) {
+    return { state: "unverified", reason: (err as { name?: string } | null)?.name === "AbortError" ? "twin-timeout" : "twin-unreachable" };
+  }
+  if (res.status === 404) return { state: "ineligible", reason: "unresolved" };
+  if (res.status === 401) { reportAccessRevoked(); return { state: "unverified", reason: "signed-out" }; }
+  if (!res.ok) return { state: "unverified", reason: `twin-http-${res.status}` };
+  let body: unknown;
+  try { body = await res.json(); } catch { return { state: "unverified", reason: "twin-malformed" }; }
+  return verifyIdentity(body, wspId);
+}
 
-/** Ask the twin about each identity (sequentially bounded by the caller's batch). Never rejects. */
-export async function checkIdentities(wspIds: readonly string[], getAsset: (w: string) => Promise<Asset> = twinApi.asset): Promise<Map<string, IdentityCheck>> {
-  const out = new Map<string, IdentityCheck>();
+export async function checkIdentities(wspIds: readonly string[], check: (w: string) => Promise<IdentityVerdict> = (w) => checkIdentity(w)): Promise<Map<string, IdentityVerdict>> {
+  const out = new Map<string, IdentityVerdict>();
   await Promise.all([...new Set(wspIds)].map(async (w) => {
-    try {
-      out.set(w, isAdmittedActiveBuilding(await getAsset(w), w) ? "admitted" : "not_admitted");
-    } catch (err) {
-      const status = (err as { status?: number } | null)?.status;
-      out.set(w, status === 404 ? "not_admitted" : "unverified");     // a twin outage is not a "no"; it is not a "yes" either
-    }
+    try { out.set(w, await check(w)); } catch { out.set(w, { state: "unverified", reason: "error" }); }
   }));
   return out;
+}
+
+// ---- the session-scoped cache ---------------------------------------------------------------------------------------
+interface Timed<T> { value: T; at: number }
+
+/** Cards and verdicts of ONE session (`key`), each valid `ttlMs`. Another key empties it. */
+export class DiscoveryCache {
+  key: string | null = null;
+  readonly cards = new Map<string, Timed<DiscoveryCard[]>>();
+  readonly verdicts = new Map<string, Timed<IdentityVerdict>>();
+  constructor(readonly ttlMs = CACHE_TTL_MS) {}
+
+  /** Bind to a session; a different session / epoch / token drops everything. Returns true when it was reset. */
+  bind(key: string | null): boolean {
+    if (key === this.key) return false;
+    this.key = key;
+    this.cards.clear();
+    this.verdicts.clear();
+    return true;
+  }
+  fresh<T>(m: Map<string, Timed<T>>, k: string, now: number): T | undefined {
+    const e = m.get(k);
+    return e && now - e.at < this.ttlMs ? e.value : undefined;
+  }
+  /** Cards of `wsp` if fresh; [] when Commerce answered "no shops" for it (fresh). */
+  cardsOf(wsp: string, now: number) { return this.fresh(this.cards, wsp, now); }
+  verdictOf(wsp: string, now: number) { return this.fresh(this.verdicts, wsp, now); }
+  /** An identity that changed (another verdict) loses its cards too: they are asked again. */
+  setVerdict(wsp: string, v: IdentityVerdict, now: number) {
+    const prev = this.verdicts.get(wsp)?.value;
+    if (prev && prev.state !== v.state) this.cards.delete(wsp);
+    if (v.state === "unverified") this.verdicts.delete(wsp);       // never cached: asked again
+    else this.verdicts.set(wsp, { value: v, at: now });
+  }
 }
 
 export interface DiscoveryBuildings {
-  /** Identity → its cards, ONLY for identities the twin confirmed as active admitted buildings. */
+  /** Identity → its cards, ONLY for identities in view the twin confirmed (fresh) as active admitted buildings. */
   byWsp: ReadonlyMap<string, DiscoveryCard[]>;
+  /** Commerce could not answer for some identities in view (explicit — not "no shops"). */
   partial: boolean;
-  /** Buildings with shops that get no marker: the twin did not confirm the identity (not admitted / not active /
-   *  simulated), or could not be asked. Shown honestly, never drawn. */
+  reason: string | null;
+  /** Buildings in view with shops but no marker: the twin did not confirm the identity. */
   withheld: number;
+  /** … of which the twin could not be asked (timeout / outage): unverified, not refused. */
+  unverified: number;
+  loading: boolean;
 }
-const NONE: DiscoveryBuildings = { byWsp: new Map(), partial: false, withheld: 0 };
+const NONE: DiscoveryBuildings = { byWsp: new Map(), partial: false, reason: null, withheld: 0, unverified: 0, loading: false };
+
+export interface BuildingsDeps {
+  fetchBuildings?: typeof fetchDiscoveryBuildings;
+  check?: (w: string) => Promise<IdentityVerdict>;
+  now?: () => number;
+  session?: () => string | null;
+  revalidateMs?: number;
+}
+
+/** What is shown for the identities in view, from the cache — pure (tested directly). */
+export function deriveShown(visible: readonly string[], cache: DiscoveryCache, now: number, unverified: ReadonlySet<string>,
+  partial: { on: boolean; reason: string | null }, loading: boolean): DiscoveryBuildings {
+  const byWsp = new Map<string, DiscoveryCard[]>();
+  let withheld = 0, unv = 0;
+  for (const w of new Set(visible)) {
+    const cards = cache.cardsOf(w, now);
+    if (!cards || cards.length === 0) continue;
+    const v = cache.verdictOf(w, now);
+    if (v?.state === "eligible") byWsp.set(w, cards);
+    else { withheld += 1; if (!v || unverified.has(w)) unv += 1; }
+  }
+  return { byWsp, partial: partial.on, reason: partial.reason, withheld, unverified: unv, loading };
+}
 
 /**
  * The cards of the buildings in view, kept only for identities the twin confirms. `wspIds` is the set of permanent
- * identities in view (compare by `key`, its sorted join). Nothing at all while `enabled` is false or without a session.
+ * identities of the tile features drawn now (compare by `key`, its sorted join). Nothing while disabled / signed out.
  */
-export function useDiscoveryBuildings(wspIds: readonly string[], key: string, enabled: boolean,
-  deps: { fetchBuildings?: typeof fetchDiscoveryBuildings; check?: typeof checkIdentities } = {}): DiscoveryBuildings {
-  const known = useRef(new Map<string, DiscoveryCard[]>());
-  const verdict = useRef(new Map<string, IdentityCheck>());
-  const asked = useRef(new Set<string>());
-  const [state, setState] = useState<DiscoveryBuildings>(NONE);
+export function useDiscoveryBuildings(wspIds: readonly string[], key: string, enabled: boolean, deps: BuildingsDeps = {}): DiscoveryBuildings {
+  const cache = useRef(new DiscoveryCache());
   const idsRef = useRef(wspIds);
   idsRef.current = wspIds;
   const depsRef = useRef(deps);
   depsRef.current = deps;
+  const unverified = useRef(new Set<string>());
+  const partialRef = useRef<{ on: boolean; reason: string | null }>({ on: false, reason: null });
+  const inflight = useRef(0);
+  const [version, setVersion] = useState(0);
+  const [tick, setTick] = useState(0);
   const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  const now = () => (depsRef.current.now ?? Date.now)();
+  const session = () => (depsRef.current.session ?? sessionKey)();
+
+  // revalidation clock: eligible identities in view are asked again before their verdict expires
+  useEffect(() => {
+    if (!enabled) return;
+    // never shorter than the settle delay (each tick restarts it)
+    const id = window.setInterval(() => setTick((t) => t + 1), Math.max(2 * SETTLE_MS, depsRef.current.revalidateMs ?? REVALIDATE_MS));
+    return () => window.clearInterval(id);
+  }, [enabled]);
 
   useEffect(() => {
-    if (!enabled || !getTelemetryToken()) return;
-    const wanted = idsRef.current.filter((w) => !asked.current.has(w));
-    if (wanted.length === 0) return;
+    if (!enabled) return;
+    const sk = session();
+    if (!sk) return;
+    if (cache.current.bind(sk)) { unverified.current.clear(); partialRef.current = { on: false, reason: null }; setVersion((v) => v + 1); }
     const timer = window.setTimeout(() => {
-      for (const w of wanted) asked.current.add(w);
+      const t0 = now();
+      const visible = [...new Set(idsRef.current)];
+      const every = depsRef.current.revalidateMs ?? REVALIDATE_MS;
+      const needCards = visible.filter((w) => cache.current.cardsOf(w, t0) === undefined);
+      // a verdict older than half the revalidation period is asked again (so each tick renews the eligible ones in view,
+      // long before CACHE_TTL_MS; a failed renewal is "unverified" — never kept as eligible)
+      const stale = (w: string) => { const e = cache.current.verdicts.get(w); return !e || t0 - e.at >= every / 2 || t0 - e.at >= cache.current.ttlMs; };
+      if (needCards.length === 0 && !visible.some((w) => (cache.current.cardsOf(w, t0)?.length ?? 0) > 0 && stale(w))) return;
+      inflight.current += 1;
+      setVersion((v) => v + 1);
       const fetchB = depsRef.current.fetchBuildings ?? fetchDiscoveryBuildings;
-      const check = depsRef.current.check ?? checkIdentities;
-      void fetchB(wanted).then(async (a) => {
-        const answered = new Set(a.answered);
-        for (const w of wanted) if (!answered.has(w)) asked.current.delete(w);
-        const toCheck = [...a.byWsp.keys()].filter((w) => verdict.current.get(w) !== "admitted" && verdict.current.get(w) !== "not_admitted");
-        if (toCheck.length) for (const [w, v] of await check(toCheck)) verdict.current.set(w, v);
-        for (const [w, cards] of a.byWsp) {
-          known.current.set(w, cards);
-          if (verdict.current.get(w) === "unverified") asked.current.delete(w);   // ask the twin again next view
+      const check = depsRef.current.check ?? ((w: string) => checkIdentity(w));
+      void (async () => {
+        const a = needCards.length ? await fetchB(needCards) : { byWsp: new Map(), answered: [], partial: false, reason: null } as BuildingsAnswer;
+        if (session() !== sk) return;                                  // another session meanwhile: discard, never merge
+        const t1 = now();
+        for (const w of a.answered) cache.current.cards.set(w, { value: a.byWsp.get(w) ?? [], at: t1 });
+        partialRef.current = a.partial ? { on: true, reason: a.reason } : needCards.length ? { on: false, reason: null } : partialRef.current;
+        const withShops = visible.filter((w) => (cache.current.cardsOf(w, t1)?.length ?? 0) > 0);
+        const toCheck = withShops.filter(stale);
+        if (toCheck.length) {
+          const verdicts = await checkIdentities(toCheck, check);
+          if (session() !== sk) return;
+          const t2 = now();
+          for (const [w, v] of verdicts) {
+            cache.current.setVerdict(w, v, t2);
+            if (v.state === "unverified") unverified.current.add(w); else unverified.current.delete(w);
+          }
         }
-        const shown = new Map<string, DiscoveryCard[]>();
-        let withheld = 0;
-        for (const [w, cards] of known.current) {
-          if (verdict.current.get(w) === "admitted") shown.set(w, cards); else withheld += 1;
-        }
-        // always published, even when the view has moved on since (the refs hold every answer so far; an answer
-        // dropped here would never be asked again — its identities are already marked as asked)
-        if (mounted.current) setState({ byWsp: shown, partial: a.partial, withheld });
+      })().finally(() => {
+        inflight.current -= 1;
+        // always published, even when the view has moved on since: the result is derived from the CURRENT view below
+        if (mounted.current) setVersion((v) => v + 1);
       });
     }, SETTLE_MS);
     return () => { window.clearTimeout(timer); };
-  }, [key, enabled]);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- key / tick are the reasons to look again
+  }, [key, enabled, tick]);
 
-  return enabled ? state : NONE;
+  return useMemo(() => {
+    if (!enabled || !session()) return NONE;
+    if (cache.current.key !== session()) return NONE;                // a session change: nothing of the old one shows
+    return deriveShown(idsRef.current, cache.current, now(), unverified.current, partialRef.current, inflight.current > 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version, key, enabled, tick]);
+}
+
+// ---- markers: only for features drawn NOW and inside the view ---------------------------------------------------------
+export interface MarkerInput { wsp: string; lon: number; lat: number; top: number }
+export interface BuildingMarker { wspId: string; lon: number; lat: number; top: number; count: number }
+
+/** One marker per eligible canonical building, from the features of the drawn tiles only, inside `bbox` only. */
+export function selectMarkers(features: Iterable<MarkerInput>, eligible: ReadonlyMap<string, DiscoveryCard[]>,
+  bbox: readonly [number, number, number, number] | null): BuildingMarker[] {
+  const out: BuildingMarker[] = [];
+  if (!bbox) return out;
+  const [w, s, e, n] = bbox;
+  const seen = new Set<string>();
+  for (const f of features) {
+    const cards = eligible.get(f.wsp);
+    if (!cards || cards.length === 0 || seen.has(f.wsp)) continue;
+    if (!(f.lon >= w && f.lon <= e && f.lat >= s && f.lat <= n)) continue;
+    seen.add(f.wsp);
+    out.push({ wspId: f.wsp, lon: f.lon, lat: f.lat, top: f.top, count: cards.length });
+  }
+  return out;
+}
+
+/** Spread markers whose screen positions collide: each keeps its own target, but its button is offset on a ring so
+ *  every marker stays separately pointable / tappable. Deterministic (sorted by id). Returns id → [dx, dy]. */
+export function spreadOffsets(points: readonly { id: string; x: number; y: number }[], minPx = 34): Map<string, [number, number]> {
+  const out = new Map<string, [number, number]>();
+  const placed: [number, number][] = [];
+  for (const p of [...points].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    let best: [number, number] = [0, 0];
+    const free = (dx: number, dy: number) => placed.every(([x, y]) => Math.hypot(p.x + dx - x, p.y + dy - y) >= minPx);
+    if (!free(0, 0)) {
+      search: for (let ring = 1; ring <= 4; ring++) {
+        const k = 6 * ring;
+        for (let i = 0; i < k; i++) {
+          const a = (2 * Math.PI * i) / k - Math.PI / 2;
+          const dx = Math.cos(a) * minPx * ring, dy = Math.sin(a) * minPx * ring;
+          if (free(dx, dy)) { best = [dx, dy]; break search; }
+        }
+      }
+    }
+    placed.push([p.x + best[0], p.y + best[1]]);
+    out.set(p.id, best);
+  }
+  return out;
+}
+
+// ---- standalone shop points (unlinked shops with a published point) ----------------------------------------------------
+export interface ListAnswer<T> { items: T[] | null; state: "ok" | "unavailable" | "refused" | "signed-out" | "idle"; reason: string | null; nextCursor: string | null }
+const listOf = <T,>(a: Ask, key: string, parse: (x: unknown) => T | null): ListAnswer<T> => {
+  if (a.state === "ok") {
+    const raw = a.body[key];
+    if (!Array.isArray(raw)) return { items: null, state: "unavailable", reason: "malformed", nextCursor: null };
+    return { items: raw.map(parse).filter((x): x is T => x !== null), state: "ok", reason: null, nextCursor: str(a.body.next_cursor) };
+  }
+  if (a.state === "unavailable") return { items: null, state: "unavailable", reason: a.reason, nextCursor: null };
+  if (a.state === "refused") return { items: null, state: "refused", reason: a.code ?? `http-${a.status}`, nextCursor: null };
+  return { items: null, state: "signed-out", reason: null, nextCursor: null };
+};
+
+export function bboxParam(b: readonly [number, number, number, number]): string | null {
+  const [w, s, e, n] = b;
+  if (![w, s, e, n].every(Number.isFinite) || e - w > BBOX_MAX_DEG || n - s > BBOX_MAX_DEG || e <= w || n <= s) return null;
+  return [w, s, e, n].map((x) => x.toFixed(6)).join(",");
+}
+
+export interface ShopFilters { shop_category?: string; product_category?: string; neighbourhood?: string; q?: string; ward?: string }
+const filterParams = (f: ShopFilters): [string, string][] =>
+  (Object.entries(f) as [string, string | undefined][]).filter((e): e is [string, string] => !!e[1]);
+
+export async function fetchShops(f: ShopFilters, opts: { bbox?: string; cursor?: string; limit?: number } = {}, fetcher: typeof fetch = fetch): Promise<ListAnswer<DiscoveryCard>> {
+  const params: [string, string][] = [...filterParams(f), ["limit", String(opts.limit ?? 30)]];
+  if (opts.bbox) params.push(["bbox", opts.bbox]);
+  if (opts.cursor) params.push(["cursor", opts.cursor]);
+  return listOf(await askDiscovery("/shops", params, fetcher), "shops", parseCard);
+}
+
+export async function fetchProducts(f: ShopFilters & { shop_id?: string }, opts: { cursor?: string; limit?: number } = {}, fetcher: typeof fetch = fetch): Promise<ListAnswer<ProductCard>> {
+  const params: [string, string][] = [...filterParams(f), ["limit", String(opts.limit ?? 30)]];
+  if (f.shop_id) params.push(["shop_id", f.shop_id]);
+  if (opts.cursor) params.push(["cursor", opts.cursor]);
+  return listOf(await askDiscovery("/products", params.filter(([k]) => k !== "shop_id" || !!f.shop_id), fetcher), "products", parseProduct);
+}
+
+export interface Neighbourhoods { items: { slug: string; name: string }[] | null; basis: string | null; wards: { available: boolean; reason: string } | null; state: ListAnswer<unknown>["state"]; reason: string | null }
+export async function fetchNeighbourhoods(fetcher: typeof fetch = fetch): Promise<Neighbourhoods> {
+  const a = await askDiscovery("/neighbourhoods", [], fetcher);
+  const l = listOf(a, "neighbourhoods", (x) => { const o = obj(x); return o && str(o.slug) && str(o.name) ? { slug: str(o.slug)!, name: str(o.name)! } : null; });
+  const body = a.state === "ok" ? a.body : {};
+  const wards = obj(body.wards);
+  return { items: l.items, state: l.state, reason: l.reason, basis: str(body.neighbourhood_basis),
+           wards: wards ? { available: wards.available === true, reason: str(wards.reason) ?? "" } : null };
+}
+
+/** Unlinked shops with a valid published point: standalone points (never building markers). */
+export function standalonePoints(cards: readonly DiscoveryCard[] | null): DiscoveryCard[] {
+  return (cards ?? []).filter((c) => c.building === null && c.location.status === "mapped" && c.location.lat !== null && c.location.lng !== null);
+}
+
+export async function fetchShopDetail(shopId: string, fetcher: typeof fetch = fetch): Promise<{ shop: ShopDetail | null; state: ListAnswer<unknown>["state"]; reason: string | null }> {
+  const a = await askDiscovery(`/shops/${encodeURIComponent(shopId)}`, [], fetcher);
+  if (a.state === "ok") { const s = parseDetail(a.body.shop); return s ? { shop: s, state: "ok", reason: null } : { shop: null, state: "unavailable", reason: "malformed" }; }
+  if (a.state === "unavailable") return { shop: null, state: "unavailable", reason: a.reason };
+  if (a.state === "refused") return { shop: null, state: "refused", reason: a.code ?? `http-${a.status}` };
+  return { shop: null, state: "signed-out", reason: null };
+}
+
+// ---- development-only simulated placements ------------------------------------------------------------------------
+export interface SimulatedPlacement { shop_id: string; name: string; lat: number; lng: number; county_code: string | null; label: typeof SIMULATED_PLACEMENT_LABEL }
+/** Shown only in a development build that asks for it (VITE_DISCOVERY_DEV_PLACEMENTS=1), never in production. */
+export function devPlacementsEnabled(env: { MODE?: string; VITE_DISCOVERY_DEV_PLACEMENTS?: string } = import.meta.env): boolean {
+  return env.MODE !== "production" && env.VITE_DISCOVERY_DEV_PLACEMENTS === "1";
+}
+export async function fetchDevPlacements(bbox: string, fetcher: typeof fetch = fetch): Promise<ListAnswer<SimulatedPlacement>> {
+  if (!devPlacementsEnabled()) return { items: null, state: "idle", reason: "disabled", nextCursor: null };
+  const a = await askDiscovery("/dev/placements", [["bbox", bbox]], fetcher);
+  if (a.state === "ok" && (a.body.simulated !== true || a.body.label !== SIMULATED_PLACEMENT_LABEL)) return { items: null, state: "unavailable", reason: "malformed", nextCursor: null };
+  return listOf(a, "placements", (x) => {
+    const o = obj(x);
+    if (!o || o.label !== SIMULATED_PLACEMENT_LABEL) return null;      // an unlabelled row is never shown
+    const id = str(o.shop_id), name = str(o.name), lat = num(o.lat), lng = num(o.lng);
+    return id && name && lat !== null && lng !== null ? { shop_id: id, name, lat, lng, county_code: str(o.county_code), label: SIMULATED_PLACEMENT_LABEL } : null;
+  });
 }
 
 // ---- street exploration and comparison --------------------------------------------------------------------------------
@@ -208,26 +577,18 @@ export async function fetchStreet(line: readonly [number, number][], widthM: num
   const empty: StreetAnswer = { shops: [], truncated: false, partial: false, lengthM: null, error: null };
   if (!getTelemetryToken()) return { ...empty, error: "signed-out" };
   if (line.length < 2) return { ...empty, error: "line-invalid" };
-  const q = new URLSearchParams({ line: line.map(([x, y]) => `${x.toFixed(6)},${y.toFixed(6)}`).join(";"), width_m: String(widthM) });
-  if (shopCategory) q.set("shop_category", shopCategory);
-  try {
-    const res = await fetcher(`${WEESPAS_API}/insar/discovery/street?${q.toString()}`, { headers: authHeaders() });
-    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!res.ok) {
-      const code = (body?.detail as { code?: string } | undefined)?.code;
-      return { ...empty, error: code ?? `http-${res.status}` };
-    }
-    if (!body || body.format !== DISCOVERY_FORMAT) return { ...empty, partial: true };
-    const shops = (Array.isArray(body.shops) ? body.shops : []).map((raw) => {
-      const card = parseCard(raw);
-      const st = (raw as { street?: { along_m?: unknown; offset_m?: unknown } }).street;
-      return card && st && num(st.along_m) !== null ? { ...card, street: { along_m: num(st.along_m)!, offset_m: num(st.offset_m) ?? 0 } } : null;
-    }).filter((c): c is StreetCard => c !== null);
-    const street = body.street as { length_m?: unknown } | undefined;
-    return { shops, truncated: body.truncated === true, partial: body.partial === true, lengthM: num(street?.length_m), error: null };
-  } catch {
-    return { ...empty, partial: true };
-  }
+  const params: [string, string][] = [["line", line.map(([x, y]) => `${x.toFixed(6)},${y.toFixed(6)}`).join(";")], ["width_m", String(widthM)]];
+  if (shopCategory) params.push(["shop_category", shopCategory]);
+  const a = await askDiscovery("/street", params, fetcher);
+  if (a.state === "refused") return { ...empty, error: a.code ?? `http-${a.status}` };
+  if (a.state === "signed-out") return { ...empty, error: "signed-out" };
+  if (a.state === "unavailable" || !Array.isArray(a.body.shops)) return { ...empty, partial: true, error: a.state === "unavailable" ? a.reason : "malformed" };
+  const shops = (a.body.shops as unknown[]).map((raw) => {
+    const card = parseCard(raw);
+    const st = obj(obj(raw)?.street);
+    return card && st && num(st.along_m) !== null ? { ...card, street: { along_m: num(st.along_m)!, offset_m: num(st.offset_m) ?? 0 } } : null;
+  }).filter((c): c is StreetCard => c !== null);
+  return { shops, truncated: a.body.truncated === true, partial: false, lengthM: num(obj(a.body.street)?.length_m), error: null };
 }
 
 export interface CompareAnswer { shops: ComparedShop[]; error: string | null }
@@ -235,35 +596,26 @@ export interface CompareAnswer { shops: ComparedShop[]; error: string | null }
 export async function fetchCompare(shopIds: readonly string[], fetcher: typeof fetch = fetch): Promise<CompareAnswer> {
   if (!getTelemetryToken() || shopIds.length === 0) return { shops: [], error: "signed-out" };
   const [first, ...rest] = shopIds;
-  const q = rest.map((s) => `with=${encodeURIComponent(s)}`).join("&");
-  try {
-    const res = await fetcher(`${WEESPAS_API}/insar/discovery/compare/${encodeURIComponent(first)}${q ? `?${q}` : ""}`, { headers: authHeaders() });
-    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!res.ok || !body || body.format !== DISCOVERY_FORMAT || !Array.isArray(body.shops)) return { shops: [], error: res.ok ? "unavailable" : `http-${res.status}` };
-    const shops = (body.shops as unknown[]).map((raw) => {
-      const card = parseCard(raw);
-      const r = raw as Record<string, unknown>;
-      const hours = (r.hours ?? {}) as Record<string, unknown>;
-      const f = (r.fulfilment ?? {}) as Record<string, unknown>;
-      const c = (r.catalogue ?? {}) as Record<string, unknown>;
-      const pr = c.price_range_cents as { min?: unknown; max?: unknown } | null | undefined;
-      if (!card) return null;
-      return {
-        ...card,
-        hours: { state: str(hours.state) ?? "unknown", open_now: hours.open_now === true, next_change_at: str(hours.next_change_at) },
-        fulfilment: { collection_offered: typeof f.collection_offered === "boolean" ? f.collection_offered : null, delivery_offered: typeof f.delivery_offered === "boolean" ? f.delivery_offered : null },
-        catalogue: {
-          published_items: num(c.published_items) ?? 0,
-          product_categories: Array.isArray(c.product_categories) ? (c.product_categories as unknown[]).filter((x): x is string => typeof x === "string") : [],
-          price_range_cents: pr && num(pr.min) !== null && num(pr.max) !== null ? { min: num(pr.min)!, max: num(pr.max)! } : null,
-          currency: str(c.currency),
-        },
-      } satisfies ComparedShop;
-    }).filter((s): s is ComparedShop => s !== null);
-    return { shops, error: null };
-  } catch {
-    return { shops: [], error: "unavailable" };
+  const a = await askDiscovery(`/compare/${encodeURIComponent(first)}`, rest.map((s) => ["with", s] as [string, string]), fetcher);
+  if (a.state !== "ok" || !Array.isArray(a.body.shops)) {
+    return { shops: [], error: a.state === "unavailable" ? a.reason : a.state === "refused" ? (a.code ?? `http-${a.status}`) : a.state === "ok" ? "malformed" : a.state };
   }
+  const shops = (a.body.shops as unknown[]).map((raw) => {
+    const d = parseDetail(raw);
+    if (!d) return null;
+    const c = obj(obj(raw)?.catalogue) ?? {};
+    const pr = obj(c.price_range_cents);
+    return {
+      ...d,
+      catalogue: {
+        published_items: num(c.published_items) ?? 0,
+        product_categories: Array.isArray(c.product_categories) ? (c.product_categories as unknown[]).filter((x): x is string => typeof x === "string") : [],
+        price_range_cents: pr && num(pr.min) !== null && num(pr.max) !== null ? { min: num(pr.min)!, max: num(pr.max)! } : null,
+        currency: str(c.currency),
+      },
+    } satisfies ComparedShop;
+  }).filter((s): s is ComparedShop => s !== null);
+  return { shops, error: null };
 }
 
 /** The shop's page in the Weespas app — its published catalogue and the basket there (the existing customer path). */
@@ -272,10 +624,21 @@ export function shopPageUrl(shopId: string): string {
 }
 
 export function formatRating(r: DiscoveryRating): string {
-  if (r.count === 0 || r.average === null) return "No verified ratings yet";
+  if (!r.available) return "Ratings unavailable";
+  if (!r.count || r.average === null) return "No verified ratings yet";
   return `${r.average.toFixed(1)} ★ · ${r.count} verified purchase${r.count === 1 ? "" : "s"}`;
 }
 
 export function formatPrice(cents: number, currency: string | null): string {
   return `${currency ?? ""} ${(cents / 100).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`.trim();
 }
+
+export const SHOP_CATEGORIES = ["butchery", "bakery", "greengrocer", "restaurant", "boutique", "electronics", "shoes", "beauty", "hardware", "pharmacy", "general"] as const;
+export const PRODUCT_CATEGORIES: readonly [string, string][] = [
+  ["fresh-produce", "Fresh produce"], ["meat-fish", "Meat and fish"], ["bakery-goods", "Bread and baked goods"], ["groceries", "Groceries and household"],
+  ["beverages", "Beverages"], ["prepared-food", "Prepared food and meals"], ["clothing", "Clothing"], ["footwear", "Footwear"],
+  ["beauty-care", "Beauty and personal care"], ["health", "Health and pharmacy items"], ["electronics-phones", "Electronics and phones"],
+  ["home-furniture", "Home and furniture"], ["hardware-tools", "Hardware and tools"], ["stationery-books", "Stationery and books"],
+  ["other-products", "Other products"], ["repair-services", "Repairs and maintenance"], ["beauty-services", "Salon and beauty services"],
+  ["tailoring-services", "Tailoring and alterations"], ["printing-services", "Printing and photocopy"], ["other-services", "Other services"],
+];

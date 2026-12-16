@@ -144,7 +144,8 @@ def sweep_queries(search: str, handle: str) -> dict:
             "/api/v1/shops/handle-available": {"handle": handle},
             # M11 / WP-C11: the public discovery contract's required queries
             "/api/v1/discovery/buildings": {"wsp_id": SWEEP_BODIES["/api/v1/shops/by-building"]["wsp_ids"][0]},
-            "/api/v1/discovery/street": {"line": f"{LNG - 0.001},{LAT};{LNG + 0.001},{LAT}"}}
+            "/api/v1/discovery/street": {"line": f"{LNG - 0.001},{LAT};{LNG + 0.001},{LAT}"},
+            "/api/v1/discovery/dev/placements": {"bbox": f"{LNG - 0.01},{LAT - 0.01},{LNG + 0.01},{LAT + 0.01}"}}
 
 
 def sweep_discovery(client, who: str, values: dict, queries: dict) -> dict:
@@ -154,9 +155,24 @@ def sweep_discovery(client, who: str, values: dict, queries: dict) -> dict:
 
     from PE.commerce.core import permissions as perms
     from PE.commerce.main import app
+    import os
     out = {}
     discovery = [(m, t) for m, t, d in perms.route_declarations(app) if d.permission == perms.DISCOVERY]
     assert len(discovery) >= 22
+    # WP-C11: the development-only placements route answers only when enabled (development configuration) — swept so
+    previous = os.environ.get("COMMERCE_DISCOVERY_DEV_PLACEMENTS")
+    os.environ["COMMERCE_DISCOVERY_DEV_PLACEMENTS"] = "1"
+    try:
+        return _sweep(client, who, values, queries, discovery, out)
+    finally:
+        if previous is None:
+            os.environ.pop("COMMERCE_DISCOVERY_DEV_PLACEMENTS", None)
+        else:
+            os.environ["COMMERCE_DISCOVERY_DEV_PLACEMENTS"] = previous
+
+
+def _sweep(client, who, values, queries, discovery, out):
+    import re
     for method, template in discovery:
         params = re.findall(r"{(\w+)}", template)
         missing = [p for p in params if p not in values]

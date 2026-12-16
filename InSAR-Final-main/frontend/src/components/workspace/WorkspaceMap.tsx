@@ -39,6 +39,7 @@ import { IDENTITY_FILL_LAYER, INFRA_PICK_LAYERS, TERRAIN_PROTOCOL, buildStyle, d
 import type { InfraCollection } from "../../lib/workspace/infrastructure";
 import { BUILDING_RGB, SELECTED_RGB, type Theme } from "../../lib/workspace/palette";
 import { ShopCartButton } from "./BuildingShops";
+import { spreadOffsets } from "../../lib/workspace/commerceDiscovery";
 import { insarDeckLayers } from "./insarDeckLayers";
 import type { InsarOverlay } from "./insarOverlay";
 
@@ -101,6 +102,9 @@ function usePmtilesProtocol(): () => void {
 export interface ViewReport { center: [number, number]; zoom: number; pitch: number; bearing: number; bbox: Bbox; km2: number }
 /** A twin building that holds shops: where its roof is, and how many shops. */
 export interface ShopMarker { wspId: string; lon: number; lat: number; top: number; count: number }
+/** A point on the ground that is NOT a building marker: an unlinked shop's own published point ("shop"), or — in a
+ *  development build only — a SIMULATED development placement ("simulated"), which is labelled as such. */
+export interface ShopPoint { id: string; kind: "shop" | "simulated"; lon: number; lat: number; label: string }
 export interface SceneHandle { map: maplibregl.Map; overlay: MapboxOverlay }
 
 export interface WorkspaceMapProps {
@@ -124,6 +128,9 @@ export interface WorkspaceMapProps {
   /** Cart markers over the twin buildings that hold shops (null: none are drawn). */
   shopMarkers?: readonly ShopMarker[] | null;
   onShopMarker?: (wspId: string) => void;
+  /** Ground points of unlinked shops (and, in development, simulated placements) — never building markers. */
+  shopPoints?: readonly ShopPoint[] | null;
+  onShopPoint?: (p: ShopPoint) => void;
   /** Footprints of registered identities in view (the "identities" layer), or null. */
   identities: IdentityCollection | null;
   /** Public infrastructure records in view (admitted C0 records only — lib/workspace/infrastructure.ts), or null. */
@@ -141,7 +148,7 @@ export interface WorkspaceMapProps {
 
 export function WorkspaceMap({
   scene, stream, basemap, theme, layerStates, dimension, start, selectedRef, goTo, retry, overlay, getTooltip, identities, infrastructure = null,
-  shopMarkers = null, onShopMarker, onPick, onResolved, onStats, onView, onIdentity, onInfrastructure, onScene,
+  shopMarkers = null, onShopMarker, shopPoints = null, onShopPoint, onPick, onResolved, onStats, onView, onIdentity, onInfrastructure, onScene,
 }: WorkspaceMapProps) {
   const el = useRef<HTMLDivElement>(null);
   const overlayLayers = useMemo(() => insarDeckLayers(overlay), [overlay]);
@@ -153,23 +160,49 @@ export function WorkspaceMap({
   const markerEls = useRef(new Map<string, HTMLDivElement>());
   const markersRef = useRef(shopMarkers);
   markersRef.current = shopMarkers;
+  const pointEls = useRef(new Map<string, HTMLDivElement>());
+  const pointsRef = useRef(shopPoints);
+  pointsRef.current = shopPoints;
   const placeMarkers = useCallback(() => {
-    const list = markersRef.current, map = mapRef.current;
-    if (!list || list.length === 0 || !map) return;
-    const vp = (overlayRef.current as unknown as { _deck?: { getViewports?: () => { project: (p: number[]) => number[] }[] } } | null)?._deck?.getViewports?.()[0];
+    const map = mapRef.current;
+    if (!map) return;
     const { clientWidth: w, clientHeight: h } = map.getContainer();
-    for (const m of list) {
-      const node = markerEls.current.get(m.wspId);
-      if (!node) continue;
-      let p: number[] | null = null;
-      try { p = vp ? vp.project([m.lon, m.lat, m.top]) : null; } catch { p = null; }
-      if (!p) { const q = map.project([m.lon, m.lat]); p = [q.x, q.y]; }
-      const shown = Number.isFinite(p[0]) && Number.isFinite(p[1]) && p[0] > -40 && p[0] < w + 40 && p[1] > -40 && p[1] < h + 60;
-      node.style.display = shown ? "" : "none";
-      if (shown) node.style.transform = `translate(${p[0].toFixed(1)}px, ${p[1].toFixed(1)}px) translate(-50%, calc(-100% - 12px))`;
+    const inside = (p: number[] | null): p is number[] => !!p && Number.isFinite(p[0]) && Number.isFinite(p[1]) && p[0] > -40 && p[0] < w + 40 && p[1] > -40 && p[1] < h + 60;
+    const list = markersRef.current;
+    if (list && list.length > 0) {
+      const vp = (overlayRef.current as unknown as { _deck?: { getViewports?: () => { project: (p: number[]) => number[] }[] } } | null)?._deck?.getViewports?.()[0];
+      const shown: { id: string; x: number; y: number }[] = [];
+      for (const m of list) {
+        let p: number[] | null = null;
+        try { p = vp ? vp.project([m.lon, m.lat, m.top]) : null; } catch { p = null; }
+        if (!p) { const q = map.project([m.lon, m.lat]); p = [q.x, q.y]; }
+        const node = markerEls.current.get(m.wspId);
+        if (!node) continue;
+        if (inside(p)) shown.push({ id: m.wspId, x: p[0], y: p[1] }); else node.style.display = "none";
+      }
+      // neighbouring buildings: each marker keeps its own button, spread so each can be pointed at / tapped
+      const offsets = spreadOffsets(shown);
+      for (const { id, x, y } of shown) {
+        const node = markerEls.current.get(id)!;
+        const [dx, dy] = offsets.get(id) ?? [0, 0];
+        node.style.display = "";
+        node.dataset.spread = dx || dy ? "yes" : "no";
+        node.style.transform = `translate(${(x + dx).toFixed(1)}px, ${(y + dy).toFixed(1)}px) translate(-50%, calc(-100% - 12px))`;
+      }
+    }
+    const points = pointsRef.current;
+    if (points && points.length > 0) {
+      for (const pt of points) {
+        const node = pointEls.current.get(pt.id);
+        if (!node) continue;
+        const q = map.project([pt.lon, pt.lat]);
+        const p = [q.x, q.y];
+        node.style.display = inside(p) ? "" : "none";
+        if (inside(p)) node.style.transform = `translate(${p[0].toFixed(1)}px, ${p[1].toFixed(1)}px) translate(-50%, -50%)`;
+      }
     }
   }, []);
-  useEffect(() => { placeMarkers(); }, [shopMarkers, placeMarkers]);
+  useEffect(() => { placeMarkers(); }, [shopMarkers, shopPoints, placeMarkers]);
   const usable = useRef<number | null>(null);
   const layerCount = useRef(0);
   const camera = useRef<{ center: [number, number]; zoom: number; pitch: number; bearing: number } | null>(null);
@@ -483,6 +516,22 @@ export function WorkspaceMap({
     <div className="relative h-full w-full">
       <div ref={el} className="h-full w-full" data-testid="twin3d-map" data-dimension={dimension}
         aria-label="City map: terrain, buildings and the layers that are switched on" />
+      {shopPoints && shopPoints.length > 0 && onShopPoint && (
+        <div className="pointer-events-none absolute inset-0 z-[3] overflow-hidden" data-testid="shop-points">
+          {shopPoints.map((pt) => (
+            <div key={pt.id} className="absolute left-0 top-0" style={{ display: "none" }}
+              ref={(node) => { if (node) pointEls.current.set(pt.id, node); else pointEls.current.delete(pt.id); }}>
+              <button type="button" data-testid={pt.kind === "simulated" ? "simulated-placement" : "shop-point"} data-shop={pt.id}
+                aria-label={pt.kind === "simulated" ? `Simulated development placement: ${pt.label}` : `Shop (its own published location, not linked to a building): ${pt.label}`}
+                title={pt.kind === "simulated" ? `SIMULATED DEVELOPMENT PLACEMENT — ${pt.label}` : `${pt.label} — the shop's own published location (not linked to a building)`}
+                onClick={(e) => { e.stopPropagation(); onShopPoint(pt); }} onPointerDown={(e) => e.stopPropagation()}
+                className={`pointer-events-auto flex h-6 w-6 items-center justify-center rounded-full border-2 shadow shadow-black/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-cyan [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10 ${pt.kind === "simulated" ? "border-dashed border-fuchsia-300 bg-ink-950/80 text-[9px] font-bold text-fuchsia-200" : "border-white bg-emerald-600 text-[10px] text-white"}`}>
+                {pt.kind === "simulated" ? "SIM" : "●"}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {shopMarkers && shopMarkers.length > 0 && onShopMarker && (
         <div className="pointer-events-none absolute inset-0 z-[3] overflow-hidden" data-testid="shop-carts">
           {shopMarkers.map((m) => (

@@ -103,7 +103,8 @@ def test_every_discovery_route_answers_on_the_runtime_role_with_no_shop_context(
         kil = ok(c.get(f"{API}/discovery/shops", params={"shop_category": "butchery", "neighbourhood": "kilimani"},
                        headers=h))["shops"]
         assert [x["shop_id"] for x in kil] == [s["m1"]]
-        assert kil[0]["rating"] == {"average": 4.0, "count": 1, "basis": "verified_purchase", "scope": "seller"}
+        assert kil[0]["rating"] == {"average": 4.0, "count": 1, "available": True, "basis": "verified_purchase",
+                                   "scope": "seller"}
         prods = ok(c.get(f"{API}/discovery/products", params={"product_category": "meat-fish"}, headers=h))["products"]
         assert [p["id"] for p in prods] == [pg.steak]
         ok(c.get(f"{API}/discovery/shops/{s['un']}", headers=h))

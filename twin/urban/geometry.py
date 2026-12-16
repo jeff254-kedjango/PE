@@ -214,3 +214,34 @@ def sample_points(poly: Polygon, spacing_m: float, cap: int = 400) -> list:
         c = centroid(poly)
         pts = [c if point_in_polygon(c, poly) else poly[0][0]]
     return pts[:cap]
+
+
+def ring_intersects_rect(ring: Ring, rect: tuple) -> bool:
+    """Does a closed ring's polygon (exterior only, holes ignored — conservative) meet the rectangle (x0, y0, x1, y1)?
+    True when they share any point: a vertex inside the rectangle, a rectangle corner inside the ring, or crossing
+    edges. Coordinates in one plane (lon/lat degrees or a local frame)."""
+    x0, y0, x1, y1 = rect
+    ring = _open(list(ring))
+    if not ring:
+        return False
+    xs = [p[0] for p in ring]
+    ys = [p[1] for p in ring]
+    if max(xs) < x0 or min(xs) > x1 or max(ys) < y0 or min(ys) > y1:
+        return False
+    if any(x0 <= p[0] <= x1 and y0 <= p[1] <= y1 for p in ring):
+        return True
+    corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    if any(_in_ring(c, ring) for c in corners):
+        return True
+    for a, b in edges(ring):
+        for c, d in edges(corners):
+            if segments_intersect(a, b, c, d):
+                return True
+    return False
+
+
+def polygon_point_distance(poly: Polygon, p: Point) -> float:
+    """Distance from a point to a polygon's solid (0 inside)."""
+    if point_in_polygon(p, poly):
+        return 0.0
+    return min(point_segment_distance(p, a, b) for ring in poly for a, b in edges(ring))

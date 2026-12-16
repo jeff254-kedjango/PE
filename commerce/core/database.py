@@ -43,10 +43,15 @@ def connect_args(url: str) -> dict:
     # DATABASE_SSLMODE / DATABASE_SSLROOTCERT (config.py): explicit TLS for every pooled connection;
     # empty = the URL's own parameters. Production refuses a remote link without verify-full at
     # settings load, so no connection is ever opened under a weaker policy.
-    return {"connect_timeout": max(1, int(round(settings.db_connect_timeout_s))),
+    args = {"connect_timeout": max(1, int(round(settings.db_connect_timeout_s))),
             "keepalives": 1, "keepalives_idle": 2, "keepalives_interval": 1, "keepalives_count": 3,
             "tcp_user_timeout": int(settings.db_tcp_user_timeout_ms),
             **connect_args_for(settings.database_sslmode, settings.database_sslrootcert)}
+    # settings.db_jit (config.py): JIT off per connection — RLS-inflated cost estimates otherwise trigger seconds of
+    # JIT compilation on millisecond queries. A session-level setting any role may set; it changes no result.
+    if not settings.db_jit:
+        args["options"] = (args.get("options", "") + " -c jit=off").strip()
+    return args
 
 
 # pool_pre_ping guards against stale connections; pool sizing mirrors weespas.

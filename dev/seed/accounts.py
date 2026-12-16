@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from PE.dev.seed import ids, safety
 from PE.dev.seed.config import ACCOUNT_ROLES, check_password
 from PE.dev.seed.manifest import Manifest
-from PE.dev.seed.plan import PHONE_BLOCKS, REASON_PHONE, Layout
+from PE.dev.seed.plan import REASON_PHONE, Layout
 
 STEP = "accounts:{role}"
 
@@ -90,7 +90,7 @@ def run(env, layout: Layout, manifest: Manifest, *, batch: int, log=print) -> di
         manifest._cell(entity, "unassigned")["requested"] += requested - planned
         if requested > planned:
             manifest.count(entity, "unassigned", "blocked", requested - planned,
-                           reason=REASON_PHONE.format(cap=PHONE_BLOCKS[role][1]))
+                           reason=REASON_PHONE.format(cap=ids.phone_capacity(role)))
         step = STEP.format(role=role)
         for ci, lo in enumerate(range(0, planned, batch)):
             hi = min(lo + batch, planned)
@@ -105,6 +105,9 @@ def run(env, layout: Layout, manifest: Manifest, *, batch: int, log=print) -> di
     engine.dispose()
     manifest.note("accounts_seconds", round(time.monotonic() - started, 1))
     manifest.note("password_hash_scheme", "bcrypt (PE.weespas.services.auth_service.hash_password), one per run")
+    manifest.note("phone_allocator", {"scheme": ids.PHONE_ALLOCATOR, "range": "+254 199 XXX XXX (CA Kenya numbering "
+                                      "plan May 2025, NDC 199: internal network-testing resource)",
+                                      "blocks": ids.PHONE_BLOCKS, "otp_sms_whatsapp_voice_sent": 0})
     manifest.note("tripwire", safety.TRIPWIRE.report())
     manifest.finish()
     return manifest.data
@@ -119,7 +122,7 @@ def _summary(outcome: dict) -> dict:
 
 def expected(layout: Layout, role: str, i: int) -> dict:
     return {"id": ids.account_id(role, i), "email": ids.email(role, i),
-            "phone": ids.phone(layout.phone_ordinal(role, i)), "name": ids.person_name(role, i)}
+            "phone": ids.phone(role, i), "name": ids.person_name(role, i)}
 
 
 def _chunk(SessionLocal, User, IntegrityError, or_, layout, role, lo, hi, password_hash) -> dict:

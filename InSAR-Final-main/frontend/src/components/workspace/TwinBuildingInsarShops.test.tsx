@@ -84,7 +84,10 @@ const building = (k: number) => readBuilding("r", TILE.columns, k) as PickedBuil
 const pick = (b: PickedBuilding | null) => act(() => (mapProps.current?.onPick as (b: PickedBuilding | null) => void)(b));
 const report = () => act(() => (mapProps.current?.onStats as (s: StreamStats) => void)({ ready: true, wanted: 1, drawn: 1, loading: 0, queued: 0, failed: 0, cached: 1,
   cachedBytes: 1, buildings: 3, requests: 1, error: null }));
-const open = async () => { render(<CityWorkspace />); await screen.findByTestId("scene-stub"); report(); };
+// the view the map reports (WP-C11: a marker is drawn only for an anchor inside the current view)
+const reportView = () => act(() => (mapProps.current?.onView as ((v: unknown) => void) | undefined)?.({ center: [36.8, -1.3], zoom: 16, pitch: 0, bearing: 0,
+  bbox: [36.0, -2.0, 37.5, -0.5], km2: 1 }));
+const open = async () => { render(<CityWorkspace />); await screen.findByTestId("scene-stub"); report(); reportView(); };
 const insarState = () => screen.getByTestId("twin-insar");
 
 type ShopRow = { shop_id: string; name: string; category: string | null; wsp_id: string };
@@ -97,9 +100,10 @@ const shopCalls: string[][] = [];
 const card = (r: ShopRow) => ({ shop_id: r.shop_id, business_id: `biz-${r.shop_id}`, trading_name: `${r.name} Ltd`, name: r.name, shop_category: r.category,
   description: null, media: { avatar_url: null, banner_url: null }, location: { status: "mapped", lat: -1.2997, lng: 36.8003, basis: "shop_published_point" },
   building: { wsp_id: r.wsp_id, floor: "G", unit: null, shop_number: null, entrance: null, wayfinding: null }, neighbourhood: null,
-  rating: { average: r.shop_id === "shop-a" ? 4.5 : null, count: r.shop_id === "shop-a" ? 2 : 0, basis: "verified_purchase", scope: "seller" } });
+  rating: { average: r.shop_id === "shop-a" ? 4.5 : null, count: r.shop_id === "shop-a" ? 2 : 0, available: true, basis: "verified_purchase", scope: "seller" } });
 /** The twin's answer for the fixture identity: an ACTIVE, ADMITTED, non-simulated building (the marker rule). */
-const ADMITTED = { wsp_id: WSP, kind: "building", status: "active", origin_class: "external_reference", identity: { current: [WSP] } };
+const ADMITTED = { wsp_id: WSP, kind: "building", status: "active", origin_class: "external_reference",
+  admission_record: { present: true, admitted_at: "2026-12-01T00:00:00Z" }, identity: { wsp_id: WSP, status: "active", current: [WSP] } };
 let shopAnswer: (asked: string[]) => Record<string, ShopRow[]> = (asked) => (asked.includes(WSP) ? { [WSP]: SHOPS } : {});
 
 beforeEach(() => {
@@ -115,6 +119,16 @@ beforeEach(() => {
       return { ok: true, status: 200, json: async () => ({ format: "pe-commerce-discovery/1", partial: false, truncated: false,
         building_rule: "linked_by_twin_reference_only",
         buildings: Object.entries(answer).map(([wsp, rows]) => ({ wsp_id: wsp, shops: rows.map((r) => card(r)) })) }) } as Response;
+    }
+    if (u.pathname.includes("/v1/assets/")) {
+      // the twin's identity answer (WP-C11: asked with a bounded fetch) — served from the api.asset fixture
+      try {
+        const body = await api.asset(decodeURIComponent(u.pathname.split("/").pop()!));
+        return { ok: true, status: 200, json: async () => body } as Response;
+      } catch (err) {
+        const status = (err as { status?: number }).status ?? 503;
+        return { ok: false, status, json: async () => ({ error: { code: "x" } }) } as Response;
+      }
     }
     if (u.pathname.endsWith("/insar/shops/by-buildings")) {
       const asked = u.searchParams.getAll("wsp_id");

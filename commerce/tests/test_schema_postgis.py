@@ -211,6 +211,12 @@ def test_fresh_install_and_every_later_boot(new_db):
         ("building_reviewer_designations", "trg_building_reviewer_designations_append_only"),
         ("business_identity_events", "trg_business_identity_events_acceptance"),
         ("catalogue_events", "trg_catalogue_events_append_only"),
+        # 2026-12-16 (development-data contract, core/rls_development.py DEVELOPMENT_GUARDS): an append-only trigger
+        # and the disposable-database insert guard on each of the three development tables, registered too
+        ("dev_shop_placements", "trg_dev_shop_placements_append_only"),
+        ("dev_shop_placements", "trg_dev_shop_placements_dev_guard"),
+        ("dev_simulated_sales", "trg_dev_simulated_sales_append_only"),
+        ("dev_simulated_sales", "trg_dev_simulated_sales_dev_guard"),
         # M10 / WP-C10 (orders to money): eleven more guards (core/rls_financial.py FINANCIAL_GUARD_DDL), registered
         # too — an append-only trigger on each of the seven financial tables, and four row guards (pin extended)
         ("financial_delegation_revocations", "trg_financial_delegation_revocations_append_only"),
@@ -243,7 +249,9 @@ def test_fresh_install_and_every_later_boot(new_db):
         ("shops", "trg_shops_business_immutable"), ("shops", "trg_shops_location_revision"),
         ("shops", "trg_shops_member_write_guard"),
         ("stock_transfers", "trg_stock_transfers_append_only"),
-        ("stock_transfers", "trg_stock_transfers_guard")]
+        ("stock_transfers", "trg_stock_transfers_guard"),
+        ("synthetic_provenance", "trg_synthetic_provenance_append_only"),
+        ("synthetic_provenance", "trg_synthetic_provenance_dev_guard")]
     for table in Base.metadata.sorted_tables:
         assert table.name in first, f"table {table.name!r} not created"
         have = {c[0] for c in first[table.name]["columns"]}

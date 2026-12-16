@@ -67,7 +67,9 @@ def test_every_route_is_authorized_by_the_session_authority_or_explicitly_public
             elif (m, path) not in PUBLIC:
                 unprotected.append(f"{m} {path}")
     assert unprotected == []
-    # + GET /insar/shops/by-building (M5.2 Workstream 2), GET /insar/shops/by-buildings; + the four M11 / WP-C11
-    # discovery routes GET /insar/discovery/{buildings,street,shops/{shop_id},compare/{shop_id}}
-    assert counts["telemetry"] == 11
+    # + GET /insar/shops/by-building (M5.2 Workstream 2), GET /insar/shops/by-buildings; + the eight M11 / WP-C11
+    # discovery routes GET /insar/discovery/{neighbourhoods,shops,products,buildings,street,shops/{shop_id},
+    # compare/{shop_id},dev/placements} (round 3 added neighbourhoods, shops, products and the development-only
+    # dev/placements for the Twin discovery workbench)
+    assert counts["telemetry"] == 15
     print(f"\n[weespas coverage] {counts} + {len(SERVICE)} service-to-service + {len(PUBLIC)} public")

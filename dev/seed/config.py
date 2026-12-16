@@ -10,9 +10,12 @@ Counting definitions (what each target counts — reported per county × entity)
     businesses  ``businesses`` rows (registered by their Owner through the API)
     shops       ``shops`` rows = shop LOCATIONS (each a separate item of its business)
     listings    published catalogue items (``listings`` rows, created as a draft and published)
-    orders      shop orders placed by checkout of a basket (``shop_orders`` rows), any fulfilment state
-    sales       completed sales = a receipt issued by the protected financial workflow (record_payment); "up to":
-                at most one per order
+    orders      shop orders placed by checkout of a basket of 1–3 lines (``shop_orders`` rows), then moved to their
+                target fulfilment state through the fulfilment API
+    sales       SIMULATED paid outcomes: ``dev_simulated_sales`` rows linked to seeded orders whose fulfilment reached
+                ``collected`` ("up to": at most one per order). NOT money — no financial record, receipt or settlement;
+                the order is unchanged and never appears paid. (financial.py keeps the protected-workflow path for
+                REAL payments; it is BLOCKED unless an Owner-approved financial authority is in force.)
 A run reports, per county × entity: requested (target), planned (what the configuration and the data can support),
 created, already_present (verified, unchanged), skipped (not attempted: a dependency is missing) and blocked (refused
 or impossible, with the reason).
@@ -50,6 +53,8 @@ NOMINAL_COUNTY_WEIGHTS = {"nairobi": 2, "mombasa": 1, "nakuru": 1}
 
 DEFAULT_BATCH = 200
 MAX_BATCH = 2000
+DEFAULT_WORKERS = 4               # Commerce phase: worker PROCESSES, each with its own application, client and sessions
+MAX_WORKERS = 8
 STANDING_PORTS = frozenset({5432, 5433})        # the system cluster and the standing development cluster
 
 
@@ -145,6 +150,11 @@ class Environment:
     state_dir: str = ""
     weespas_python: str = ""
     commerce_python: str = ""
+    twin_python: str = ""
+    # the MIGRATION credential of the disposable Commerce database (commerce_migrator, SET ROLE commerce_owner): the
+    # only writer of the development-data tables (models/development.py) and of the simulator's retention cleanup
+    commerce_migration_url: str = ""
+    commerce_migration_set_role: str = ""
 
     @classmethod
     def read(cls, env: Mapping[str, str] = os.environ) -> Environment:
@@ -162,6 +172,9 @@ class Environment:
             state_dir=g("PE_DEMO_SEED_STATE_DIR") or str(Path.home() / ".local" / "share" / "pe-demo-seed"),
             weespas_python=g("PE_DEMO_SEED_WEESPAS_PYTHON"),
             commerce_python=g("PE_DEMO_SEED_COMMERCE_PYTHON"),
+            twin_python=g("PE_DEMO_SEED_TWIN_PYTHON"),
+            commerce_migration_url=g("PE_DEMO_SEED_COMMERCE_MIGRATION_DATABASE_URL"),
+            commerce_migration_set_role=g("PE_DEMO_SEED_COMMERCE_MIGRATION_SET_ROLE") or "commerce_owner",
         )
 
     def described(self) -> dict:
@@ -169,7 +182,9 @@ class Environment:
         return {"weespas_url": bool(self.weespas_url), "commerce_url": bool(self.commerce_url),
                 "twin_url": bool(self.twin_url), "allow": self.allow, "password": bool(self.password),
                 "authority_key": bool(self.authority_key_path), "authority_kid": self.authority_kid or None,
-                "jwt_private_key": bool(self.jwt_private_key_path), "redis_url": bool(self.redis_url)}
+                "jwt_private_key": bool(self.jwt_private_key_path), "redis_url": bool(self.redis_url),
+                "commerce_migration_url": bool(self.commerce_migration_url),
+                "commerce_migration_set_role": self.commerce_migration_set_role or None}
 
 
 def _password(env: Mapping[str, str]) -> str:
@@ -196,4 +211,10 @@ def check_password(password: str) -> None:
 def check_batch(n: int) -> int:
     if not 1 <= n <= MAX_BATCH:
         raise ConfigError(f"--batch-size must be 1..{MAX_BATCH}")
+    return n
+
+
+def check_workers(n: int) -> int:
+    if not 1 <= n <= MAX_WORKERS:
+        raise ConfigError(f"--workers must be 1..{MAX_WORKERS}")
     return n

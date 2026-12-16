@@ -44,9 +44,13 @@ import {
 import {
   INSAR_STATE_LABEL, aoiAt, buildInsarIndex, buildingAnchor, centreOf, classifyTwinBuilding, countStates, identitiesOf, type InsarCounts,
 } from "../../lib/workspace/insarStatus";
+const SETTLE_SHOP_POINTS_MS = 400;
 // M11 / WP-C11: the shops of the twin's buildings come from Commerce's public discovery contract, drawn only for
 // identities the twin confirms as active admitted buildings (lib/workspace/commerceDiscovery.ts)
-import { useDiscoveryBuildings } from "../../lib/workspace/commerceDiscovery";
+import {
+  bboxParam, devPlacementsEnabled, fetchDevPlacements, fetchShops, selectMarkers, standalonePoints, useDiscoveryBuildings,
+  type DiscoveryCard, type MarkerInput, type SimulatedPlacement,
+} from "../../lib/workspace/commerceDiscovery";
 import type { IdentityCollection } from "../../lib/workspace/mapStyle";
 import { INFRA_MAX_VIEW_KM2 } from "../../lib/workspace/infrastructure";
 import type { Theme } from "../../lib/workspace/palette";
@@ -54,12 +58,13 @@ import { DataProvenanceNote, ExportButton, NarrativeCard, PhenomenonLegend } fro
 import { Chip, ErrorNote } from "../identity/ui";
 import RadarLoader from "../ui/RadarLoader";
 import { BuildingInspector, type Selection } from "./BuildingInspector";
-import { DiscoveryPopup } from "./DiscoveryPopup";
+import { DiscoveryPopup, ShopCard } from "./DiscoveryPopup";
+import { DiscoveryWorkbench } from "./DiscoveryWorkbench";
 import { StreetExplorer, type TraceMap } from "./StreetExplorer";
 import { LayerPanel, type MetricOption } from "./LayerPanel";
 import { InfrastructureInfo, InfrastructurePanel } from "./Infrastructure";
 import { useInfrastructure } from "./useInfrastructure";
-import type { SceneHandle, ShopMarker, ViewReport } from "./WorkspaceMap";
+import type { SceneHandle, ShopMarker, ShopPoint, ViewReport } from "./WorkspaceMap";
 import { InsarScene, NO_INSAR_INFO, type InsarInfo } from "./InsarScene";
 import type { InsarLayersInput, Metric } from "./useInsarLayers";
 import { Card, Icon, IconButton, LegendList } from "./ui";
@@ -457,26 +462,51 @@ export function CityWorkspace() {
   }, [twinShopsOn, stream, stats]);
   const buildingShops = useDiscoveryBuildings(inView.ids, inView.key, twinShopsOn);
   const [streetOpen, setStreetOpen] = useState(false);
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const markersMemo = useRef<{ sig: string; list: ShopMarker[] }>({ sig: "", list: [] });
+  // one marker per eligible building, ONLY from the tile features drawn now and inside the current view
   const shopMarkers = useMemo(() => {
     if (!twinShopsOn || !stream || buildingShops.byWsp.size === 0) return null;
-    const list: ShopMarker[] = [];
-    const seen = new Set<string>();
+    const features: MarkerInput[] = [];
     for (const t of stream.tiles()) {
       for (const { k, wsp } of identitiesOf(t)) {
-        const shops = buildingShops.byWsp.get(wsp);
-        if (!shops || shops.length === 0 || seen.has(wsp)) continue;
+        if (!buildingShops.byWsp.has(wsp)) continue;
         const a = buildingAnchor(t.mesh, k);
-        if (!a) continue;
-        seen.add(wsp);
-        list.push({ wspId: wsp, lon: a.lon, lat: a.lat, top: a.top, count: shops.length });
+        if (a) features.push({ wsp, lon: a.lon, lat: a.lat, top: a.top });
       }
     }
+    const list: ShopMarker[] = selectMarkers(features, buildingShops.byWsp, view?.bbox ?? null);
     const sig = list.map((m) => `${m.wspId}:${m.count}:${m.lon.toFixed(7)}:${m.lat.toFixed(7)}:${m.top.toFixed(2)}`).join("|");
     if (sig !== markersMemo.current.sig) markersMemo.current = { sig, list };
     return markersMemo.current.list;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `stats` is the reason the tiles in view are read again
-  }, [twinShopsOn, stream, stats, buildingShops.byWsp]);
+  }, [twinShopsOn, stream, stats, buildingShops.byWsp, view?.bbox]);
+  // unlinked shops with a published point in view: standalone points (never building markers); in a development build
+  // that asks for it, simulated development placements, labelled as such
+  const viewBbox = view?.bbox ? bboxParam(view.bbox) : null;
+  const [points, setPoints] = useState<{ shops: DiscoveryCard[]; simulated: SimulatedPlacement[]; state: string; reason: string | null }>(
+    { shops: [], simulated: [], state: "idle", reason: null });
+  useEffect(() => {
+    if (!twinShopsOn) { setPoints({ shops: [], simulated: [], state: "idle", reason: null }); return; }
+    if (!viewBbox) { setPoints((p) => ({ ...p, shops: [], simulated: [], state: "zoom-in", reason: null })); return; }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      setPoints((p) => ({ ...p, state: "loading" }));
+      void Promise.all([fetchShops({}, { bbox: viewBbox, limit: 50 }),
+                        devPlacementsEnabled() ? fetchDevPlacements(viewBbox) : Promise.resolve(null)]).then(([a, d]) => {
+        if (!alive) return;            // a newer view asked again: this answer is for a view no longer shown
+        setPoints({ shops: standalonePoints(a.items), simulated: d?.items ?? [], state: a.state, reason: a.reason });
+      });
+    }, SETTLE_SHOP_POINTS_MS);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [twinShopsOn, viewBbox]);
+  const shopPoints = useMemo<ShopPoint[] | null>(() => {
+    if (!twinShopsOn) return null;
+    const out: ShopPoint[] = points.shops.map((c) => ({ id: c.shop_id, kind: "shop", lon: c.location.lng!, lat: c.location.lat!, label: c.name }));
+    for (const p of points.simulated) out.push({ id: `sim:${p.shop_id}`, kind: "simulated", lon: p.lng, lat: p.lat, label: p.name });
+    return out.length ? out : null;
+  }, [twinShopsOn, points]);
+  const [pointOpen, setPointOpen] = useState<ShopPoint | null>(null);
   useEffect(() => {
     const next = { count: shopMarkers?.length ?? 0, partial: buildingShops.partial };
     setTwinShopsSeen((cur) => (cur.count === next.count && cur.partial === next.partial ? cur : next));
@@ -802,9 +832,35 @@ export function CityWorkspace() {
                     scene: given.current.scene, stream: given.current.stream, basemap, theme, layerStates: effective, dimension, start: startView(),
                     selectedRef, goTo, retry, identities, onPick, onResolved, onStats: setStats, onView: setView, onIdentity: selectIdentity, onScene,
                     infrastructure: infra.collection, onInfrastructure: infra.select,
-                    shopMarkers: twinShopsOn ? shopMarkers : null, onShopMarker: openShops }} />
+                    shopMarkers: twinShopsOn ? shopMarkers : null, onShopMarker: openShops,
+                    shopPoints, onShopPoint: setPointOpen }} />
                 : <div className="grid h-full place-items-center" data-testid="twin3d-priming"><RadarLoader size="lg" label="Loading the 3D scene…" showLabel /></div>}
           </Suspense>
+
+          {pointOpen && (
+            <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/40 p-3" onClick={() => setPointOpen(null)}>
+              <div role="dialog" aria-modal="true" aria-label={pointOpen.kind === "simulated" ? "Simulated development placement" : "Shop location"}
+                data-testid={pointOpen.kind === "simulated" ? "simulated-placement-popup" : "shop-point-popup"} onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => { if (e.key === "Escape") setPointOpen(null); }}
+                className="w-full max-w-sm rounded-lg border border-wire-600 bg-ink-900 p-3 text-sm text-slate-200 shadow-2xl">
+                {pointOpen.kind === "simulated" ? (
+                  <>
+                    <p className="m-0 rounded border border-dashed border-fuchsia-300 px-2 py-1 text-xs font-bold uppercase tracking-wider text-fuchsia-200" data-testid="simulated-placement-label">
+                      Simulated development placement
+                    </p>
+                    <p className="m-0 mt-2 text-xs">{pointOpen.label}: a seeded DEVELOPMENT shop placed at a generated point. Not a real location, not a building link, no building marker.</p>
+                  </>
+                ) : (
+                  <ul className="m-0 list-none p-0">
+                    {points.shops.filter((c) => c.shop_id === pointOpen.id).map((c) => (
+                      <ShopCard key={c.shop_id} card={c} note="The shop's own published location — not linked to a building" testId="shop-point-card" />
+                    ))}
+                  </ul>
+                )}
+                <button type="button" autoFocus onClick={() => setPointOpen(null)} className="mt-2 rounded border border-wire-600 px-2 py-0.5 text-xs" data-testid="shop-point-close">Close</button>
+              </div>
+            </div>
+          )}
 
           {shopsOf && (buildingShops.byWsp.get(shopsOf)?.length ?? 0) > 0 && (
             <DiscoveryPopup wspId={shopsOf} cards={buildingShops.byWsp.get(shopsOf) ?? []} onClose={closeShops}
@@ -915,9 +971,35 @@ export function CityWorkspace() {
               )}
               {twinShown && twinShopsOn && buildingShops.withheld > 0 && (
                 <div className="rounded border border-amber-300/30 bg-ink-950/90 px-2 py-1 text-[11px] text-amber-300" data-testid="twin-shops-withheld"
-                  title="Commerce lists shops for these buildings, but the twin did not confirm the identity as an active, admitted building: no marker is drawn (the shops stay discoverable in the shop lists).">
+                  data-unverified={buildingShops.unverified}
+                  title="Commerce lists shops for these buildings, but the twin did not confirm the identity as an active, admitted, non-simulated building: no marker is drawn (the shops stay discoverable in the shop lists).">
                   {buildingShops.withheld} building{buildingShops.withheld === 1 ? "" : "s"} with shops not confirmed by the twin: no marker
+                  {buildingShops.unverified > 0 ? ` (${buildingShops.unverified} could not be checked — the twin did not answer)` : ""}
                 </div>
+              )}
+              {twinShown && twinShopsOn && buildingShops.loading && (
+                <div className="rounded border border-wire-600 bg-ink-950/90 px-2 py-1 text-[11px] text-slate-300" data-testid="twin-shops-loading">Checking shops in view…</div>
+              )}
+              {twinShown && twinShopsOn && points.state === "unavailable" && (
+                <div className="rounded border border-amber-300/30 bg-ink-950/90 px-2 py-1 text-[11px] text-amber-300" data-testid="shop-points-unavailable">
+                  Shop locations unavailable ({points.reason ?? "unavailable"}) — not "no shops"
+                </div>
+              )}
+              {twinShown && twinShopsOn && points.simulated.length > 0 && (
+                <div className="rounded border border-dashed border-fuchsia-300 bg-ink-950/90 px-2 py-1 text-[11px] text-fuchsia-200" data-testid="simulated-placements-flag">
+                  {points.simulated.length} simulated development placement{points.simulated.length === 1 ? "" : "s"} shown (development build only)
+                </div>
+              )}
+              {twinShown && twinShopsOn && (
+                workbenchOpen
+                  ? <DiscoveryWorkbench onClose={() => setWorkbenchOpen(false)}
+                      buildingsInView={(shopMarkers ?? []).map((m) => ({ wspId: m.wspId, count: m.count }))}
+                      onOpenBuilding={(w) => openShops(w)}
+                      onShowShop={(c) => { if (c.location.lat !== null && c.location.lng !== null) fly([c.location.lng, c.location.lat], 17, `shop:${c.shop_id}`); }} />
+                  : <button type="button" onClick={() => setWorkbenchOpen(true)} data-testid="discovery-workbench-open"
+                      className="pointer-events-auto rounded border border-wire-600 bg-ink-950/90 px-2 py-1 text-[11px] text-slate-200 hover:border-signal-cyan">
+                      Discover shops
+                    </button>
               )}
               {twinShown && twinShopsOn && (
                 streetOpen
@@ -928,7 +1010,8 @@ export function CityWorkspace() {
                     </button>
               )}
               {twinShown && buildingShops.partial && layerStates.shops.on && (
-                <div className="rounded border border-amber-300/30 bg-ink-950/90 px-2 py-1 text-[11px] text-amber-300" data-testid="twin-shops-unavailable">Shops unavailable</div>
+                <div className="rounded border border-amber-300/30 bg-ink-950/90 px-2 py-1 text-[11px] text-amber-300" data-testid="twin-shops-unavailable"
+                  data-reason={buildingShops.reason ?? ""}>Shops unavailable{buildingShops.reason ? ` (${buildingShops.reason})` : ""} — incomplete, not "no shops"</div>
               )}
               {insarInfo.shops.partial && isOn("insarBuildings") && (
                 <div className="rounded border border-amber-300/30 bg-ink-950/90 px-2 py-1 text-[11px] text-amber-300" data-testid="shops-unavailable">Shops unavailable</div>

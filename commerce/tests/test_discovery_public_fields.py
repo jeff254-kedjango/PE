@@ -34,7 +34,8 @@ PREFIX = "/api/v1/discovery"
 
 CARD = {"shop_id", "business_id", "trading_name", "name", "shop_category", "description", "media", "avatar_url",
         "banner_url", "location", "status", "lat", "lng", "basis", "building", "wsp_id", "floor", "unit",
-        "shop_number", "entrance", "wayfinding", "neighbourhood", "slug", "rating", "average", "count", "scope"}
+        "shop_number", "entrance", "wayfinding", "neighbourhood", "slug", "rating", "average", "count", "available",
+        "scope"}
 DETAIL = CARD | {"hours", "state", "open_now", "next_change_at", "fulfilment", "collection_offered",
                  "delivery_offered"}
 PRODUCT = {"id", "title", "media_urls", "item_kind", "product_category", "currency", "pricing_mode", "price_cents",
@@ -43,7 +44,9 @@ PRODUCT = {"id", "title", "media_urls", "item_kind", "product_category", "curren
 WRAPPER = {"format", "shops", "next_cursor", "neighbourhood_basis", "products", "shop", "buildings", "truncated",
            "building_rule", "street", "along_m", "offset_m", "length_m", "width_m", "points", "catalogue",
            "published_items", "product_categories", "price_range_cents", "min", "max", "neighbourhoods", "wards",
-           "available", "reason"}
+           "available", "reason",
+           # the DEVELOPMENT-ONLY simulated placements (404 in production): labelled rows, no candidate / tile / run id
+           "simulated", "label", "statement", "placements", "county_code"}
 CONTRACT = {"document", "scope", "routes", "identities", "building_rule", "rating", "never_public", "limits"}
 ALLOWED = CARD | DETAIL | PRODUCT | WRAPPER | CONTRACT
 
@@ -98,14 +101,14 @@ def client(db_session):
 
 
 @pytest.fixture
-def market(client, db_session):
-    return build_market(client, db_session)
+def market(request, client, db_session):
+    return build_market(client, db_session, request)
 
 
 def test_ac_c11_4_schema_every_discovery_route_publishes_the_allow_list_only():
     spec = app.openapi()
     routes = _discovery_routes()
-    assert len(routes) == 8
+    assert len(routes) == 9
     for method, template in routes:
         op = spec["paths"][template][method.lower()]
         success = {c: r for c, r in op["responses"].items() if c.startswith("2")}
@@ -140,10 +143,17 @@ def _calls(market):
         ("/buildings", {"wsp_id": [WSP_ONE, WSP_THREE, WSP_EIGHT]}),
         ("/street", {"line": STREET_LINE, "width_m": 100}),
         (f"/compare/{s['m1']}", {"with": [s["b3"], s["mw"], s["pcbd"]]}),
+        ("/products", {"shop_id": s["m1"]}),
+        ("/dev/placements", {"bbox": "36.70,-1.35,36.90,-1.20"}),
     ]
 
 
-def test_ac_c11_4_od_25_live_no_private_field_or_value_in_any_discovery_response(client, market, db_session):
+def test_ac_c11_4_od_25_live_no_private_field_or_value_in_any_discovery_response(request, client, market, db_session,
+                                                                                monkeypatch):
+    # the development-only placements route is swept too (enabled here, in a development configuration)
+    from .discovery_support import CBD, place_simulated
+    monkeypatch.setenv("COMMERCE_DISCOVERY_DEV_PLACEMENTS", "1")
+    place_simulated(request, db_session, market["shops"]["pcbd"], CBD[0], CBD[1])
     values = _private_values(market, db_session, client)
     # … and is public on the WeeStock market of the consenting seller (the pinned OD-25 exception, not discovery)
     assert get(client, "/weesstock/markets").status_code == 200
@@ -178,7 +188,7 @@ def test_popup_cards_comparison_and_street_carry_exactly_the_card_fields(client,
     for card in buildings[0]["shops"]:
         assert set(card) == {"shop_id", "business_id", "trading_name", "name", "shop_category", "description",
                              "media", "location", "building", "neighbourhood", "rating"}
-        assert set(card["rating"]) == {"average", "count", "basis", "scope"}
+        assert set(card["rating"]) == {"average", "count", "available", "basis", "scope"}
     compared = ok(get(client, f"/discovery/compare/{s['m1']}", **{"with": [s["b3"]]}))["shops"]
     for row in compared:
         assert set(row) - set(buildings[0]["shops"][0]) == {"hours", "fulfilment", "catalogue"}

@@ -42,7 +42,7 @@ function card(i, wsp, biz) {
     name: `Synthetic Shop ${i}`, shop_category: i % 2 ? 'bakery' : 'butchery', description: 'SYNTHETIC TEST FIXTURE',
     media: { avatar_url: null, banner_url: null }, location: { status: 'mapped', lat: FIXTURE_VIEW.center[1], lng: FIXTURE_VIEW.center[0], basis: 'shop_published_point' },
     building: wsp ? { wsp_id: wsp, floor: String(i), unit: null, shop_number: null, entrance: null, wayfinding: null } : null,
-    neighbourhood: null, rating: i === 0 ? { average: 4.5, count: 2, basis: 'verified_purchase', scope: 'seller' } : { average: null, count: 0, basis: 'verified_purchase', scope: 'seller' } };
+    neighbourhood: null, rating: i === 0 ? { average: 4.5, count: 2, available: true, basis: 'verified_purchase', scope: 'seller' } : { average: null, count: 0, available: true, basis: 'verified_purchase', scope: 'seller' } };
 }
 
 /** Answer the Weespas discovery routes: N_i shops for the first identities asked (N = 8, 3, 1), none for the others. */
@@ -116,7 +116,7 @@ test('an identity the twin confirms (stubbed): one marker per building, a popup 
     const w = decodeURIComponent(new URL(route.request().url()).pathname.split('/v1/assets/')[1]);
     if (w.includes('/')) return route.continue();                              // xrefs, lineage … — the real twin
     if (!order.includes(w)) return route.continue();
-    await route.fulfill({ json: { wsp_id: w, kind: 'building', status: 'active', origin_class: 'external_reference', geometry: null,
+    await route.fulfill({ json: { wsp_id: w, kind: 'building', status: 'active', origin_class: 'external_reference', geometry: null, admission_record: { present: true, admitted_at: '2026-12-01T00:00:00Z' },
       provenance: null, identity: { wsp_id: w, status: 'active', current: [w], successors: [] } } });
   });
   await open(page);
@@ -207,7 +207,7 @@ test('EXPLORATORY frame timing with and without markers (software WebGL — NOT 
   await page.route('**/v1/assets/wsp*', async (route) => {
     const w = decodeURIComponent(new URL(route.request().url()).pathname.split('/v1/assets/')[1]);
     if (w.includes('/') || !order.includes(w)) return route.continue();
-    await route.fulfill({ json: { wsp_id: w, kind: 'building', status: 'active', origin_class: 'external_reference', geometry: null, provenance: null,
+    await route.fulfill({ json: { wsp_id: w, kind: 'building', status: 'active', origin_class: 'external_reference', geometry: null, provenance: null, admission_record: { present: true, admitted_at: '2026-12-01T00:00:00Z' },
       identity: { wsp_id: w, status: 'active', current: [w], successors: [] } } });
   });
   await open(page);                                    // a fresh load (the session token lives in memory only)

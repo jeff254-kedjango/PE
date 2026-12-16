@@ -183,6 +183,7 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `GET /api/v1/discovery/buildings` | `discovery` | — | — |
 | `GET /api/v1/discovery/compare/{shop_id}` | `discovery` | — | — |
 | `GET /api/v1/discovery/contract` | `discovery` | — | — |
+| `GET /api/v1/discovery/dev/placements` | `discovery` | — | — |
 | `GET /api/v1/discovery/neighbourhoods` | `discovery` | — | — |
 | `GET /api/v1/discovery/products` | `discovery` | — | — |
 | `GET /api/v1/discovery/shops` | `discovery` | — | — |
@@ -328,4 +329,4 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `GET /health/authority` | `public` | — | — |
 | `GET /health/ready` | `public` | — | — |
 
-176 routes: 30 discovery, 11 financial, 58 membership, 42 owner-account, 3 platform, 3 public, 29 self.
+177 routes: 31 discovery, 11 financial, 58 membership, 42 owner-account, 3 platform, 3 public, 29 self.

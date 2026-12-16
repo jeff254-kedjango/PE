@@ -103,8 +103,10 @@ def test_dry_run_writes_nothing(stack, cli):
     assert out["writes"] == 0 and out["apply_permitted"] is True
     assert out["facts"]["twin"]["admitted_building_identities"] == 0
     assert out["buildings"]["building_linked_shops_planned"] == 0
-    assert out["accounts_planned"] == {"owner": 83, "manager": 417, "staff": 833, "customer": 1667}
+    # the NDC 199 allocator: every role's default target fits its block (the former 3 000-number cap is gone)
+    assert out["accounts_planned"] == {"owner": 1000, "manager": 5000, "staff": 10000, "customer": 20000}
     assert "listings" in out["plan"]["reasons"] and "unmapped" in out["plan"]["reasons"]["listings"][0]
+    assert out["location_source"]["kind"] is None                  # nothing configured: shops would stay unmapped
     assert out["tripwire"]["non_loopback_connections_refused"] == 0
     assert TRAP not in r.stderr
     assert {k: S.table_fingerprint(stack, k) for k in ("weespas", "commerce")} == before
@@ -170,6 +172,7 @@ def test_governance_follows_od29_od30(stack, cli):
 
 
 def test_identities_are_distinct_and_no_geography_is_invented(stack, cli):
+    from PE.dev.seed import ids
     twin_before = {t: _q(stack, "twin", f"SELECT count(*) FROM {t}")[0][0]
                    for t in ("asset", "identity_admission", "wsp_identity_ledger", "admin_unit")}
     assert cli("--apply", "--profile", "test").returncode == 0
@@ -184,7 +187,9 @@ def test_identities_are_distinct_and_no_geography_is_invented(stack, cli):
     assert {t: _q(stack, "twin", f"SELECT count(*) FROM {t}")[0][0] for t in twin_before} == twin_before
     users = _q(stack, "weespas", "SELECT email, phone, name FROM users")
     assert all(u[0].endswith("@example.invalid") and u[2].endswith("(demo)") for u in users)
-    assert all(700_000_000 <= int(u[1][4:]) < 700_003_000 for u in users)
+    # NDC 199 (CA Kenya numbering plan, May 2025: internal network-testing resource), one number per account
+    assert all(ids.is_synthetic_phone(u[1]) and u[1].startswith("+254199") and len(u[1]) == 13 for u in users)
+    assert len({u[1] for u in users}) == len(users)
 
 
 def test_determinism_two_stacks_same_ids(templates, tmp_path, redis_url):
@@ -227,7 +232,7 @@ def test_existing_accounts_are_never_touched_and_collisions_are_refused(stack, c
     stack.cluster.admin(
         "INSERT INTO users (id, name, email, phone, hashed_password, role, is_active, auth_epoch, notify_inquiries_sms, "
         "notify_inquiries_email, notify_digest_email, notify_push) VALUES "
-        f"('pre-existing-1', 'Existing Person', 'someone@example.invalid', '{ids.phone(0)}', '!', 'user', true, 0, false, false, false, false), "
+        f"('pre-existing-1', 'Existing Person', 'someone@example.invalid', '{ids.phone('owner', 0)}', '!', 'user', true, 0, false, false, false, false), "
         f"('{ids.account_id('owner', 1)}', 'Squatter', 'other@example.invalid', '+254700002999', '!', 'user', true, 0, false, false, false, false)",
         stack.dbs["weespas"])
     before = _q(stack, "weespas", "SELECT * FROM users ORDER BY id")
@@ -289,6 +294,8 @@ def test_synthetic_credentials_work_through_the_real_login(stack, cli):
     assert len(results) == 2
     for x in results:
         assert x["ok"] and x["has_token"] and x["sub_matches"] and x["wrong_password_refused"], x
+        # the NDC 199 number signs in through the real phone + password path, unchanged by the real validator
+        assert x["phone_ok"] and x["phone_sub_matches"] and x["phone_normalised"].startswith("+254199"), x
     assert lines[-1]["tripwire"]["non_loopback_connections_refused"] == 0
 
 

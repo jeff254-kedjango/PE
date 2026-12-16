@@ -32,9 +32,13 @@ What this module serves (plan 15 §9; docs/commerce/public-discovery-contract.md
     and a summary of their PUBLIC catalogue (count of published in-stock items, product categories, public price
     range). Nothing private.
   * RATINGS — the EXISTING verified-purchase mechanism only (services/reviews: one review per SETTLED order, by its
-    buyer), summarised per seller as everywhere else in Commerce. Reviews written by the documented synthetic demo
-    seeders (reviewer ids ``demo-…``: scripts/seed_weesstock_credit.py and the trending / viewer demos) are not
-    genuine purchases and are never counted (OD-38). No new review, moderation or ranking.
+    buyer), summarised per seller as everywhere else in Commerce. A review is counted only when NOTHING it rests on is
+    recorded as development-generated in the durable provenance table ``synthetic_provenance`` (the seeder's
+    contract): not the review, not its order, not the reviewer's account, not the listing, not the listing's shop
+    (OD-38). The historical seeder prefix ``demo-…`` stays excluded as a second, older guard — it is no longer the
+    source of truth. When the provenance cannot be read (the table is absent or unreadable) ratings are reported
+    UNAVAILABLE (``available: false``, no average, no count): an unknown-provenance review is never counted, and
+    "no rating" is never claimed either. No review is deleted; no new review, moderation or ranking.
 
 Reads only. Every query here runs as the restricted runtime role with NO shop context: the public-read policies of
 shops, listings, reviews, neighbourhoods, shop settings / hours, and the owner-owned, non-updatable view
@@ -43,11 +47,13 @@ business that is not active is not discoverable.
 """
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence
 
-from sqlalchemy import column, func, or_, table
+from sqlalchemy import column, exists, func, or_, select, table
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from PE.commerce.core import categories
@@ -73,8 +79,16 @@ STREET_RESULT_MAX = 200
 Q_MAX = 80
 BBOX_MAX_DEG = 0.5                    # a bounding box larger than ~55 km on a side is refused
 
-# Reviews written by the documented synthetic demo seeders: never a genuine purchase (OD-38).
+# The older guard: reviews written by the documented synthetic demo seeders (reviewer id prefix). The source of truth
+# is the durable provenance below; this prefix is kept so historical seeder rows stay excluded even if never recorded.
 SYNTHETIC_REVIEWER_PREFIX = "demo-"
+# The seeder's durable provenance of development-generated records (BRIEF shared contract; owned by the seeder: the
+# model, DDL, policies and privileges are theirs). Read here through a lightweight table construct with the contract's
+# exact columns — this module defines no table and never writes to it.
+synthetic_provenance = table("synthetic_provenance", column("entity_kind"), column("entity_id"))
+# What a review rests on, by provenance kind: a review is synthetic when ANY of these is recorded.
+SYNTHETIC_REVIEW_KINDS = ("review", "order", "account", "listing", "shop")
+RATINGS_UNAVAILABLE = "provenance-unreadable"
 RATING_BASIS = "verified_purchase"    # services/reviews.py: the buyer of a SETTLED order, once per order
 RATING_SCOPE = "seller"               # the existing mechanism summarises per seller (reviews.seller_id)
 NEIGHBOURHOOD_BASIS = ("commerce neighbourhood rectangle (development / reverse-geocode area, approximate) — "
@@ -86,6 +100,7 @@ WARD_UNAVAILABLE = ("official ward boundaries are not available to Commerce disc
 public_business_names = table("public_business_names", column("business_id"), column("trading_name"))
 
 _EARTH_M = 6_371_008.8
+logger = logging.getLogger(__name__)
 
 
 # ----------------------------- validation -----------------------------
@@ -238,21 +253,48 @@ def _area_by_slug(areas: list[_Area], slug: Optional[str]) -> Optional[_Area]:
 
 # ----------------------------- ratings (the existing verified mechanism) -----------------------------
 
-def verified_ratings(db: Session, seller_ids: Iterable[str]) -> dict[str, tuple[float, int]]:
-    """(average, count) per seller over GENUINE verified-purchase reviews: services/reviews.seller_ratings, minus the
-    reviews the documented synthetic demo seeders wrote. Sellers without one are absent (unrated)."""
+def _synthetic(kind: str, ref):
+    return exists(select(synthetic_provenance.c.entity_id).where(
+        synthetic_provenance.c.entity_kind == kind, synthetic_provenance.c.entity_id == ref))
+
+
+def verified_ratings(db: Session, seller_ids: Iterable[str]) -> Optional[dict[str, tuple[float, int]]]:
+    """(average, count) per seller over GENUINE verified-purchase reviews: services/reviews.seller_ratings minus every
+    review whose review / order / reviewer account / listing / shop is recorded in ``synthetic_provenance`` (and the
+    older ``demo-`` prefix). Sellers without one are absent (unrated). ``None`` when the provenance cannot be read —
+    ratings are then UNAVAILABLE (never computed over reviews of unknown provenance)."""
     ids = sorted({str(s) for s in seller_ids if s})
     if not ids:
         return {}
-    rows = (db.query(Review.seller_id, func.avg(Review.rating), func.count(Review.id))
-            .filter(Review.seller_id.in_(ids), ~Review.reviewer_uuid.like(SYNTHETIC_REVIEWER_PREFIX + "%"))
-            .group_by(Review.seller_id).all())
+    # the listing's shop through a join of the outer query (each EXISTS correlates to this review's row only)
+    synthetic = or_(_synthetic("review", Review.id), _synthetic("order", Review.order_id),
+                    _synthetic("account", Review.reviewer_uuid), _synthetic("listing", Review.listing_id),
+                    _synthetic("shop", Listing.shop_id))
+    query = (db.query(Review.seller_id, func.avg(Review.rating), func.count(Review.id))
+             .outerjoin(Listing, Listing.id == Review.listing_id)
+             .filter(Review.seller_id.in_(ids), ~Review.reviewer_uuid.like(SYNTHETIC_REVIEWER_PREFIX + "%"), ~synthetic)
+             .group_by(Review.seller_id))
+    try:
+        if db.get_bind().dialect.name == "postgresql":
+            # a savepoint: on PostgreSQL a failed statement (absent relation, no privilege) would otherwise abort the
+            # whole request transaction (SQLite's does not, and pysqlite's savepoints are unreliable)
+            with db.begin_nested():
+                rows = query.all()
+        else:
+            rows = query.all()
+    except DBAPIError as exc:
+        # reported (the database's own message, which names no person); the ratings are then unavailable
+        logger.warning("discovery ratings unavailable: synthetic_provenance unreadable (%s: %s)",
+                       type(getattr(exc, "orig", exc)).__name__, str(getattr(exc, "orig", exc)).splitlines()[0][:200])
+        return None
     return {str(sid): (round(float(avg), 2), int(n)) for sid, avg, n in rows}
 
 
-def _rating_out(r: Optional[tuple[float, int]]) -> dict:
-    avg, n = r if r else (None, 0)
-    return {"average": avg, "count": n, "basis": RATING_BASIS, "scope": RATING_SCOPE}
+def _rating_out(ratings: Optional[dict], seller_id) -> dict:
+    if ratings is None:
+        return {"average": None, "count": None, "available": False, "basis": RATING_BASIS, "scope": RATING_SCOPE}
+    avg, n = ratings.get(str(seller_id)) or (None, 0)
+    return {"average": avg, "count": n, "available": True, "basis": RATING_BASIS, "scope": RATING_SCOPE}
 
 
 # ----------------------------- cards -----------------------------
@@ -291,7 +333,7 @@ def shop_card(shop: Shop, trading_name: Optional[str], areas: list[_Area], ratin
         "location": _location_out(shop),
         "building": _building_out(shop),
         "neighbourhood": {"slug": area.slug, "name": area.name} if area else None,
-        "rating": _rating_out(ratings.get(str(shop.seller_id))),
+        "rating": _rating_out(ratings, shop.seller_id),
     }
 
 
@@ -498,8 +540,11 @@ def _catalogue_summary(db: Session, shop_id: str) -> dict:
 
 def search_products(db: Session, *, product_category: Optional[str] = None, shop_category: Optional[str] = None,
                     neighbourhood: Optional[str] = None, ward: Optional[str] = None, q: Optional[str] = None,
-                    bbox: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None) -> dict:
-    """Product cards (published, active, in stock) of discoverable shops, newest first, each with its shop's card."""
+                    bbox: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None,
+                    shop_id: Optional[str] = None) -> dict:
+    """Product cards (published, active, in stock) of discoverable shops, newest first, each with its shop's card.
+    ``shop_id``: one shop's public catalogue (the Twin workbench's catalogue view) — the same published items as
+    GET /shops/{shop_id}/items, nothing more."""
     check_ward(ward)
     _check_shop_category(shop_category)
     _check_product_category(product_category)
@@ -516,6 +561,8 @@ def search_products(db: Session, *, product_category: Optional[str] = None, shop
         query = query.filter(Listing.product_category == product_category)
     if shop_category is not None:
         query = query.filter(Shop.category == shop_category)
+    if shop_id is not None:
+        query = query.filter(Shop.id == shop_id)
     if q is not None:
         query = query.filter(or_(Listing.title.ilike(_like(q), escape="\\"),
                                  Listing.description.ilike(_like(q), escape="\\")))
@@ -565,6 +612,48 @@ def search_products(db: Session, *, product_category: Optional[str] = None, shop
             "neighbourhood_basis": NEIGHBOURHOOD_BASIS if area is not None else None}
 
 
+# ----------------------------- development-only simulated placements -----------------------------
+# The seeder's development-only table (BRIEF shared contract): a SIMULATED placement of a seeded shop at an M4
+# candidate interior point. It is never a building link (it sets no wsp_id; the reference workflow never accepts it),
+# never a building marker, never in a building answer. Served ONLY by the development-only route (routers/discovery.py:
+# refused in production and unless explicitly enabled), each row labelled. The M4 candidate id, tile reference, run
+# ids and placement method stay internal.
+dev_shop_placements = table("dev_shop_placements", column("shop_id"), column("county_code"), column("lat"),
+                            column("lng"), column("label"))
+DEV_PLACEMENT_LABEL = "simulated_development_placement"
+DEV_PLACEMENTS_MAX = 500
+
+
+def dev_placements(db: Session, bbox: Optional[str]) -> dict:
+    """Simulated development placements of discoverable shops inside ``bbox`` (required). 409 when the development
+    table is absent or unreadable (e.g. any production-like database) — unavailable, never an empty answer."""
+    box = parse_bbox(bbox)
+    if box is None:
+        raise OperationError(422, "bbox-required")
+    w, s_, e, n = box
+    p = dev_shop_placements.c
+    query = (db.query(p.shop_id, p.lat, p.lng, p.county_code, p.label, Shop.name)
+             .join(Shop, Shop.id == p.shop_id)
+             .join(public_business_names, public_business_names.c.business_id == Shop.business_id)
+             .filter(p.lat >= s_, p.lat <= n, p.lng >= w, p.lng <= e)
+             .order_by(p.shop_id).limit(DEV_PLACEMENTS_MAX + 1))
+    try:
+        if db.get_bind().dialect.name == "postgresql":
+            with db.begin_nested():
+                rows = query.all()
+        else:
+            rows = query.all()
+    except DBAPIError:
+        raise OperationError(409, "dev-placements-unavailable")
+    out = [{"shop_id": str(sid), "name": name, "lat": float(lat), "lng": float(lng), "county_code": county,
+            "label": DEV_PLACEMENT_LABEL}
+           for sid, lat, lng, county, label, name in rows[:DEV_PLACEMENTS_MAX] if label == DEV_PLACEMENT_LABEL]
+    return {"format": FORMAT, "simulated": True, "label": DEV_PLACEMENT_LABEL,
+            "statement": ("simulated development placement: a seeded development shop placed at a generated point; "
+                          "not a building link, not a real location"),
+            "placements": out, "truncated": len(rows) > DEV_PLACEMENTS_MAX}
+
+
 # The product card: the public catalogue item (schemas/operations.py PublicItemOut) as published — §14.2's name,
 # description, media, category, variant names, public price, availability as a boolean.
 PRODUCT_FIELDS = ("id", "shop_id", "business_id", "title", "description", "media_urls", "item_kind",
@@ -597,7 +686,10 @@ def contract() -> dict:
                           "wsp_id; never by proximity or candidate footprint; the client confirms the identity is an "
                           "active, admitted, non-simulated building at the twin before drawing a marker"),
         "rating": {"basis": RATING_BASIS, "scope": RATING_SCOPE,
-                   "excluded": "reviews written by the documented synthetic demo seeders (reviewer id 'demo-…')"},
+                   "excluded": ("every review whose review, order, reviewer account, listing or shop is recorded in "
+                                "synthetic_provenance (development-generated); also the historical seeder prefix "
+                                "'demo-…'"),
+                   "unavailable": "available=false (no average, no count) when the provenance cannot be read"},
         "neighbourhood_basis": NEIGHBOURHOOD_BASIS,
         "wards": {"available": False, "reason": WARD_UNAVAILABLE},
         "never_public": ["stock quantities", "supplier data and prices", "sales and finance figures",

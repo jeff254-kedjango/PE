@@ -5,7 +5,9 @@ import { apiBase, commerceFetch, type CommerceSession } from './commerce';
 
 export const DISCOVERY_FORMAT = 'pe-commerce-discovery/1';
 
-export interface DiscoveryRating { average: number | null; count: number; basis: 'verified_purchase'; scope: 'seller' }
+// `available: false` (no average, no count): Commerce could not read the provenance that excludes development-generated
+// reviews — ratings are unavailable, never "none".
+export interface DiscoveryRating { average: number | null; count: number | null; available: boolean; basis: 'verified_purchase'; scope: 'seller' }
 export interface DiscoveryCard {
   shop_id: string;
   business_id: string;
@@ -63,6 +65,7 @@ export const discoveryApi = {
 };
 
 export function ratingText(r: DiscoveryRating): string {
-  if (r.count === 0 || r.average === null) return 'No verified ratings yet';
+  if (r.available !== true) return 'Ratings unavailable';
+  if (!r.count || r.average === null) return 'No verified ratings yet';
   return `${r.average.toFixed(1)} ★ · ${r.count} verified purchase${r.count === 1 ? '' : 's'}`;
 }

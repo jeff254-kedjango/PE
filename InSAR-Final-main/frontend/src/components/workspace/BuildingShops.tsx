@@ -26,7 +26,7 @@ export function ShopCartButton({ wspId, count, onOpen }: { wspId: string; count:
       title={`${count} shop${count === 1 ? "" : "s"} in this building`}
       onClick={(e) => { e.stopPropagation(); onOpen(wspId); }}
       onPointerDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto relative flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-white shadow-lg shadow-black/50 transition-transform duration-150 hover:scale-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-cyan motion-reduce:transition-none"
+      className="pointer-events-auto relative flex h-8 w-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 items-center justify-center rounded-full border-2 border-white bg-white shadow-lg shadow-black/50 transition-transform duration-150 hover:scale-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-cyan motion-reduce:transition-none"
       style={{ color: SHOP_CART_COLOUR }}>
       <CartIcon />
       {count > 1 && (

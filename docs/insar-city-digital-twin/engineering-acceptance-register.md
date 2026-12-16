@@ -824,3 +824,37 @@ there, which are **excluded**. Host: WSL2, 8 CPU, ≈ 4 GB available, load 4–7
 
 Not applied anywhere real: Twin `0026`/`0027`, the Commerce C9/C10 upgrade. Outstanding Owner decisions: owner
 decision register, "Update — 2026-12-15 (second engineering pass)".
+
+## 15. Round 3 on `8199009` (2026-12-16) — C10 integration, three-county seed, M11 geography, WP-C11
+
+Working tree after `8199009` ("Promote C10, M11 and WP-C11 implementation"), **uncommitted**. Engineering
+verification only — not Owner acceptance; synthetic data proves no real-world accuracy, occupancy, revenue or rating.
+Evidence root: `~/.local/share/pe-evidence/2026-12-16-r3/` (lead, seed, m11, c10, wp-c11). Other `2026-12-16*`
+evidence directories (`2026-12-16-c10-m11`, `2026-12-16b-seed-m11-c11`) were not written by this round. Host: WSL2,
+8 CPU, ~5 GB available; sustained external load 10–18 outside this account's view during most runs. Disposable
+PostgreSQL 14.24 + PostGIS for every database test; standing `127.0.0.1:5433` read-only only.
+
+**Starting conditions** (`lead/starting-conditions.txt`): the full M4 run directory no longer exists (read by M5.1 on
+2026-12-02 and M6 on 2026-12-04; removed since); the M6 tiles (manifest `ddeffce9…0ecd`, tileset `c45cd6e5…5216`,
+both re-hashed) hold all 4,563,860 candidates and 1,018 source-reported heights; 0 admitted `wsp_id`; standing
+Commerce lacks the C10 upgrade. Full-scale M5.2 registration is BLOCKED (needs the run).
+
+| ID | Scope | Evidence | Result | Status |
+|---|---|---|---|---|
+| R3-C10-XS | Running-services receipt path (separate Commerce API, 2 dispatchers, fault proxy, Weespas API; loopback-only netns) | `c10/xs-netns-2` | 5/5; 118 injected failures recovered; 48 sales → 48 receipts, ≤ 1 notification each | **PASS** |
+| R3-C10-SUITES | 13 C10 / financial / receipt files | `c10/c10-suite-{sqlite,postgres}` | 110/110 and 110/110, 0 skipped | **PASS** |
+| R3-COMMERCE-COMBINED | 27 Commerce files on the merged tree (C10, discovery, pins, tenancy, migrations, governance) | `lead/final-commerce-combined` (+ `final-commerce-env-rerun`) | 367 passed; `test_tenant_isolation_api` setup error (Redis denylist timeout, failed closed) → 4/4 on rerun; 1 failure, below | **PASS WITH LIMITATIONS** |
+| R3-POOL | `test_no_context_leaks_across_2000_…` | `lead/final-pool-leak-quiet`, `final-commerce-env-rerun` | 606–1,204 of 2,400 transactions completed before 30 s pool-checkout timeouts under external load; leak invariants 0 / 0 / 0 in every run; the test uses neither changed code path; 2,400/2,400 on 2026-12-15 (quieter host) | **FAIL (environmental) — NOT VERIFIED this round** |
+| R3-TENANCY | Teardown masking fix (aborted / pending-rollback transaction rolled back on unbind) | `lead/lead-tenancy-refusal-r3` | 23/23 | **PASS** |
+| R3-JIT | Commerce connections `jit=off` (5–11 s JIT per RLS query found by the seed run) | `lead/lead-db-jit-r2` | 3/3 | **PASS** |
+| R3-MIGRATION-PIN | `owner_decisions` missing from the pre-M7 exclusion list (baseline defect) | `lead/lead-business-migration` | 7/7 | **PASS** |
+| R3-SEED-TESTS | Seeder: NDC 199 allocator, M6-tile location source, data contract, listings/orders/simulated sales via APIs, retention, resume, refusals | `seed/seed-tests-r3b` | 28/28, 0 skipped | **PASS** |
+| R3-SEED-PLACEMENT | 5,000 points vs genuine M4 footprints (M6 tiles) and ADM1 counties | `seed/volume-default-r3b-*` | 4,501 candidates; 5,000 points; 0 rejected / outside footprint / outside county; 499 shared; 0 `wsp_id`; 0 identity references | **PASS** |
+| R3-SEED-VOLUME | Default profile | `seed/volume-default-r3a*` (readings; manifest lost), `r3b-capture-live1.json` (exact) | exact: 36,000 accounts, 1,000 businesses, 5,000 mapped shops + placements, 1,908 Manager memberships (stopped); r3a readings: Staff ≈ 10,000, listings 25,000, orders ≈ 4,600 | **FAIL against target** — orders, fulfilment, simulated sales not reached at volume (proven at test scale only) |
+| R3-M11 | Candidate geometry from M6 tiles, per-product quality, source heights, DSM-as-surface | `m11/m11-r1`, `m11-real-*-r1` | 102/102; census 4,563,860 / 1,018 = manifest; 1,018 shadows computed (indicative height, not_verified identity) | **PASS WITH LIMITATIONS** (no real-world accuracy) |
+| R3-WP-C11 | Weespas-minted scoped Commerce token, fail-closed identity, cache, markers, ratings by provenance | `wp-c11/wc11-*` | Commerce 169/169 (PG) and 165/165 (SQLite); Weespas 77/77; Twin 4/4; Twin frontend 124/124; Weespas frontend 13/13 | **PASS** |
+| R3-LIVE | Live full-stack browser journey (real Weespas, Commerce, Twin processes; headless Chromium) | `wp-c11/live-iter-6` | 12/12; 14 real points PASS; genuine marker / popup DATA-BLOCKED in all three counties; positive markers only in TEST-FIXTURE runs | **PASS WITH LIMITATIONS** |
+| R3-COMBINED-TWIN | M11 + discovery admission + neighbours on the merged tree | `lead/final-twin-combined-r3` | 237/237 | **PASS** |
+| R3-COMBINED-FE | Twin frontend (tsc + vitest), Weespas frontend (tsc + 3 files) | `lead/final-twin-frontend`, `final-weespas-frontend` | 500/500; 18/18 | **PASS** |
+| R3-PERF | P-07 / P-08 with markers | — | no reference hardware | **NOT RUN** |
+| R3-STANDING-SEED | Apply the seed to the standing databases | `seed/standing-dry-run-r3.json` | blocked: no Weespas / migrator credential; C10 upgrade unapplied; contract tables absent; no counties in the standing twin | **BLOCKED — NEEDS OWNER DECISION** |

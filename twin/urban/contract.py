@@ -9,6 +9,8 @@ Every M11 output carries an ENVELOPE:
     inputs            what the result rests on: role, source, provenance, σ / RMSE used, identity status
     method            algorithm and citation
     limitations       what the measurement does not account for
+    quality_by_input  (per-building / per-pair outputs) the quality each input contributes — identity, height,
+                      terrain, positional, solar — so that each input visibly limits only the products that use it
 
 Quality, from best to worst (the worst input decides — `worst()`):
 
@@ -85,8 +87,46 @@ TERRAIN_NOTES = {
 # What this twin holds (03 §DS-ENV-001 / DS-ENV-004): a DSM, no bare-earth DTM.
 TERRAIN_AVAILABLE = TERRAIN_DSM_ONLY
 
+# The DSM as a SURFACE model (14 §13; DS-ENV-001): usable for what a surface model is — the elevation of the displayed
+# surface (roofs, canopy or ground, whichever is on top) at a point, and visualisation. Never bare earth: a method that
+# needs ground elevations (shadow / sunlight receivers and building bases) keeps the flat-ground assumption and its
+# downgrade (terrain_gate) — the DSM's existence never disables anything globally and never upgrades a ground method.
+DSM_NOT_DTM = "dsm_not_dtm"
+SURFACE_METHOD = ("bilinear sample of the M6 elevation grid (Copernicus GLO-30 DSM, 1 arc-second, EGM2008 orthometric "
+                  "metres, as delivered) and the Terrarium terrain tile pixel containing the point (WGS 84 ellipsoidal, "
+                  "1/256 m encoding, the surface the 3D scene draws)")
+SURFACE_REASONS = (
+    "DSM, not DTM: the elevation of the SURFACE (buildings, vegetation or ground, whichever is on top) — never bare "
+    "earth, never a ground elevation",
+    "GLO-30 vertical accuracy is not independently assessed here (no reference sample): indicative",
+)
+
+# Sunlight at a point with an obstacle of unknown height (the conservative rule; docs 25 §4). A building without a
+# usable height might be any height, so wherever the ray from the point towards the sun crosses its footprint during
+# the day the obstacle COULD block the sun: those instants are undetermined. A point with one or more undetermined
+# instants gets no direct-sun value (data_blocked for that point only); the bounds that the unknown heights leave
+# (all such instants shaded / all lit) are reported beside it. A point whose sun rays never cross a height-less
+# footprint is computed from the buildings that have heights — the height-less buildings cannot change the answer.
+UNKNOWN_HEIGHT_RULE = ("a building without a usable height could be of any height: an instant whose sun ray crosses "
+                       "its footprint is undetermined; any undetermined instant withholds the point's value (bounds "
+                       "given); otherwise the value is computed from the buildings with heights")
+
 SYNTHETIC_REASON = "synthetic / test-fixture input — never real-data evidence"
 NOT_ADMITTED_REASON = "footprint identity not admitted (M5): a candidate footprint, not a canonical building"
+
+
+def quality_by_input(**components: Optional[str]) -> dict:
+    """The quality each INPUT contributes to one output (e.g. identity, height, terrain, positional, solar), so that a
+    reader sees which input limits it: `quality` is the worst of these. An input that an output does not use is not
+    listed — an input never downgrades a product that does not depend on it."""
+    out = {}
+    for k, q in components.items():
+        if q is None:
+            continue
+        if q not in QUALITIES:
+            raise ValueError(f"unknown quality {q!r} for input {k!r}")
+        out[k] = q
+    return out
 
 
 def worst(*qualities: str) -> str:

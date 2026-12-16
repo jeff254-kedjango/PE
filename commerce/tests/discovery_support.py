@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
+
+from sqlalchemy import inspect, text
 
 from PE.commerce.models.seller import Shop
 from PE.commerce.services import building_identity as bi
@@ -76,7 +79,7 @@ def new_shop(client, owner: str, name: str, business_id: str, *, at=KILIMANI, ca
     return r.json()["id"]
 
 
-def build_market(client, db_session) -> dict:
+def build_market(client, db_session, request=None) -> dict:
     """Three businesses of two owners:
 
     * Kilimani Meats (owner c11-own-1, with a legal name and a registration reference): butcheries — one in WSP_ONE,
@@ -88,6 +91,8 @@ def build_market(client, db_session) -> dict:
 
     So WSP_ONE holds 1 shop, WSP_THREE 3 (two businesses), WSP_EIGHT 8 (three businesses, two owners), WSP_EMPTY 0.
     """
+    if request is not None:
+        ensure_dev_tables(request, db_session)       # the seeder's provenance table (or its test copy): ratings read it
     reverse_geocode.ensure_seeded(db_session)
     w: dict = {"own1": "c11-own-1", "own2": "c11-own-2", "buyer": "c11-buyer", "buyer2": "c11-buyer-2",
                "visitor": "c11-visitor"}
@@ -145,10 +150,12 @@ def build_market(client, db_session) -> dict:
                              product_category="health")["id"]
 
     # verified purchases (the existing settled-order path, stub rail) and their reviews
+    oids = []
     for n, buyer in enumerate((w["buyer"], w["buyer2"])):
         r = client.post(f"{API}/orders", json={"listing_id": w["steak"]}, headers={**auth(buyer), **idem(f"c11-o{n}")})
         assert r.status_code == 201, r.text
         oid = r.json()["id"]
+        oids.append(oid)
         r = client.post(f"{API}/orders/{oid}/settle", headers={**auth(buyer), **idem(f"c11-s{n}")})
         assert r.status_code == 200 and r.json()["status"] == "SETTLED", r.text
         ok(client.post(f"{API}/orders/{oid}/review", json={"rating": 5 - n, "body": "genuine"}, headers=auth(buyer)),
@@ -161,6 +168,7 @@ def build_market(client, db_session) -> dict:
     r = client.post(f"{API}/orders/{oid}/settle", headers={**auth(demo), **idem("c11-demo-s")})
     assert r.status_code == 200, r.text
     ok(client.post(f"{API}/orders/{oid}/review", json={"rating": 1, "body": "synthetic"}, headers=auth(demo)), 201)
+    w["steak_orders"] = oids
     # the owner consents to the WeeStock market: its figures become public THERE (OD-25 pinned exception) — never in
     # discovery
     ok(client.post(f"{API}/weesstock/me/listing", json={"listed": True}, headers=auth(w["own1"])))
@@ -173,3 +181,77 @@ def get(client, path: str, who: str = "c11-visitor", **params):
 
 def by_id(cards) -> dict:
     return {c["shop_id"]: c for c in cards}
+
+
+# ----------------------------- the seeder's development tables (BRIEF shared contract) -----------------------------
+# Owned by the SEEDER workstream (commerce/models/development.py, core/rls_development.py, ops/db/privileges.py): the
+# tables exist in every Commerce database (create_all / the migration path); only the migration credential (the owner)
+# inserts, and on PostgreSQL only in a database carrying the disposable marker. These helpers write TEST rows exactly
+# so: as the owner, after marking THIS disposable test database. The runtime role only reads them (what WP-C11 does).
+DISPOSABLE_MARKER = "pe-demo-seed:disposable (WP-C11 test database)"
+
+
+class _SessionWriter:
+    """SQLite (one StaticPool connection): write through the test session itself and commit."""
+    def __init__(self, db_session):
+        self.db = db_session
+        self.dialect = db_session.get_bind().dialect
+
+    def begin(self):
+        db = self.db
+
+        class _Tx:
+            def __enter__(self):
+                return db
+
+            def __exit__(self, exc_type, *_):
+                db.rollback() if exc_type else db.commit()
+        return _Tx()
+
+
+def _owner(request, db_session):
+    from .conftest import owner_engine_for
+    eng = owner_engine_for(request, db_session)
+    return eng if eng.dialect.name == "postgresql" else _SessionWriter(db_session)
+
+
+def ensure_dev_tables(request, db_session) -> None:
+    """The development tables are there (the seeder's schema) and this disposable database may hold test rows."""
+    db_session.rollback()
+    bind = db_session.get_bind()
+    have = set(inspect(bind).get_table_names())
+    assert {"synthetic_provenance", "dev_shop_placements"} <= have, "the seeder's development tables are missing"
+    if bind.dialect.name == "postgresql":
+        with _owner(request, db_session).begin() as c:
+            name = c.execute(text("SELECT current_database()")).scalar()
+            c.execute(text(f"COMMENT ON DATABASE {name} IS '{DISPOSABLE_MARKER}'"))
+
+
+def record_synthetic(request, db_session, kind: str, entity_id: str, run: str = "c11-test-run") -> None:
+    """Record ``entity_id`` as development-generated (as the seeder would; written with the owner credential)."""
+    db_session.rollback()
+    with _owner(request, db_session).begin() as c:
+        c.execute(text("INSERT INTO synthetic_provenance (id, entity_kind, entity_id, seed_namespace, seed_run_id) "
+                       "VALUES (:i, :k, :e, 'c11-test', :r)"),
+                  {"i": str(uuid.uuid4()), "k": kind, "e": str(entity_id), "r": run})
+
+
+def place_simulated(request, db_session, shop_id: str, lat: float, lng: float, county: str = "KE-30") -> None:
+    db_session.rollback()
+    with _owner(request, db_session).begin() as c:
+        c.execute(text("INSERT INTO dev_shop_placements (shop_id, m4_processing_run_id, candidate_id, county_code, lat, "
+                       "lng, placement_method, tile_ref, seed_run_id, label) VALUES (:s, 'm4run-test', :cand, :c, :lat, "
+                       ":lng, 'test_fixture_point', 'tile-test', 'c11-test-run', 'simulated_development_placement')"),
+                  {"s": shop_id, "cand": "cand-" + uuid.uuid4().hex[:8], "c": county, "lat": lat, "lng": lng})
+
+
+def drop_table(request, db_session, name: str) -> None:
+    """Make a development table unreadable (absent) — the fail-safe paths. Disposable test database only."""
+    assert name in ("synthetic_provenance", "dev_shop_placements")
+    db_session.rollback()
+    with _owner(request, db_session).begin() as c:
+        c.execute(text(f"DROP TABLE IF EXISTS {name}"))
+
+
+def drop_provenance(request, db_session) -> None:
+    drop_table(request, db_session, "synthetic_provenance")

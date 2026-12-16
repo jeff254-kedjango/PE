@@ -376,6 +376,12 @@ class Settings(BaseSettings):
     # TTL of the commerce-scoped token handed to the frontend for the :8003 trading
     # service (see auth_service.create_commerce_token). Same posture as the telemetry TTL.
     commerce_token_ttl_min: int = 120
+    # M11 / WP-C11: lifetime of the Commerce token Weespas mints SERVER-SIDE for one discovery request of the Twin
+    # client (services/commerce_discovery_client.py; clamped to 10 … 300 s). It never leaves Weespas.
+    commerce_discovery_token_ttl_s: int = 60
+    # Development-only: the Twin's view of Commerce's simulated development placements (GET
+    # /insar/discovery/dev/placements). Refused whatever this says unless APP_ENV is development / test.
+    insar_discovery_dev_placements: bool = False
     # Public base URL of the commerce service — returned alongside the session token so the
     # frontend knows where to talk. Override in prod.
     commerce_public_url: str = "http://localhost:8003"

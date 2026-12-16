@@ -224,10 +224,12 @@ def test_shadow_gates_on_height_and_labels_synthetic_inputs(scene):
     assert any("σ not stated" in r for r in by[bare_number]["quality_reasons"])
     for blocked in (nominal, unknown, rejected):                                     # never a nominal or refused height
         assert by[blocked]["quality"] == C.DATA_BLOCKED and by[blocked]["shadow_geometry"] is None, blocked
-    assert body["quality"] == C.DATA_BLOCKED and body["counts"][C.DATA_BLOCKED] == 3
+    # per building: the three blocked buildings never block the others or the collection (no global data_blocked)
+    assert body["quality"] == C.NOT_VERIFIED and body["counts"][C.DATA_BLOCKED] == 3 and not body["value_withheld"]
+    assert body["height_quality_counts"][C.DATA_BLOCKED] == 3 and body["input_source"]["source"] == "twin"
 
 
-def test_sunlight_at_a_point_is_data_blocked_while_any_caster_lacks_a_height(scene):
+def test_sunlight_at_a_point_follows_the_conservative_unknown_height_rule(scene):
     a, s = scene
     b1 = s.building(5, 5, 10, 10)
     s.assert_(b1, "height_m", {"value_m": 12.0, "sigma_m": 0.4})
@@ -236,9 +238,14 @@ def test_sunlight_at_a_point_is_data_blocked_while_any_caster_lacks_a_height(sce
     _envelope_ok(body)
     assert body["quality"] == C.NOT_VERIFIED and body["direct_sun_hours"] is not None
     assert body["direct_sun_hours"] <= body["sun_above_horizon_hours"]
-    s.building(-15, 5, 8, 8)                                                         # a neighbour of unknown height
-    body = a.get("/v1/urban/sunlight", lon=lon, lat=lat, date="2026-12-16").json()
-    assert body["quality"] == C.DATA_BLOCKED and body["direct_sun_hours"] is None and body["buildings_without_usable_height"] == 1
+    s.building(-15, 5, 8, 8)               # unknown height, north-west: no December sun ray at 1.3° S crosses it
+    nw = a.get("/v1/urban/sunlight", lon=lon, lat=lat, date="2026-12-16").json()
+    assert nw["direct_sun_hours"] == body["direct_sun_hours"] and nw["buildings_without_usable_height"] == 1
+    assert nw["quality"] == C.NOT_VERIFIED
+    s.building(-4, -20, 8, 8)              # unknown height, due south: the noon sun ray crosses it
+    sb = a.get("/v1/urban/sunlight", lon=lon, lat=lat, date="2026-12-16").json()
+    assert sb["quality"] == C.DATA_BLOCKED and sb["direct_sun_hours"] is None and sb["buildings_without_usable_height"] == 2
+    assert sb["direct_sun_hours_bounds"]["max"] == body["direct_sun_hours"] and sb["obstruction_check"]["could_obstruct_count"] == 1
 
 
 def test_separation_resolution_follows_positional_rmse_and_synthetic_is_not_verified(scene):
@@ -383,3 +390,152 @@ def test_county_indicators_use_the_adr0012_baseline_never_the_ocha_cross_check(t
     assert only["quality"] == C.UNAVAILABLE and only["indicators"] is None and only["value_withheld"]
     assert only["boundary"]["source_id"] == "m3.ocha_codab_ken" and only["boundary"]["operational_baseline"] is False
     assert "operational baseline" in only["quality_reasons"][0] and "no other source is used" in only["quality_reasons"][0]
+
+
+# ---- source=m6_candidates: the complete candidate geometry of a configured M6 output ------------------------------
+# The M6 output here is built by the REAL builder from the ARTIFICIAL M4 fixture run (test_m11_candidates.py
+# build_m6_fixture): every footprint, height, grid and terrain is a TEST-ONLY fixture.
+@pytest.fixture(scope="module")
+def m6tiles(tmp_path_factory):
+    from .test_m11_candidates import build_m6_fixture
+    return build_m6_fixture(tmp_path_factory.mktemp("m11-api-m6"))
+
+
+def _m6_api(db, keys, m6tiles):
+    a = Api(SimpleNamespace(db=db, worker=db.worker), keys, review=False,
+            env={"TWIN_TILES3D_ROOT": str(m6tiles["tiles"]), "TWIN_TERRAIN_ROOT": str(m6tiles["terrain"])})
+    a.db = db
+    return a
+
+
+@pytest.fixture
+def m6api(twin, keys, m6tiles):
+    a = _m6_api(twin, keys, m6tiles)
+    yield a
+    a.close()
+
+
+def _m6_bbox() -> str:
+    from . import inventory_fixture as F
+    from .test_m11_candidates import Y
+    lon0, lat0 = F.ORIGIN["nairobi"]
+    return (f"{lon0 - 5 / F.M_PER_DEG_LON},{lat0 + (Y - 5) / F.M_PER_DEG_LAT},"
+            f"{lon0 + 45 / F.M_PER_DEG_LON},{lat0 + (Y + 45) / F.M_PER_DEG_LAT}")
+
+
+def _m6_ids(m6tiles) -> tuple:
+    from .test_m11_candidates import _cid
+    return _cid(m6tiles["run"], "way/9101"), _cid(m6tiles["run"], "way/9102")
+
+
+def test_m6_source_shadow_separation_and_sunlight_with_input_provenance(m6api, m6tiles):
+    import hashlib
+    tall, plain = _m6_ids(m6tiles)
+    bbox = _m6_bbox()
+    body = m6api.get("/v1/urban/shadow", bbox=bbox, at=AT, source="m6_candidates").json()
+    _envelope_ok(body)
+    src = body["input_source"]
+    manifest = json.loads((m6tiles["tiles"] / "tileset-manifest.json").read_text())
+    assert src["source"] == "m6_candidates" and src["evidence_class"] == "artificial_test_fixture"
+    assert src["tileset_manifest_sha256"] == hashlib.sha256((m6tiles["tiles"] / "tileset-manifest.json").read_bytes()).hexdigest()
+    assert src["build_report"]["matches_manifest"] and src["m4_execution_id"] == manifest["input"]["execution_id"]
+    assert "D-4" in src["d4_note"] and src["read"]["leaf_tiles_read"] >= 1 and src["tiles_read"]
+    by = {f["id"]: f for f in body["features"]}
+    assert not any(i.startswith("wsp:") for i in by) and all(f["id_kind"] == "candidate_id" for f in by.values())
+    t = by[tall]
+    assert t["quality"] == C.NOT_VERIFIED and t["quality_by_input"]["height"] == C.INDICATIVE
+    assert t["shadow_geometry"]["type"] in ("Polygon", "MultiPolygon") and t["inputs"][0]["height_m"] == 20.0
+    assert by[plain]["quality"] == C.DATA_BLOCKED and by[plain]["shadow_geometry"] is None
+    assert body["quality"] == C.NOT_VERIFIED and not body["value_withheld"]               # never a global block
+    sep = m6api.get("/v1/urban/separation", bbox=bbox, max_distance_m=25, source="m6_candidates").json()
+    _envelope_ok(sep)
+    pair = next(p for p in sep["pairs"] if {p["a"], p["b"]} == {tall, plain})
+    assert pair["quality"] == C.NOT_VERIFIED and pair["resolution_m"] == 1.0 and pair["uncertainty_m"] is None
+    from . import inventory_fixture as F
+    from .test_m11_candidates import Y
+    lon, lat = G.LocalFrame(*F.ORIGIN["nairobi"]).to_lonlat(5, Y - 3)                     # 3 m south of `tall`
+    sl = m6api.get("/v1/urban/sunlight", lon=lon, lat=lat, date="2026-12-16", source="m6_candidates").json()
+    _envelope_ok(sl)
+    assert sl["input_source"]["source"] == "m6_candidates" and sl["buildings_considered"] >= 1
+    assert sl["surface"]["surface_kind"] == "dsm_not_dtm" and sl["surface"]["quality"] == C.INDICATIVE
+    assert sl["surface"]["dsm_elevation_m"] is not None and sl["surface"]["used_as_ground"] is False
+    sun = m6api.get("/v1/urban/sun", lon=lon, lat=lat, at=AT, surface="true").json()
+    assert sun["quality"] == C.VERIFIED and sun["surface"]["quality"] == C.INDICATIVE         # separate envelopes
+    # the default source is unchanged: this (empty) twin database holds no building there
+    twin = m6api.get("/v1/urban/shadow", bbox=bbox, at=AT).json()
+    assert twin["input_source"]["source"] == "twin" and twin["quality"] == C.DATA_BLOCKED and twin["features"] == []
+
+
+def test_m6_source_setbacks_privacy_status_bounds_and_validation(m6api, m6tiles, monkeypatch):
+    bbox = _m6_bbox()
+    sb = m6api.get("/v1/urban/setbacks", bbox=bbox, source="m6_candidates").json()
+    assert sb["quality"] == C.DATA_BLOCKED and sb["parcels"] == 0 and sb["input_source"]["source"] == "m6_candidates"
+    tall, _plain = _m6_ids(m6tiles)
+    pv = m6api.get("/v1/urban/privacy", candidate_id=tall, source="m6_candidates").json()
+    _envelope_ok(pv)
+    assert pv["status"] == "data_blocked" and pv["candidate_id"] == tall and pv["wsp_id"] is None
+    assert err(m6api.get("/v1/urban/privacy", wsp_id="wsp:building:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                         source="m6_candidates")) == (422, "invalid_input")
+    assert err(m6api.get("/v1/urban/privacy")) == (422, "invalid_input")
+    st = m6api.get("/v1/urban/status", source="m6_candidates").json()
+    manifest = json.loads((m6tiles["tiles"] / "tileset-manifest.json").read_text())
+    assert st["inputs"]["m6_candidates"] == manifest["totals"]["buildings"] and st["inputs"]["admitted_real_buildings"] == 0
+    assert st["analyses"]["shadow"]["best_possible_quality"] == C.NOT_VERIFIED
+    assert st["analyses"]["separation"]["best_possible_quality"] == C.NOT_VERIFIED
+    assert st["analyses"]["privacy"]["best_possible_quality"] == C.DATA_BLOCKED
+    assert st["analyses"]["surface"]["best_possible_quality"] == C.INDICATIVE
+    assert st["analyses"]["sun"]["best_possible_quality"] == C.VERIFIED
+    assert err(m6api.get("/v1/urban/shadow", bbox=bbox, at=AT, source="elsewhere")) == (422, "invalid_input")
+    monkeypatch.setattr(U, "M11_MAX_BUILDINGS", 1)
+    assert err(m6api.get("/v1/urban/shadow", bbox=bbox, at=AT, source="m6_candidates")) == (413, "query_too_large")
+    assert err(m6api.get("/v1/urban/separation", bbox=bbox, source="m6_candidates")) == (413, "query_too_large")
+
+
+def test_m6_source_without_a_configured_output_is_503(bare):
+    r = bare.get("/v1/urban/shadow", bbox=BBOX, at=AT, source="m6_candidates")
+    assert err(r) == (503, "content_unavailable")
+    s = bare.get("/v1/urban/sunlight", lon=36.8, lat=-1.3, date="2026-12-16").json()
+    assert s["surface"]["quality"] == C.UNAVAILABLE and s["surface"]["dsm_elevation_m"] is None   # never 0 m
+
+
+def test_county_and_ward_boundaries_change_only_the_ward_answer(twin, keys, m3_bundle, m6tiles):  # noqa: F811
+    """The county boundary input (ADM1 baseline via ingest_m3 — SYNTHETIC bundle) and a ward boundary (TEST unit)
+    change /v1/urban/wards only: the M6 shadow and separation answers are identical before and after."""
+    from .landslide_support import ingest_m3_units
+    bbox = _m6_bbox()
+
+    def products(a):
+        sh = a.get("/v1/urban/shadow", bbox=bbox, at=AT, source="m6_candidates").json()
+        sp = a.get("/v1/urban/separation", bbox=bbox, source="m6_candidates").json()
+        return ([(f["id"], f["quality"], f["shadow_length_m"]) for f in sh["features"]],
+                [(p["a"], p["b"], p["quality"], p["distance_m"]) for p in sp["pairs"]])
+
+    a = _m6_api(twin, keys, m6tiles)
+    try:
+        before = products(a)
+        w0 = a.get("/v1/urban/wards", source="m6_candidates").json()
+        assert w0["quality"] == C.UNAVAILABLE and w0["units"] == []                       # no boundary: unavailable
+        ingest_m3_units(twin, m3_bundle)
+        w1 = a.get("/v1/urban/wards", source="m6_candidates", limit=200).json()
+        assert w1["level"] == "county" and "wards unavailable" in w1["scope_note"]
+        units = {u["code"]: u for u in w1["units"]}
+        manifest = json.loads((m6tiles["tiles"] / "tileset-manifest.json").read_text())
+        cov = units["KE-30"]["candidate_inventory_coverage"]
+        assert units["KE-30"]["boundary"]["source_id"] == "m3.geoboundaries_ken_adm1"
+        assert cov["m4_candidates"] == manifest["counties"]["nairobi"]["buildings"] and cov["quality"] == C.NOT_VERIFIED
+        assert "candidate inventory" in json.dumps(cov) and units["KE-30"]["zero_status"] == "unknown_not_zero"
+        other = next(u for c, u in units.items() if c not in ("KE-28", "KE-30", "KE-31"))
+        assert other["candidate_inventory_coverage"]["m4_candidates"] is None
+        assert other["candidate_inventory_coverage"]["quality"] == C.UNAVAILABLE
+        assert w1["m6_candidate_inventory"]["by_county"]["nairobi"]["county_code"] == "KE-30"
+        assert products(a) == before
+        s = Scene(twin, label="m11-ward")
+        try:
+            s.unit("KE-30-W1", "ward", "Ward one (TEST unit)", parent="KE-30", box=(36.80, -1.30, 36.82, -1.28))
+        finally:
+            s.close()
+        w2 = a.get("/v1/urban/wards", source="m6_candidates", county="KE-30").json()
+        assert w2["level"] == "ward" and [u["code"] for u in w2["units"]] == ["KE-30-W1"]
+        assert products(a) == before
+    finally:
+        a.close()

@@ -120,12 +120,25 @@ def test_direct_sun_hours_drop_in_a_courtyard_and_are_deterministic():
     assert unknown["quality"] == C.DATA_BLOCKED and unknown["direct_sun_hours"] is None
 
 
-def test_sunlight_is_data_blocked_when_any_nearby_building_has_no_height():
+def test_sunlight_with_a_height_less_neighbour_follows_the_conservative_rule():
+    """contract.UNKNOWN_HEIGHT_RULE: a height-less building ON a sun ray of the day withholds the point's value (only
+    that point; bounds given); one that no sun ray crosses cannot change the value, which is computed from the
+    buildings with heights. 16 December at 1.3° S: the sun stays in the southern half of the sky (azimuth ~113°–247°)."""
+    day = dt.date(2026, 12, 16)
     lon, lat = FRAME.to_lonlat(0, 0)
-    out = A.sunlight_hours(lon, lat, dt.date(2026, 6, 21),
-                           [building("h", box(5, 5, 5, 5), height=9.0, sigma=0.5), building("x", box(-12, 5, 5, 5))])
-    assert out["quality"] == C.DATA_BLOCKED and out["direct_sun_hours"] is None and out["value_withheld"]
-    assert out["sun_above_horizon_hours"] > 11
+    caster = building("h", box(8, -4, 5, 5), height=9.0, sigma=0.5)
+    alone = A.sunlight_hours(lon, lat, day, [caster])
+    north = A.sunlight_hours(lon, lat, day, [caster, building("n", box(-5, 20, 10, 5))])      # never on a sun ray
+    assert north["direct_sun_hours"] == alone["direct_sun_hours"] is not None
+    assert north["quality"] == alone["quality"] == C.INDICATIVE                               # DSM ≠ DTM only
+    assert north["buildings_without_usable_height"] == 1 and north["obstruction_check"]["undetermined_samples"] == 0
+    assert north["quality_by_input"]["height"] == C.VERIFIED
+    assert any("cannot change the value" in r for r in north["quality_reasons"])
+    south = A.sunlight_hours(lon, lat, day, [caster, building("s", box(-5, -25, 10, 5))])     # on the noon sun ray
+    assert south["quality"] == C.DATA_BLOCKED and south["direct_sun_hours"] is None and south["value_withheld"]
+    assert south["obstruction_check"]["could_obstruct"][0]["id"] == "s" and south["obstruction_check"]["undetermined_samples"] > 0
+    b = south["direct_sun_hours_bounds"]
+    assert b["min"] < b["max"] <= alone["direct_sun_hours"] + 1e-9 and south["sun_above_horizon_hours"] > 11
     inside = A.sunlight_hours(*FRAME.to_lonlat(7, 7), dt.date(2026, 6, 21), [building("h", box(5, 5, 5, 5), height=9.0, sigma=0.5)])
     assert inside["quality"] == C.DATA_BLOCKED and "inside building footprint" in inside["quality_reasons"][0]
 

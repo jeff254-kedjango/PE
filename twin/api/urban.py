@@ -18,6 +18,17 @@ data_blocked / unavailable — never with silence, never with zero, never with a
 Bounded: a bbox is limited like every spatial read of this API (TWIN_API_MAX_BBOX_KM2); an analysis over more building
 footprints than M11_MAX_BUILDINGS is refused (413) rather than computed on a truncated set. Every route needs the
 Weespas session (auth.authenticate) and reads with the read credential in a read-only transaction.
+
+Input source (`source=`, default `twin`, unchanged behaviour): `twin` reads building assets from this database;
+`m6_candidates` reads the COMPLETE M4 candidate geometry from the LEAF tiles of the M6 output this server is configured
+with (TWIN_TILES3D_ROOT; twin/urban/candidates.py) — read-only, only the tiles whose region meets the bbox, every file
+checked against the tileset manifest, the same bbox and footprint limits. Every answer names its input source in
+`input_source` (for the M6 source: tileset manifest SHA-256, build report, M4 execution id, D-4 internal-only note).
+An M6 candidate is identified by its candidate_id (`id_kind: candidate_id`) — never presented as a wsp_id — and is
+usable for geometry: its results are `not_verified` (identity), never discarded. An M6 output that the identity
+registry has made stale is refused (503 content_stale), as /v1/3d refuses it. Parcels (setbacks) are always read from
+this database. The terrain output (TWIN_TERRAIN_ROOT) is used as a SURFACE model only (`surface`: DSM elevation at a
+point, `dsm_not_dtm`, never bare earth).
 """
 from __future__ import annotations
 
@@ -28,9 +39,13 @@ from typing import Optional
 
 from fastapi import Depends, Query
 
+import threading
+
 from PE.twin.identity import keys as K
 from PE.twin.urban import analysis as A
+from PE.twin.urban import candidates as M6
 from PE.twin.urban import contract as C
+from PE.twin.urban import surface as SF
 
 from .auth import Principal, authenticate
 from .errors import ApiError
@@ -38,6 +53,11 @@ from .errors import ApiError
 M11_MAX_BUILDINGS = 1000
 SUNLIGHT_RADIUS_M = 250.0
 SEPARATION_MAX_DISTANCE_M = 50.0
+SOURCE_TWIN, SOURCE_M6 = "twin", M6.SOURCE
+SOURCE_PATTERN = r"^(twin|m6_candidates)$"
+CANDIDATE_ID_PATTERN = r"^[A-Za-z0-9_.:+-]{1,100}$"
+TWIN_INPUT = {"source": SOURCE_TWIN, "note": "building assets of this twin database (asset / asset_geometry_version, "
+                                             "identity_admission, attribute_assertion, provenance.quality)"}
 
 _BUILDING_COLS = """a.wsp_id, a.origin_class::text, ST_AsGeoJSON(v.geom, 8)::text,
        pr.provenance_uid::text, pr.source_id, pr.layer, pr.origin_class::text, COALESCE(pr.rests_on_simulation, false),
@@ -200,21 +220,25 @@ def status(cur) -> dict:
         return {"best_possible_quality": C.DATA_BLOCKED if blocked_if else best,
                 "reason": reason if blocked_if else None}
 
-    shadow_best = C.INDICATIVE if C.TERRAIN_AVAILABLE != C.TERRAIN_DTM else C.VERIFIED
+    terrain_best = C.INDICATIVE if C.TERRAIN_AVAILABLE != C.TERRAIN_DTM else C.VERIFIED
+    # each analysis is limited only by ITS inputs: shadow / sunlight need a height; separation needs footprints;
+    # identity decides verified vs not_verified, never whether a value exists
+    id_best = C.NOT_VERIFIED if admitted == 0 else C.VERIFIED
+    shadow_best = C.worst(terrain_best, id_best)
     return {
         "inputs": {"active_building_assets": buildings, "admitted_real_buildings": admitted,
                    "current_height_assertions": heights, "height_assertions_meeting_sigma_gate": heights_gated,
                    "geometries_with_positional_rmse": rmse, "registered_public_parcels": parcels,
                    "privacy_evidence_assertions": privacy, "admin_units": units,
                    "terrain": {"kind": C.TERRAIN_AVAILABLE, "note": C.TERRAIN_NOTES[C.TERRAIN_AVAILABLE]}},
+        "input_source": TWIN_INPUT,
         "analyses": {
             "sun": {"best_possible_quality": C.VERIFIED, "reason": None},
-            "shadow": ready(admitted == 0 or heights == 0, "no admitted real building with a height assertion" if admitted
-                            else "no admitted real building identity is held (M5)", shadow_best),
-            "sunlight": ready(admitted == 0 or heights == 0, "as shadow: casters need admitted footprints and asserted "
-                              "heights", shadow_best),
-            "separation": ready(admitted == 0, "no admitted real building identity is held (M5)",
-                                C.VERIFIED if rmse else C.INDICATIVE),
+            "shadow": ready(heights == 0, "no building height assertion is held (a nominal height is never used)",
+                            shadow_best),
+            "sunlight": ready(heights == 0, "as shadow: casters need asserted heights", shadow_best),
+            "separation": ready(buildings < 2, "fewer than two building footprints are held",
+                                C.worst(C.VERIFIED if rmse else C.INDICATIVE, id_best)),
             "setbacks": ready(parcels == 0, "no genuine, authorised parcel boundary is held", C.INDICATIVE),
             "wards": {"best_possible_quality": C.INDICATIVE if units["ward"]["genuine"] else C.UNAVAILABLE,
                       "reason": None if units["ward"]["genuine"] else (
@@ -227,6 +251,82 @@ def status(cur) -> dict:
                   "status": C.GATE_STATUS},
         "measurement_kind": C.MEASUREMENT_KIND, "legal_status": C.LEGAL_STATUS, "legal_note": C.LEGAL_NOTE,
         "lod": C.LOD, "lod_note": C.LOD_NOTE, "qualities": list(C.QUALITIES), "contract": C.CONTRACT_VERSION}
+
+
+def status_candidates(cur, src: "M6.CandidateTiles", surface: "Optional[SF.Surface]") -> dict:
+    """What the M6 candidate source holds for each analysis (manifest counts; parcels and privacy evidence from this
+    database), and the best quality each analysis can reach with it."""
+    cur.execute(_STATUS_SQL, {"refused": list(C.REFUSED_EVIDENCE_STATES), "sigma": C.HEIGHT_SIGMA_MAX_M,
+                              "privacy": list(C.PRIVACY_ATTRIBUTES)})
+    (_b, _a, _h, _hg, _r, parcels, _p) = cur.fetchone()
+    units = _admin_units(cur)
+    inv = src.inventory()
+    total = sum(c["candidates"] or 0 for c in inv.values())
+    heights = sum(c["source_reported_heights"] for c in inv.values())
+
+    def ready(blocked_if: bool, reason: str, best: str) -> dict:
+        return {"best_possible_quality": C.DATA_BLOCKED if blocked_if else best, "reason": reason if blocked_if else None}
+
+    return {
+        "inputs": {"m6_candidates": total, "by_county": inv, "admitted_real_buildings": 0,
+                   "source_reported_heights": heights, "height_assertions_meeting_sigma_gate": 0,
+                   "geometries_with_positional_rmse": 0, "registered_public_parcels": parcels,
+                   "privacy_evidence_assertions_for_candidates": 0, "admin_units": units,
+                   "terrain": {"kind": C.TERRAIN_AVAILABLE, "note": C.TERRAIN_NOTES[C.TERRAIN_AVAILABLE],
+                               "surface_model_configured": surface is not None}},
+        "input_source": src.provenance(),
+        "analyses": {
+            "sun": {"best_possible_quality": C.VERIFIED, "reason": None},
+            "shadow": {**ready(heights == 0, "no source-reported height in the M6 output", C.NOT_VERIFIED),
+                       "note": "per building: a source-reported height → height indicative (no σ), identity not_verified; "
+                               "a nominal drawing height → that building data_blocked only"},
+            "sunlight": {**ready(heights == 0, "no source-reported height in the M6 output", C.NOT_VERIFIED),
+                         "note": C.UNKNOWN_HEIGHT_RULE},
+            "separation": ready(total < 2, "fewer than two candidates", C.NOT_VERIFIED),
+            "setbacks": ready(parcels == 0, "no genuine, authorised parcel boundary is held", C.NOT_VERIFIED),
+            "wards": {"best_possible_quality": C.UNAVAILABLE if not units["ward"]["genuine"] else C.NOT_VERIFIED,
+                      "reason": None if units["ward"]["genuine"] else "no admitted ward boundary (never zero); candidate "
+                                                                       "inventory coverage at county level only"},
+            "privacy": ready(True, "no window/opening and floor-level evidence exists for any M4 candidate", C.NOT_VERIFIED),
+            "surface": ready(surface is None, "no terrain output configured (TWIN_TERRAIN_ROOT)", C.INDICATIVE),
+        },
+        "gates": {"height_sigma_max_m": C.HEIGHT_SIGMA_MAX_M, "positional_rmse_max_m": C.POSITIONAL_RMSE_MAX_M,
+                  "status": C.GATE_STATUS},
+        "measurement_kind": C.MEASUREMENT_KIND, "legal_status": C.LEGAL_STATUS, "legal_note": C.LEGAL_NOTE,
+        "lod": C.LOD, "lod_note": C.LOD_NOTE, "qualities": list(C.QUALITIES), "contract": C.CONTRACT_VERSION}
+
+
+def candidate_coverage(body: dict, src: "M6.CandidateTiles") -> dict:
+    """Overlay the M6 candidate inventory coverage on a county-level ward answer: per county unit measured with the
+    ADR-0012 baseline, the M4 candidates the M6 output holds for that county (manifest counts). Wording: CANDIDATE
+    INVENTORY COVERAGE — not a building census, identities not admitted; outside the output's counties: unknown,
+    never zero."""
+    inv = src.inventory()
+    by_code = {c["county_code"]: (name, c) for name, c in inv.items() if c["county_code"]}
+    for u in body.get("units", []):
+        if u.get("level") != "county":
+            continue
+        hit = by_code.get(u["code"])
+        baseline = bool((u.get("boundary") or {}).get("operational_baseline"))
+        if hit and baseline:
+            name, c = hit
+            r = [C.NOT_ADMITTED_REASON, M6.COUNTY_PARTITION_NOTE,
+                 "candidate inventory completeness not validated: a lower bound of what exists, not a census"]
+            if src.synthetic:
+                r.insert(0, C.SYNTHETIC_REASON)
+            u["candidate_inventory_coverage"] = {
+                "m6_county": name, "m4_candidates": c["candidates"], "source_reported_heights": c["source_reported_heights"],
+                **C.envelope(C.NOT_VERIFIED, r, method=C.method("M6 tileset manifest counts per county"),
+                             limitations=["candidate inventory coverage — not a building census"])}
+        else:
+            why = ("the county boundary is not the ADR-0012 operational baseline" if hit else
+                   "this county is not covered by the M6 output (Nairobi, Mombasa, Nakuru only)")
+            u["candidate_inventory_coverage"] = {"m6_county": hit[0] if hit else None, "m4_candidates": None, **C.envelope(
+                C.UNAVAILABLE, [why + ": candidate inventory coverage unknown — never zero"],
+                method=C.method("M6 tileset manifest counts per county"), limitations=["coverage absent"])}
+    body["m6_candidate_inventory"] = {"by_county": inv, "note": M6.COUNTY_PARTITION_NOTE,
+                                      "wording": "candidate inventory coverage (not a census; identities not admitted)"}
+    return body
 
 
 # ---- wards ---------------------------------------------------------------------------------------------------------
@@ -390,78 +490,217 @@ def privacy(cur, wsp_id: str) -> dict:
                                       "window / floor information is never inferred from footprints, heights or imagery"])}
 
 
+def privacy_candidate(candidate_id: str) -> dict:
+    """The overlooking evidence gate for an M4 candidate: window / floor evidence attaches to a building asset of this
+    twin (field survey or BIM); no candidate has any — data_blocked, nothing inferred."""
+    st, q, reasons = C.privacy_gate({})
+    return {"candidate_id": candidate_id, "id_kind": "candidate_id", "wsp_id": None, "status": st, "overlooking": None,
+            "evidence": {a: False for a in C.PRIVACY_ATTRIBUTES},
+            **C.envelope(q, reasons + ["an M4 candidate carries no window/opening or floor-level evidence (evidence "
+                                       "attaches to an admitted building asset); its existence is not looked up"],
+                         method=C.method("evidence gate only (02 §7.4)"),
+                         limitations=["no overlooking value is computed in this version",
+                                      "window / floor information is never inferred from footprints, heights or imagery"])}
+
+
+class _M6Access:
+    """The configured M6 candidate output and terrain, opened lazily, checked for currency on every use."""
+
+    def __init__(self, app, settings):
+        self.app, self.settings = app, settings
+        self.lock = threading.Lock()
+        self._src, self._surface, self._surface_error = None, None, None
+
+    def source(self) -> "M6.CandidateTiles":
+        if not self.settings.tiles3d_root:
+            raise ApiError(503, "content_unavailable", "No M6 candidate tile output is configured on this server "
+                                                       "(TWIN_TILES3D_ROOT): source=m6_candidates is unavailable")
+        currency = getattr(self.app.state, "tiles3d_currency", None)
+        if currency is not None and currency.check()["refused"]:
+            raise ApiError(503, "content_stale", "The M6 output on this server was built before a change of the identity "
+                                                 "registry: it is not used until it is rebuilt")
+        with self.lock:
+            if self._src is None:
+                try:
+                    self._src = M6.CandidateTiles(self.settings.tiles3d_root)
+                except M6.SourceError as exc:
+                    raise ApiError(503, "content_unavailable", f"The M6 output cannot be read: {exc}") from None
+            return self._src
+
+    def surface(self) -> "Optional[SF.Surface]":
+        if not self.settings.terrain_root:
+            return None
+        with self.lock:
+            if self._surface is None and self._surface_error is None:
+                try:
+                    self._surface = SF.Surface(self.settings.terrain_root)
+                except SF.SurfaceError as exc:
+                    self._surface_error = str(exc)
+            return self._surface
+
+    def surface_at(self, lon: float, lat: float) -> dict:
+        sf = self.surface()
+        if sf is None:
+            reason = ("no terrain output is configured on this server (TWIN_TERRAIN_ROOT)" if not self._surface_error
+                      else f"the terrain output cannot be read: {self._surface_error}")
+            return {"point": {"lon": lon, "lat": lat}, "surface_kind": C.DSM_NOT_DTM, "dsm_elevation_m": None,
+                    **C.envelope(C.UNAVAILABLE, [reason + ": no surface elevation (unavailable, never 0 m)"],
+                                 method=C.method(C.SURFACE_METHOD))}
+        try:
+            return sf.sample(lon, lat)
+        except SF.SurfaceError as exc:
+            raise ApiError(503, "content_unavailable", f"The terrain output cannot be read: {exc}") from None
+
+    def _guard(self, fn):
+        try:
+            return fn()
+        except M6.TooMany as exc:
+            raise ApiError(413, "query_too_large", f"more than {exc.limit} candidate footprints in the area: narrow it — "
+                           "an M11 analysis is never computed on a truncated set", details={"max_buildings": exc.limit}) from None
+        except M6.SourceError as exc:
+            raise ApiError(503, "content_unavailable", f"The M6 output cannot be read: {exc}") from None
+
+    def in_bbox(self, vals) -> tuple:
+        src = self.source()
+        recs, stats = self._guard(lambda: src.buildings_in_bbox(tuple(vals), limit=M11_MAX_BUILDINGS))
+        return recs, self.input(src, stats)
+
+    def near(self, lon: float, lat: float, radius_m: float) -> tuple:
+        src = self.source()
+        recs, stats = self._guard(lambda: src.buildings_near(lon, lat, radius_m, limit=M11_MAX_BUILDINGS))
+        return recs, self.input(src, stats)
+
+    @staticmethod
+    def input(src, stats: dict) -> dict:
+        return {**src.provenance(), "read": {k: stats[k] for k in ("leaf_tiles_read", "candidates_in_tiles_read",
+                                                                   "candidates_selected", "duplicates_dropped",
+                                                                   "source_reported_heights", "nominal_heights")},
+                "tiles_read": [{"county": t["county"], "uri": t["uri"], "sha256": t["sha256"]} for t in stats["tiles"]]}
+
+
 # ---- routes --------------------------------------------------------------------------------------------------------
 def register(app, settings, *, reading, check_bbox, responses=None) -> None:
+    m6 = _M6Access(app, settings)
+    src_q = Query(SOURCE_TWIN, pattern=SOURCE_PATTERN, description="input source: twin (this database, default) | "
+                  "m6_candidates (the complete M4 candidate geometry of the configured M6 output; read-only)")
+
     @app.get("/v1/urban/status", tags=["urban"], responses=responses,
              summary="M11: what this twin holds for each geometric urban analysis, and the best quality it allows")
-    def urban_status(p: Principal = Depends(authenticate)):
+    def urban_status(p: Principal = Depends(authenticate), source: str = src_q):
+        if source == SOURCE_M6:
+            src = m6.source()
+            with reading() as cur:
+                return status_candidates(cur, src, m6.surface())
         with reading() as cur:
             return status(cur)
 
     @app.get("/v1/urban/sun", tags=["urban"], responses=responses,
              summary="M11: solar position at a point and instant (NOAA / Meeus ephemeris) — geometric")
     def urban_sun(p: Principal = Depends(authenticate), lon: float = Query(..., ge=-180, le=180),
-                  lat: float = Query(..., ge=-90, le=90), at: str = Query(..., max_length=40)):
-        return A.sun_answer(_instant(at), lat, lon)
+                  lat: float = Query(..., ge=-90, le=90), at: str = Query(..., max_length=40),
+                  surface: bool = Query(False, description="also give the DSM surface elevation at the point "
+                                                           "(its own envelope; dsm_not_dtm)")):
+        out = A.sun_answer(_instant(at), lat, lon)
+        if surface:
+            out["surface"] = m6.surface_at(lon, lat)
+        return out
 
     @app.get("/v1/urban/shadow", tags=["urban"], responses=responses,
              summary="M11: shadows of the LoD1 building prisms in a bbox at an instant — geometric, gated on height σ")
     def urban_shadow(p: Principal = Depends(authenticate), bbox: str = Query(..., max_length=120),
-                     at: str = Query(..., max_length=40)):
+                     at: str = Query(..., max_length=40), source: str = src_q):
         when = _instant(at)
         with reading() as cur:
             vals = check_bbox(cur, bbox)
-            buildings = _read(cur, _IN_BBOX, _bbox_params(vals))
-            result = A.shadows(buildings, when)
+            if source == SOURCE_M6:
+                buildings, inp = m6.in_bbox(vals)
+                result = A.shadows(buildings, when, extra_limitations=(M6.FOOTPRINT_NOTE,))
+            else:
+                buildings, inp = _read(cur, _IN_BBOX, _bbox_params(vals)), TWIN_INPUT
+                result = A.shadows(buildings, when)
             _shadow_union(cur, result)
         if not buildings:
-            result["quality_reasons"].append("no active building asset with a footprint in this bbox")
-        return {"bbox": vals, **result}
+            result["quality_reasons"].append("no active building asset with a footprint in this bbox" if source == SOURCE_TWIN
+                                             else "no M6 candidate footprint meets this bbox")
+        return {"bbox": vals, "input_source": inp, **result}
 
     @app.get("/v1/urban/sunlight", tags=["urban"], responses=responses,
              summary="M11: direct-sun hours at a ground point over one day — geometric, cloudless, gated")
     def urban_sunlight(p: Principal = Depends(authenticate), lon: float = Query(..., ge=-180, le=180),
                        lat: float = Query(..., ge=-90, le=90), date: str = Query(..., max_length=10),
-                       step_min: int = Query(10, ge=5, le=60)):
+                       step_min: int = Query(10, ge=5, le=60), source: str = src_q):
         day = _day(date)
-        with reading() as cur:
-            buildings = _read(cur, _NEAR, {"lon": lon, "lat": lat, "r": SUNLIGHT_RADIUS_M})
-        return A.sunlight_hours(lon, lat, day, buildings, step_min=step_min, radius_m=SUNLIGHT_RADIUS_M)
+        if source == SOURCE_M6:
+            buildings, inp = m6.near(lon, lat, SUNLIGHT_RADIUS_M)
+            out = A.sunlight_hours(lon, lat, day, buildings, step_min=step_min, radius_m=SUNLIGHT_RADIUS_M,
+                                   extra_limitations=(M6.FOOTPRINT_NOTE,))
+        else:
+            with reading() as cur:
+                buildings = _read(cur, _NEAR, {"lon": lon, "lat": lat, "r": SUNLIGHT_RADIUS_M})
+            inp = TWIN_INPUT
+            out = A.sunlight_hours(lon, lat, day, buildings, step_min=step_min, radius_m=SUNLIGHT_RADIUS_M)
+        return {**out, "input_source": inp, "surface": m6.surface_at(lon, lat)}
 
     @app.get("/v1/urban/separation", tags=["urban"], responses=responses,
              summary="M11: minimum distances between building footprints in a bbox — geometric, gated on positional RMSE")
     def urban_separation(p: Principal = Depends(authenticate), bbox: str = Query(..., max_length=120),
-                         max_distance_m: float = Query(20.0, gt=0, le=SEPARATION_MAX_DISTANCE_M)):
+                         max_distance_m: float = Query(20.0, gt=0, le=SEPARATION_MAX_DISTANCE_M), source: str = src_q):
         with reading() as cur:
             vals = check_bbox(cur, bbox)
-            buildings = _read(cur, _IN_BBOX, _bbox_params(vals))
-        return {"bbox": vals, **A.separation(buildings, max_distance_m=max_distance_m)}
+            if source == SOURCE_TWIN:
+                buildings = _read(cur, _IN_BBOX, _bbox_params(vals))
+        if source == SOURCE_M6:
+            buildings, inp = m6.in_bbox(vals)
+            return {"bbox": vals, "input_source": inp,
+                    **A.separation(buildings, max_distance_m=max_distance_m, extra_limitations=(M6.FOOTPRINT_NOTE,))}
+        return {"bbox": vals, "input_source": TWIN_INPUT, **A.separation(buildings, max_distance_m=max_distance_m)}
 
     @app.get("/v1/urban/setbacks", tags=["urban"], responses=responses,
              summary="M11: building-to-parcel-boundary distances — genuine authorised parcels only; never compliance")
-    def urban_setbacks(p: Principal = Depends(authenticate), bbox: str = Query(..., max_length=120)):
+    def urban_setbacks(p: Principal = Depends(authenticate), bbox: str = Query(..., max_length=120), source: str = src_q):
+        inp = TWIN_INPUT
         with reading() as cur:
             vals = check_bbox(cur, bbox)
             params = _bbox_params(vals)
             parcels = _read(cur, _IN_BBOX, params, kind="parcel", extra=_PARCEL_EXTRA)
-            buildings = _read(cur, _IN_BBOX, params) if parcels else []
-        return {"bbox": vals, "parcels": len(parcels), **A.parcel_distances(buildings, parcels)}
+            buildings = []
+            if parcels and source == SOURCE_TWIN:
+                buildings = _read(cur, _IN_BBOX, params)
+        if source == SOURCE_M6:
+            src = m6.source()
+            inp = {**src.provenance(), "parcels_from": "this twin database (registered public parcels)"}
+            if parcels:
+                buildings, inp = m6.in_bbox(vals)
+                inp = {**inp, "parcels_from": "this twin database (registered public parcels)"}
+        return {"bbox": vals, "parcels": len(parcels), "input_source": inp, **A.parcel_distances(buildings, parcels)}
 
     @app.get("/v1/urban/wards", tags=["urban"], responses=responses,
              summary="M11: indicators per admitted ward (county level only where only counties exist) — unavailable ≠ 0")
     def urban_wards(p: Principal = Depends(authenticate), county: Optional[str] = Query(None, max_length=20, pattern=r"^[A-Za-z0-9_.:-]+$"),
                     cursor: Optional[str] = Query(None, max_length=40, pattern=r"^[A-Za-z0-9_.:-]+$"),
-                    limit: int = Query(50, ge=1, le=200)):
+                    limit: int = Query(50, ge=1, le=200), source: str = src_q):
+        src = m6.source() if source == SOURCE_M6 else None
         with reading() as cur:
-            return ward_indicators(cur, county, cursor, limit)
+            body = ward_indicators(cur, county, cursor, limit)
+        if src is not None:
+            return {**candidate_coverage(body, src), "input_source": src.provenance()}
+        return {**body, "input_source": TWIN_INPUT}
 
     @app.get("/v1/urban/privacy", tags=["urban"], responses=responses,
              summary="M11: privacy / overlooking evidence gate of one building — data-blocked without field / BIM evidence")
-    def urban_privacy(p: Principal = Depends(authenticate), wsp_id: str = Query(..., max_length=60)):
-        if not K.WSP_ID_RE.fullmatch(wsp_id):
+    def urban_privacy(p: Principal = Depends(authenticate), wsp_id: Optional[str] = Query(None, max_length=60),
+                      candidate_id: Optional[str] = Query(None, max_length=100, pattern=CANDIDATE_ID_PATTERN),
+                      source: str = src_q):
+        if source == SOURCE_M6:
+            if not candidate_id or wsp_id:
+                raise ApiError(422, "invalid_input", "source=m6_candidates takes a candidate_id (never a wsp_id)")
+            src = m6.source()
+            return {**privacy_candidate(candidate_id), "input_source": src.provenance()}
+        if not wsp_id or not K.WSP_ID_RE.fullmatch(wsp_id):
             raise ApiError(422, "invalid_input", "wsp_id is not a permanent identifier (wsp:<kind>:<ULID>)")
         with reading() as cur:
-            return privacy(cur, wsp_id)
+            return {**privacy(cur, wsp_id), "input_source": TWIN_INPUT}
 
 
-__all__ = ["register", "status", "ward_indicators", "privacy", "M11_MAX_BUILDINGS"]
+__all__ = ["register", "status", "status_candidates", "ward_indicators", "candidate_coverage", "privacy",
+           "privacy_candidate", "M11_MAX_BUILDINGS"]

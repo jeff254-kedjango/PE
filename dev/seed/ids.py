@@ -10,14 +10,21 @@ performing a named operation — fills an EMPTY primary key with ``entity_id(op_
 ``table`` inserted by operation ``op_key``. The service code is unchanged and still decides what it inserts.
 
 Contact details. E-mail addresses are under the reserved ``example.invalid`` domain (RFC 2606/6761: never
-deliverable). Telephone numbers come ONLY from the project's existing synthetic-number convention — the block its own
-test fixtures generate from: ``+254700000xxx`` / ``+254700001xxx`` / ``+254700002xxx``
-(weespas/tests/postgres/legacy_fixture.py; ``+2547000000NN`` throughout weespas/tests), i.e. ``+254700000000`` –
-``+254700002999``: 3 000 numbers. Weespas requires a unique telephone per account (``users.phone`` NOT NULL UNIQUE;
-sign-up is phone-verified), so the convention caps the number of synthetic ACCOUNTS at 3 000 — beyond it accounts are
-reported BLOCKED (telephone capacity) and no real-looking number is ever invented. A number already held by an
-existing account is a collision: that synthetic account is blocked and the existing one is never touched. Nothing is
-ever sent to any number (safety.py provider tripwire).
+deliverable). Telephone numbers come from a DEVELOPMENT-ONLY allocator in National Destination Code 199 of the
+Kenyan numbering plan: Communications Authority of Kenya, "Telecommunication Numbering Plan for Kenya" (May 2025,
+CA/SRM/NNP/MAY/2025), NDC 199 — non-geographic mobile, national significant number of exactly 9 digits (min 9 /
+max 9), "Shared resource for internal use for purposes network testing, experimentations"
+(https://ca.go.ke/sites/default/files/CA/Numbering%20Plan/Telecommunication%20Numbering%20Plan%20for%20Kenya%20May%202025.pdf).
+So every synthetic number is ``+254 199 XXX XXX`` (1 000 000 numbers), and none is a subscriber's: the plan reserves
+the block for testing. (The former convention ``+254700000xxx`` sat in an OPERATOR-ASSIGNED block — real numbers —
+and capped the seed at 3 000 accounts.) Allocation is deterministic by role and ordinal, in fixed disjoint role
+blocks (``PHONE_BLOCKS``): owner #i → +254 199 0ii iii, and so on — two accounts never share a number by
+construction, and the same account always gets the same number. A number already held by an existing account is a
+COLLISION: that synthetic account is blocked and the existing one is never touched. Nothing is ever sent to any
+number (safety.py provider tripwire); the seeder never calls an OTP / SMS / WhatsApp / voice path.
+
+Weespas accepts these numbers unchanged (schemas/auth.py ``normalize_phone``: 12 digits starting 254 → '+254…'; the
+sign-in form's ``isKenyanMobileLocal`` accepts 9 digits starting 1 or 7). No validation was changed for them.
 
 Labels. Every human-readable synthetic value says so: names end in ``(demo)``, businesses / shops / listings carry
 "PE demo seed — synthetic development data" in their description and a ``PE-DEMO-`` registration reference.
@@ -32,8 +39,13 @@ from PE.dev.seed import NAMESPACE_VERSION
 DEMO_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://pe.invalid/" + NAMESPACE_VERSION)
 
 EMAIL_DOMAIN = "example.invalid"
-PHONE_BASE = 700_000_000          # +254 700 000 000
-PHONE_CAPACITY = 3_000            # … +254 700 002 999 (the convention of weespas/tests)
+PHONE_COUNTRY = "+254"
+PHONE_NDC = "199"                 # CA Kenya numbering plan (May 2025): NDC 199, NSN 9 digits, internal testing resource
+PHONE_SUBSCRIBER_DIGITS = 6       # 9-digit NSN = "199" + 6 digits → 1 000 000 numbers
+# role → (first subscriber number, capacity): disjoint blocks inside NDC 199, sized well above the default profile
+PHONE_BLOCKS = {"owner": (0, 50_000), "manager": (50_000, 150_000), "staff": (200_000, 300_000),
+                "customer": (500_000, 500_000)}
+PHONE_ALLOCATOR = "ndc199-role-block/v1"
 SYNTHETIC_LABEL = "PE demo seed — synthetic development data"
 REGISTRATION_PREFIX = "PE-DEMO-"
 
@@ -91,18 +103,35 @@ def email(role: str, i: int) -> str:
     return f"pe-demo.{role}.{i:05d}@{EMAIL_DOMAIN}"
 
 
-def phone(ordinal: int) -> str:
-    """``ordinal``: the account's position over every role (config.Targets.account_ordinal)."""
-    if not 0 <= ordinal < PHONE_CAPACITY:
-        raise ValueError(f"the synthetic telephone convention holds {PHONE_CAPACITY} numbers")
-    return f"+254{PHONE_BASE + ordinal:09d}"
+def phone(role: str, i: int) -> str:
+    """The synthetic telephone number of account ``role`` #i: ``+254 199`` + the role block's base + i (6 digits)."""
+    if role not in PHONE_BLOCKS:
+        raise ValueError(f"unknown role {role!r}")
+    base, cap = PHONE_BLOCKS[role]
+    if not isinstance(i, int) or not 0 <= i < cap:
+        raise ValueError(f"the NDC 199 block of role {role} holds {cap} numbers (index {i!r})")
+    return f"{PHONE_COUNTRY}{PHONE_NDC}{base + i:0{PHONE_SUBSCRIBER_DIGITS}d}"
+
+
+def phone_capacity(role: str) -> int:
+    return PHONE_BLOCKS[role][1]
 
 
 def is_synthetic_phone(value: str) -> bool:
-    if not isinstance(value, str) or not value.startswith("+254") or len(value) != 13 or not value[4:].isdigit():
-        return False
-    n = int(value[4:])
-    return PHONE_BASE <= n < PHONE_BASE + PHONE_CAPACITY
+    """True for a number of the development NDC 199 range (+254 199 XXX XXX)."""
+    return (isinstance(value, str) and len(value) == 13 and value.startswith(PHONE_COUNTRY + PHONE_NDC)
+            and value[4:].isdigit())
+
+
+def phone_owner(value: str):
+    """(role, i) a synthetic number was allocated to, or None."""
+    if not is_synthetic_phone(value):
+        return None
+    n = int(value[7:])
+    for role, (base, cap) in PHONE_BLOCKS.items():
+        if base <= n < base + cap:
+            return role, n - base
+    return None
 
 
 # ----------------------------- businesses / shops -----------------------------
@@ -228,4 +257,49 @@ def listing(shop_category: str, b: int, s: int, n: int) -> dict:
         "price_cents": int(price),
         "stock_qty": 50 + (k >> 40) % 450,
         "low_stock_threshold": 5,
+        "variants": _variants(cat, k, int(price)),
     }
+
+
+# Variants: a share of the items of the categories where a size / colour / capacity choice is natural.
+_VARIANT_SETS = {
+    "clothing": ("size", ("S", "M", "L", "XL")), "footwear": ("size", ("38", "40", "42", "44")),
+    "beauty-care": ("size", ("100 ml", "250 ml", "500 ml")), "electronics-phones": ("colour", ("Black", "White", "Blue")),
+    "home-furniture": ("colour", ("Red", "Green", "Grey")), "beverages": ("pack", ("Single", "6-pack", "12-pack")),
+}
+
+
+def _variants(cat: str, k: int, price: int) -> list:
+    spec = _VARIANT_SETS.get(cat)
+    if spec is None or (k >> 48) % 5 >= 2:                # ~40 % of the items of those categories
+        return []
+    attr, values = spec
+    n = 2 + (k >> 52) % (len(values) - 1)
+    out = []
+    for j, v in enumerate(values[:n]):
+        p = max(100, price + j * max(50, price // 10))
+        out.append({"name": v, "attributes": {attr: v}, "sku": f"PE-DEMO-{k % 100000:05d}-{j}",
+                    "price_cents": int(p - p % 50), "stock_qty": 20 + (k >> (8 + 4 * j)) % 80})
+    return out
+
+
+def weekly_hours(shop_category: str, g: int) -> list:
+    """Opening hours of shop g (Africa/Nairobi local time): weekdays, Saturday, and Sunday for some shops."""
+    k = _h("hours", g)
+    opens = ("07:00", "08:00", "08:30", "09:00")[k % 4]
+    closes = ("18:00", "19:00", "20:00", "21:00")[(k >> 4) % 4]
+    if shop_category == "restaurant":
+        opens, closes = "10:00", ("22:00", "23:00")[(k >> 8) % 2]
+    out = [{"weekday": d, "opens": opens, "closes": closes} for d in range(5)]
+    out.append({"weekday": 5, "opens": "09:00", "closes": ("14:00", "17:00")[(k >> 12) % 2]})
+    if (k >> 16) % 3 == 0:
+        out.append({"weekday": 6, "opens": "10:00", "closes": "16:00"})
+    return out
+
+
+def offer_for(g: int, listings_of_shop: int):
+    """A listing-scoped percentage offer for ~1 shop in 4: (item n, percent off, days) or None."""
+    k = _h("offer", g)
+    if k % 4 or not listings_of_shop:
+        return None
+    return (k >> 8) % listings_of_shop, 5 + (k >> 16) % 4 * 5, 30

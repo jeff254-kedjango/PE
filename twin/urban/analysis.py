@@ -76,6 +76,9 @@ class Prepared:
     def quality(self, terrain_q: str) -> str:
         return Q.worst(self.id_q, self.h_q, terrain_q)
 
+    def by_input(self, terrain_q: str, solar_q: Optional[str] = None) -> dict:
+        return Q.quality_by_input(identity=self.id_q, height=self.h_q, terrain=terrain_q, solar=solar_q)
+
     def reasons(self, terrain_reasons: list) -> list:
         return self.id_reasons + self.h_reasons + terrain_reasons
 
@@ -98,23 +101,53 @@ def _sun_unit(sun: S.SunPosition) -> tuple:
 
 
 # ---- shadows at an instant -----------------------------------------------------------------------------------------
-def shadows(buildings: list, when: dt.datetime, *, terrain_kind: str = Q.TERRAIN_AVAILABLE) -> dict:
-    """Per building: the shadow vector at `when` and the parts of its drawn shadow outline (lon/lat rings), gated."""
+def _solar_q(when: dt.datetime, lat: float) -> tuple:
+    if S.within_stated_accuracy_domain(when, lat):
+        return Q.VERIFIED, []
+    return Q.INDICATIVE, [f"outside the solar algorithm's stated accuracy domain (years {S.VALID_YEARS[0]}–"
+                          f"{S.VALID_YEARS[1]}, |latitude| ≤ {S.VALID_ABS_LATITUDE:g}°)"]
+
+
+def collection_quality(qs: list, n_label: str = "buildings") -> tuple:
+    """Overall quality of a per-item collection WITHOUT a global block: the worst quality among the items that carry a
+    value; data_blocked only when no item has one. -> (quality, summary reasons)."""
+    valued = [q for q in qs if q not in Q.WITHHOLDS_VALUE]
+    blocked = len(qs) - len(valued)
+    reasons = []
+    if blocked:
+        reasons.append(f"{blocked} of {len(qs)} {n_label} have no value for their OWN missing input (per item, see each "
+                       f"item's reasons); the other {n_label} are not affected")
+    return (Q.worst(*valued) if valued else Q.DATA_BLOCKED), reasons
+
+
+def shadows(buildings: list, when: dt.datetime, *, terrain_kind: str = Q.TERRAIN_AVAILABLE,
+            extra_limitations: tuple = ()) -> dict:
+    """Per building: the shadow vector at `when` and the parts of its drawn shadow outline (lon/lat rings), gated per
+    building on ITS height (and identity, terrain). A building without a usable height is data_blocked on its own; it
+    never blocks another building's shadow or the collection."""
     t_q, t_reasons = Q.terrain_gate(terrain_kind)
+    lims = tuple(COMMON_LIMITATIONS) + tuple(extra_limitations)
     if not buildings:
         return {"features": [], "sun": None, **Q.envelope(
             Q.DATA_BLOCKED, ["no building footprint in this area to cast a shadow from"],
-            method=Q.method(SHADOW_METHOD), limitations=COMMON_LIMITATIONS, terrain=Q.TERRAIN_NOTES[terrain_kind])}
+            method=Q.method(SHADOW_METHOD), limitations=lims, terrain=Q.TERRAIN_NOTES[terrain_kind])}
     frame = _frame_for(buildings)
     sun = S.sun_position(when, frame.lat0, frame.lon0)
+    s_q, s_reasons = _solar_q(when, frame.lat0)
     u = _sun_unit(sun)
     e = sun.apparent_elevation_deg
-    feats, qs, all_reasons = [], [], []
+    feats, qs, all_reasons, by_height = [], [], [], {}
     for b in buildings:
         p = Prepared(b, frame, terrain_kind)
-        q, reasons = p.quality(t_q), p.reasons(t_reasons)
+        q, reasons = Q.worst(p.quality(t_q), s_q), p.reasons(t_reasons) + s_reasons
         f = {"id": p.id, "lod": Q.lod_statement(b.get("height")), "shadow_length_m": None, "shadow_azimuth_deg": None,
              "shadow_parts": None}
+        if b.get("id_kind"):
+            f["id_kind"] = b["id_kind"]
+        if b.get("surface"):
+            f["surface"] = b["surface"]
+        if b.get("height_note"):
+            f["height_note"] = b["height_note"]
         if e <= MIN_SUN_ELEVATION_DEG:
             q = Q.worst(q, Q.DATA_BLOCKED) if e <= 0 else q
             reasons = reasons + (["sun below the horizon: no direct-sun shadow"] if e <= 0 else
@@ -133,15 +166,17 @@ def shadows(buildings: list, when: dt.datetime, *, terrain_kind: str = Q.TERRAIN
             if any(len(poly) > 1 for poly in p.polys):
                 reasons = reasons + ["the drawn outline fills courtyards (holes); point analysis treats them exactly"]
         f.update(Q.envelope(q, reasons, inputs=[Q.building_input(b, role="caster")], method=Q.method(SHADOW_METHOD),
-                            limitations=COMMON_LIMITATIONS))
+                            limitations=lims, quality_by_input=p.by_input(t_q, s_q)))
         feats.append(f)
         qs.append(q)
+        by_height[p.h_q] = by_height.get(p.h_q, 0) + 1
         all_reasons += reasons
-    overall = Q.worst(*qs)
+    overall, summary = collection_quality(qs)
     return {"at": when.astimezone(dt.timezone.utc).isoformat(), "sun": _sun_dict(sun), "features": feats,
             "counts": {q: qs.count(q) for q in Q.QUALITIES},
-            **Q.envelope(overall, all_reasons, method=Q.method(SHADOW_METHOD, reference=S.ALGORITHM_REF),
-                         limitations=COMMON_LIMITATIONS, terrain=Q.TERRAIN_NOTES[terrain_kind],
+            "height_quality_counts": {q: by_height.get(q, 0) for q in Q.QUALITIES},
+            **Q.envelope(overall, summary + all_reasons, method=Q.method(SHADOW_METHOD, reference=S.ALGORITHM_REF),
+                         limitations=lims, terrain=Q.TERRAIN_NOTES[terrain_kind],
                          frame_origin={"lon": frame.lon0, "lat": frame.lat0})}
 
 
@@ -171,15 +206,40 @@ def shadowed_by(point: tuple, z_point: float, casters: list, sun: S.SunPosition)
     return None
 
 
+def could_obstruct(point: tuple, z_point: float, unknown: list, sun: S.SunPosition) -> Optional[str]:
+    """The id of a building WITHOUT a usable height whose footprint the ray from the point towards the sun crosses
+    within the plausible reach (MAX_PLAUSIBLE_HEIGHT_M / tan e): such a building could block the sun at that instant."""
+    e = sun.apparent_elevation_deg
+    if e <= 0:
+        return None
+    tan_e = math.tan(math.radians(e))
+    reach = (Q.MAX_PLAUSIBLE_HEIGHT_M - min(z_point, 0.0)) / tan_e
+    u = _sun_unit(sun)
+    for c in unknown:
+        for poly, (x0, y0, x1, y1) in zip(c.polys, c.bboxes):
+            if x0 - reach > point[0] or x1 + reach < point[0] or y0 - reach > point[1] or y1 + reach < point[1]:
+                continue
+            t = G.ray_entry_distance(point, u, poly)
+            if t is not None and t > 0 and t <= reach:
+                return c.id
+    return None
+
+
 def sunlight_hours(lon: float, lat: float, day: dt.date, buildings: list, *, step_min: int = 10,
                    terrain_kind: str = Q.TERRAIN_AVAILABLE, radius_m: float = 250.0, ground_z: Optional[float] = None,
-                   empty_means_open: bool = False) -> dict:
+                   empty_means_open: bool = False, extra_limitations: tuple = ()) -> dict:
     """Direct-sun hours at a ground point over one day (geometric, cloudless), sampled every `step_min` minutes over the
     24 h of the local solar day (UTC midnight shifted by −lon/15 h).
 
     No building within the radius gives NO value (data_blocked) unless `empty_means_open` — the caller's statement that
     the scene is complete (an isolated test scene, or an area whose building inventory coverage is validated): the
-    absence of registered buildings is not the absence of buildings."""
+    absence of registered buildings is not the absence of buildings.
+
+    Buildings without a usable height (contract.UNKNOWN_HEIGHT_RULE): at each sun-up instant the point is SHADED if a
+    building with a height blocks the ray; otherwise UNDETERMINED if the ray crosses the footprint of a building without
+    a height (it could be of any height); otherwise LIT. Any undetermined instant withholds the point's value
+    (data_blocked, with the bounds the unknown heights leave); with none, the value is computed from the buildings
+    with heights and the height-less buildings do not affect its quality (they provably cannot change it)."""
     t_q, t_reasons = Q.terrain_gate(terrain_kind)
     frame = G.LocalFrame(lon, lat)
     p_xy = (0.0, 0.0)
@@ -188,15 +248,16 @@ def sunlight_hours(lon: float, lat: float, day: dt.date, buildings: list, *, ste
     start = dt.datetime(day.year, day.month, day.day, tzinfo=dt.timezone.utc) - dt.timedelta(hours=lon / 15.0)
     samples = int(round(24 * 60 / step_min))
     z = float(ground_z) if (terrain_kind == Q.TERRAIN_DTM and ground_z is not None) else 0.0
-    method = Q.method(SHADOW_METHOD, step_min=step_min, radius_m=radius_m, sampling="midpoint of each step")
-    lims = list(COMMON_LIMITATIONS) + [f"casters beyond {radius_m:g} m of the point are not modelled"]
-    up = 0
-    for k in range(samples):
-        if S.sun_position(start + dt.timedelta(minutes=(k + 0.5) * step_min), lat, lon).apparent_elevation_deg > 0:
-            up += 1
+    method = Q.method(SHADOW_METHOD, step_min=step_min, radius_m=radius_m, sampling="midpoint of each step",
+                      unknown_height_rule=Q.UNKNOWN_HEIGHT_RULE)
+    lims = list(COMMON_LIMITATIONS) + [f"casters beyond {radius_m:g} m of the point are not modelled"] + list(extra_limitations)
+    s_q, s_reasons = _solar_q(start + dt.timedelta(hours=12), lat)
+    suns = [S.sun_position(start + dt.timedelta(minutes=(k + 0.5) * step_min), lat, lon) for k in range(samples)]
+    up = sum(1 for sun in suns if sun.apparent_elevation_deg > 0)
+    unknown = [p for p in prepared if not p.h_usable]
     base = {"point": {"lon": lon, "lat": lat}, "date": day.isoformat(),
             "sun_above_horizon_hours": round(up * step_min / 60.0, 3), "direct_sun_hours": None,
-            "buildings_considered": len(prepared)}
+            "buildings_considered": len(prepared), "buildings_without_usable_height": len(unknown)}
     if inside:
         return {**base, **Q.envelope(Q.DATA_BLOCKED, [f"the point lies inside building footprint {inside[0].id}: "
                                                       "no ground-level sunlight is defined there"],
@@ -206,28 +267,74 @@ def sunlight_hours(lon: float, lat: float, day: dt.date, buildings: list, *, ste
             f"no building footprint is held within {radius_m:g} m: the absence of registered buildings is not the absence "
             "of buildings (building inventory completeness not validated), so no direct-sun value is given"],
             method=method, limitations=lims, terrain=Q.TERRAIN_NOTES[terrain_kind])}
-    blocked = [p for p in prepared if not p.h_usable]
-    inputs = [Q.building_input(p.b, role="potential caster") for p in prepared]
-    if blocked:
-        return {**base, "buildings_without_usable_height": len(blocked), **Q.envelope(
-            Q.DATA_BLOCKED, [f"{len(blocked)} of {len(prepared)} buildings within {radius_m:g} m have no usable height "
-                             "assertion: their shadows cannot be modelled, so no direct-sun value is given (the "
-                             "astronomical sun-above-horizon hours are given instead)"],
-            inputs=inputs, method=method, limitations=lims, terrain=Q.TERRAIN_NOTES[terrain_kind])}
     casters = _casters(prepared)
-    lit = 0
-    for k in range(samples):
-        sun = S.sun_position(start + dt.timedelta(minutes=(k + 0.5) * step_min), lat, lon)
-        if sun.apparent_elevation_deg > 0 and shadowed_by(p_xy, z, casters, sun) is None:
+    lit = undetermined = 0
+    obstructing: dict = {}
+    for sun in suns:
+        if sun.apparent_elevation_deg <= 0 or shadowed_by(p_xy, z, casters, sun) is not None:
+            continue
+        who = could_obstruct(p_xy, z, unknown, sun) if unknown else None
+        if who is None:
             lit += 1
-    q = Q.worst(t_q, *[p.quality(t_q) for p in prepared]) if prepared else t_q
-    reasons = t_reasons + [r for p in prepared for r in p.reasons([])]
-    return {**base, "direct_sun_hours": round(lit * step_min / 60.0, 3),
-            **Q.envelope(q, reasons, inputs=inputs, method=method, limitations=lims, terrain=Q.TERRAIN_NOTES[terrain_kind])}
+        else:
+            undetermined += 1
+            obstructing[who] = obstructing.get(who, 0) + 1
+    inputs = [Q.building_input(p.b, role="caster" if p.h_usable else "footprint without usable height")
+              for p in prepared]
+    id_q = Q.worst(*[p.id_q for p in prepared]) if prepared else None
+    h_q = Q.worst(*[p.h_q for p in casters]) if casters else None
+    check = {"rule": Q.UNKNOWN_HEIGHT_RULE, "sun_up_samples": up, "undetermined_samples": undetermined,
+             "buildings_without_usable_height": len(unknown),
+             "could_obstruct": [{"id": k, "samples": v} for k, v in sorted(obstructing.items())][:20],
+             "could_obstruct_count": len(obstructing)}
+    if undetermined:
+        reasons = [f"{undetermined} of {up} sun-up instants: the ray towards the sun crosses the footprint of "
+                   f"{len(obstructing)} building(s) without a usable height, which could be of any height — the point's "
+                   "direct-sun value is withheld (only this point; the bounds are given)"]
+        return {**base, "obstruction_check": check,
+                "direct_sun_hours_bounds": {"min": round(lit * step_min / 60.0, 3),
+                                            "max": round((lit + undetermined) * step_min / 60.0, 3),
+                                            "basis": "min: every undetermined instant shaded; max: every undetermined "
+                                                     "instant lit — among the modelled footprints only"},
+                **Q.envelope(Q.DATA_BLOCKED, reasons, inputs=inputs, method=method, limitations=lims,
+                             terrain=Q.TERRAIN_NOTES[terrain_kind],
+                             quality_by_input=Q.quality_by_input(identity=id_q, height=Q.DATA_BLOCKED, terrain=t_q,
+                                                                 solar=s_q))}
+    q = Q.worst(t_q, s_q, *[x for x in (id_q, h_q) if x])
+    reasons = t_reasons + s_reasons + [r for p in prepared for r in p.id_reasons] + [r for p in casters for r in p.h_reasons]
+    if unknown:
+        reasons.append(f"{len(unknown)} building(s) without a usable height lie within {radius_m:g} m, but no sun ray "
+                       "from this point crosses their footprints on this day: they cannot change the value")
+    return {**base, "direct_sun_hours": round(lit * step_min / 60.0, 3), "obstruction_check": check,
+            **Q.envelope(q, reasons, inputs=inputs, method=method, limitations=lims, terrain=Q.TERRAIN_NOTES[terrain_kind],
+                         quality_by_input=Q.quality_by_input(identity=id_q, height=h_q, terrain=t_q, solar=s_q))}
 
 
 # ---- separation ----------------------------------------------------------------------------------------------------
-def separation(buildings: list, *, max_distance_m: float = 30.0, max_pairs: int = 2000) -> dict:
+def _near_pairs(boxes: list, d: float):
+    """Index pairs (i < j) whose bboxes (each a list of part bboxes) come within `d`: a uniform grid, not n²."""
+    cell = max(d * 2.0, 25.0)
+    grid: dict = {}
+    for i, bbs in enumerate(boxes):
+        x0, y0 = min(b[0] for b in bbs), min(b[1] for b in bbs)
+        x1, y1 = max(b[2] for b in bbs), max(b[3] for b in bbs)
+        for gx in range(int(math.floor((x0 - d) / cell)), int(math.floor((x1 + d) / cell)) + 1):
+            for gy in range(int(math.floor((y0 - d) / cell)), int(math.floor((y1 + d) / cell)) + 1):
+                grid.setdefault((gx, gy), []).append(i)
+    seen = set()
+    for members in grid.values():
+        for a in range(len(members)):
+            for b in range(a + 1, len(members)):
+                i, j = members[a], members[b]
+                key = (i, j) if i < j else (j, i)
+                if key in seen:
+                    continue
+                seen.add(key)
+                yield key
+
+
+def separation(buildings: list, *, max_distance_m: float = 30.0, max_pairs: int = 2000,
+               extra_limitations: tuple = ()) -> dict:
     """Minimum distance between every pair of footprints closer than `max_distance_m` and each building's nearest
     neighbour (within the set). Reported to the resolution its positional accuracy supports."""
     if len(buildings) < 2:
@@ -244,23 +351,22 @@ def separation(buildings: list, *, max_distance_m: float = 30.0, max_pairs: int 
         prep.append((b, polys, [G.bbox(p) for p in polys], pq, preasons, res, iq, ireasons))
     pairs, truncated = [], False
     nearest: dict = {}
-    for i in range(len(prep)):
+    for i, j in sorted(_near_pairs([p[2] for p in prep], max_distance_m)):
         pi, bbi = prep[i][1], prep[i][2]
-        for j in range(i + 1, len(prep)):
-            pj, bbj = prep[j][1], prep[j][2]
-            if not any(a[0] - max_distance_m <= c[2] and c[0] - max_distance_m <= a[2] and a[1] - max_distance_m <= c[3]
-                       and c[1] - max_distance_m <= a[3] for a in bbi for c in bbj):
-                continue
-            d = min(G.polygon_distance(x, y) for x in pi for y in pj)
-            if d > max_distance_m:
-                continue
-            for a, other in ((i, j), (j, i)):
-                if a not in nearest or d < nearest[a][1]:
-                    nearest[a] = (other, d)
-            if len(pairs) >= max_pairs:
-                truncated = True
-                continue
-            pairs.append((i, j, d))
+        pj, bbj = prep[j][1], prep[j][2]
+        if not any(a[0] - max_distance_m <= c[2] and c[0] - max_distance_m <= a[2] and a[1] - max_distance_m <= c[3]
+                   and c[1] - max_distance_m <= a[3] for a in bbi for c in bbj):
+            continue
+        d = min(G.polygon_distance(x, y) for x in pi for y in pj)
+        if d > max_distance_m:
+            continue
+        for a, other in ((i, j), (j, i)):
+            if a not in nearest or d < nearest[a][1]:
+                nearest[a] = (other, d)
+        if len(pairs) >= max_pairs:
+            truncated = True
+            continue
+        pairs.append((i, j, d))
     out_pairs, qs, all_reasons = [], [], []
     for i, j, d in pairs:
         out = _pair(prep[i], prep[j], d)
@@ -269,7 +375,9 @@ def separation(buildings: list, *, max_distance_m: float = 30.0, max_pairs: int 
         all_reasons += out["quality_reasons"]
     out_nearest = [{"id": prep[a][0]["id"], "nearest_id": prep[o][0]["id"],
                     "distance_m": Q.report_distance(d, max(prep[a][5], prep[o][5])),
-                    "quality": Q.worst(prep[a][3], prep[o][3], prep[a][6], prep[o][6])}
+                    "quality": Q.worst(prep[a][3], prep[o][3], prep[a][6], prep[o][6]),
+                    "quality_by_input": Q.quality_by_input(identity=Q.worst(prep[a][6], prep[o][6]),
+                                                           positional=Q.worst(prep[a][3], prep[o][3]))}
                    for a, (o, d) in sorted(nearest.items())]
     if not out_pairs:
         overall, all_reasons = Q.VERIFIED if all(p[3] == Q.VERIFIED and p[6] == Q.VERIFIED for p in prep) else Q.worst(
@@ -282,7 +390,7 @@ def separation(buildings: list, *, max_distance_m: float = 30.0, max_pairs: int 
             "counts": {q: qs.count(q) for q in Q.QUALITIES},
             **Q.envelope(overall, all_reasons, method=Q.method(SEPARATION_METHOD), limitations=[
                 G.FRAME_NOTE, "footprint outlines as delivered by their source (roof-print vs wall-line not known)",
-                "pairs and nearest neighbours only among the footprints in the requested area"])}
+                "pairs and nearest neighbours only among the footprints in the requested area", *extra_limitations])}
 
 
 def _pair(a, b, d: float) -> dict:
@@ -297,7 +405,8 @@ def _pair(a, b, d: float) -> dict:
             "uncertainty_m": None if unc is None else round(unc, 2), "touching_or_overlapping": d == 0.0,
             **Q.envelope(q, pra + prb + ira + irb, inputs=[Q.building_input(ba, role="footprint"),
                                                           Q.building_input(bb, role="footprint")],
-                         method=Q.method(SEPARATION_METHOD), limitations=[G.FRAME_NOTE])}
+                         method=Q.method(SEPARATION_METHOD), limitations=[G.FRAME_NOTE],
+                         quality_by_input=Q.quality_by_input(identity=Q.worst(iqa, iqb), positional=Q.worst(pqa, pqb)))}
 
 
 # ---- building ↔ parcel boundary ------------------------------------------------------------------------------------
@@ -331,7 +440,9 @@ def parcel_distances(buildings: list, parcels: list) -> dict:
         out.append({"building": b["id"], "parcel": p["id"], "distance_to_parcel_boundary_m": Q.report_distance(d, res),
                     "resolution_m": res, **Q.envelope(q, r, inputs=[Q.building_input(b, role="footprint"),
                                                                     Q.building_input(p, role="parcel")],
-                                                      method=Q.method(SEPARATION_METHOD), limitations=[Q.LEGAL_NOTE])})
+                                                      method=Q.method(SEPARATION_METHOD), limitations=[Q.LEGAL_NOTE],
+                                                      quality_by_input=Q.quality_by_input(
+                                                          identity=iq, parcel=jq, positional=Q.worst(bq, pq)))})
         qs.append(q)
         reasons += r
     if not out:

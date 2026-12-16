@@ -276,7 +276,10 @@ PRIVATE_ZERO = {t: 0 for t in ("businesses", "business_identity_events", "shop_b
                                "shop_receipts", "receipt_outbox", "receipt_delivery_attempts",
                                "receipt_statutory_references",
                                # 2026-12-15: the Project-Owner decisions — readable by commerce_app, NONE recorded
-                               "owner_decisions")}
+                               "owner_decisions",
+                               # 2026-12-16: the development-data contract — readable by commerce_app, NONE written
+                               # outside a disposable seeded database (dev/seed/tests)
+                               "synthetic_provenance", "dev_shop_placements", "dev_simulated_sales")}
 NO_CONTEXT = {**PUBLIC, **PRIVATE_ZERO, "boost_grants": 1, "shop_sponsored_cap_overrides": 1}
 EXPECTED = {
     None: NO_CONTEXT,

@@ -101,6 +101,12 @@ class Settings(BaseSettings):
     # long query, so neither cuts a slow query short (measured: dev/bench/RESULTS.md).
     db_connect_timeout_s: float = 2.0
     db_tcp_user_timeout_ms: int = 5000
+    # PostgreSQL JIT for this service's connections (2026-12-16). Row-level-security subplans inflate the planner's
+    # cost estimates past jit_above_cost, so with the PG default (jit=on) even a query whose plan is a constant-false
+    # one-time filter paid 5–11 s of JIT compilation (measured during the development-seed volume run: 10 481 ms vs
+    # 38 ms with jit off). Commerce's queries are short OLTP reads/writes; JIT never pays off for them. False = every
+    # pooled connection runs with `jit = off` (libpq options); True = the server's setting.
+    db_jit: bool = False
     # Admission control (core/admission.py): at most this many requests in the application per
     # worker; one that cannot start within the wait is answered 503 + Retry-After at once instead
     # of queueing past every client's timeout (congestion collapse — dev/bench/RESULTS.md). 0 = off.

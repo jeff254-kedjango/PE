@@ -1,10 +1,9 @@
 """The population layout: who owns, manages, staffs and buys where — computed per index, never materialised.
 
 Layout (every function is O(1) or O(shops) and deterministic)
-    accounts      role r, index i < planned(r). Telephone sub-block per role, fixed (ids.py: the project's 3 000-number
-                  convention, split in the proportions of the default profile 1 : 5 : 10 : 20):
-                  owner [0, 83) · manager [83, 500) · staff [500, 1 333) · customer [1 333, 3 000). Requests beyond
-                  a role's sub-block are BLOCKED (telephone capacity), never given an invented number.
+    accounts      role r, index i < planned(r). Telephone: the role's block of the development NDC 199 allocator
+                  (ids.py PHONE_BLOCKS: owner 50 000 · manager 150 000 · staff 300 000 · customer 500 000 numbers).
+                  Requests beyond a role's block are BLOCKED (telephone capacity), never given an invented number.
     businesses    business b is registered by owner b (one business per owner), b < min(businesses, owners planned)
     shops         spread evenly over the businesses (business b holds base+1 shops when b < remainder); shop g ↔ (b, s)
     managers      manager m → shop g = m (one Manager in force per scope — the OD-30 safe minimum); m in
@@ -12,11 +11,18 @@ Layout (every function is O(1) or O(shops) and deterministic)
     staff         staff t → one of the shops that HAS a Manager (t mod shop-managers), invited by that Manager — a
                   Manager manages the Staff of its own scope (OD-30); duty profile = the approved profiles in turn
                   (OD-29). Without any shop Manager: invited by the Owner
-    listings      listing l → shop g = l mod shops, its n = l div shops-th item
-    orders        order o → customer o mod customers; a shop of the customer's county (else any); an item of it
-    sales         the first `sales` orders, each at most once
+    listings      listing l → shop g = l mod shops, its n = l div shops-th item (ids.listing: category, price, stock,
+                  variants for some items, an offer for some shops)
+    orders        order o → customer o mod customers; a shop of the customer's county (else any); 1–3 distinct
+                  items of it (a variant where the item has variants), quantity 1–3 each; a TARGET fulfilment state
+                  (order_state: placed 15 % · accepted 10 % · prepared 10 % · ready 10 % · collected 50 % ·
+                  cancelled 5 %) reached through the real fulfilment API
+    sales         SIMULATED paid outcomes (dev_simulated_sales): the first `sales` orders whose target state is
+                  `collected`, each at most once — never a payment, receipt or financial record
     counties      business b and customer c get a county by a weighted hash; a shop is in its business's county.
-                  A county is a PLAN LABEL (reported per county); nothing geographic is written to any record.
+                  With the M6 location source the weights are the counties' CANDIDATE INVENTORY COVERAGE (genuine M4
+                  candidates inside each genuine ADM1 county) and every shop gets a verified point in its county;
+                  without one a county is a plan label only.
 """
 from __future__ import annotations
 
@@ -30,24 +36,29 @@ from PE.dev.seed.config import (
     NOMINAL_COUNTY_WEIGHTS,
     Targets,
 )
+from PE.dev.seed.ids import phone_capacity
 
 # OD-29: the predefined, approved duty profiles (commerce/core/permissions.py DUTY_PROFILES — the commerce phase
 # asserts the two are identical before inviting anybody).
 DUTY_PROFILES = ("sales_assistant", "cashier", "stock_assistant", "catalogue_assistant", "customer_assistant",
                  "fulfilment_assistant")
-# Fixed telephone sub-blocks per role (offset, size) inside the 3 000-number convention.
-PHONE_BLOCKS = {"owner": (0, 83), "manager": (83, 417), "staff": (500, 833), "customer": (1333, 1667)}
-
-REASON_PHONE = ("telephone capacity: the project's synthetic-number convention (+254700000000–+254700002999, "
-                "weespas/tests) gives this role {cap} numbers; Weespas needs a unique telephone per account and "
-                "real-looking numbers are never invented")
+REASON_PHONE = ("telephone capacity: the development NDC 199 allocator (ids.py PHONE_BLOCKS) gives this role {cap} "
+                "numbers; Weespas needs a unique telephone per account and numbers outside NDC 199 are never used")
 REASON_NO_OWNER = "no owner account planned for this business (one business per owner)"
 REASON_NO_SCOPE = "no Manager scope left (one Manager in force per shop and per business — OD-30 safe minimum)"
-REASON_UNMAPPED = ("shop-location-unmapped: a listing needs its shop's point and no independently authorised location "
-                   "source exists (no admitted geography; coordinates are never invented) — shops stay unmapped")
+REASON_UNMAPPED = ("shop-location-unmapped: a listing needs its shop's point and no location source is configured "
+                   "(PE_DEMO_SEED_LOCATION_SOURCE=m6-tiles with a prepared placement plan; coordinates are never "
+                   "invented) — shops stay unmapped")
 REASON_NO_LISTINGS = "no published listing to order (listings were not created)"
 REASON_NO_CUSTOMERS = "no customer account planned"
 REASON_NO_ORDERS = "no order to pay"
+REASON_NO_REVIEWS = ("OD-38: a review is a genuine verified-purchase review of a SETTLED order; seeded orders are never "
+                     "settled or paid (a simulated sale changes no order), so no review is generated")
+# Target fulfilment state of order o (per mille thresholds) — reached through POST …/fulfilment, one legal step at a
+# time, by the shop's Manager; cancelled by the shop with a reason.
+ORDER_STATES = (("placed", 150), ("accepted", 250), ("prepared", 350), ("ready", 450), ("collected", 950),
+                ("cancelled", 1000))
+FULFILMENT_PATH = ("accepted", "prepared", "ready", "collected")
 
 
 def _h(*parts) -> int:
@@ -71,7 +82,7 @@ class Layout:
     def build(cls, targets: Targets, *, weights: dict | None = None, county_basis: str = "nominal",
               listings_possible: bool = False) -> Layout:
         w = dict(weights or NOMINAL_COUNTY_WEIGHTS)
-        accounts = {r: min(targets.account_count(r), PHONE_BLOCKS[r][1]) for _e, r in ACCOUNT_ROLES}
+        accounts = {r: min(targets.account_count(r), phone_capacity(r)) for _e, r in ACCOUNT_ROLES}
         b = min(targets.businesses, accounts["owner"])
         s = targets.shops if b else 0
         sm = min(accounts["manager"], s)
@@ -80,12 +91,6 @@ class Layout:
                    accounts=accounts, businesses=b, shops=s, shop_managers=sm, business_managers=bm)
 
     # ---- accounts ----
-    def phone_ordinal(self, role: str, i: int) -> int:
-        off, size = PHONE_BLOCKS[role]
-        if i >= size:
-            raise ValueError("beyond the role's telephone block")
-        return off + i
-
     def account_county(self, role: str, i: int) -> str:
         if role == "owner":
             return self.business_county(i) if i < self.businesses else self._weighted("owner", i)
@@ -170,8 +175,11 @@ class Layout:
             return 0
         return self.targets.orders
 
-    def sales_planned(self, authority_in_force: bool) -> int:
-        return min(self.targets.sales, self.orders_planned()) if authority_in_force else 0
+    def sales_planned(self, authority_in_force: bool = False) -> int:
+        """Simulated paid outcomes (dev_simulated_sales): bounded by the orders whose target state is collected.
+        (``authority_in_force`` is kept for the protected-workflow path of financial.py, which pays REAL shop orders
+        only under an Owner-approved financial authority.)"""
+        return sum(1 for _ in self.sale_orders(self.targets.sales)) if self.listings_possible else 0
 
     def county_shops(self) -> dict:
         """county → shop indices that hold at least one listing (O(shops) — at most a few thousand ints)."""
@@ -182,13 +190,44 @@ class Layout:
         return out
 
     def order_of(self, o: int, county_shops: dict) -> tuple[int, int, int, int]:
-        """(customer c, shop g, item n, quantity)."""
+        """(customer c, shop g, first item n, its quantity) — the first line of order o (order_lines: all of them)."""
+        c, g, lines = self.order_lines(o, county_shops)
+        return c, g, lines[0][0], lines[0][1]
+
+    def order_lines(self, o: int, county_shops: dict) -> tuple[int, int, list]:
+        """(customer c, shop g, [(item n, quantity), …]) — 1–3 DISTINCT items of the shop."""
         c = o % self.accounts["customer"]
         pool = county_shops.get(self.account_county("customer", c)) or [g for v in county_shops.values() for g in v]
         k = _h("order", o)
         g = pool[k % len(pool)]
-        n = (k >> 20) % self.listings_of_shop(g)
-        return c, g, n, 1 + (k >> 40) % 3
+        have = self.listings_of_shop(g)
+        want = min(have, 1 + (k >> 50) % 3)
+        first = (k >> 20) % have
+        lines = []
+        for j in range(want):
+            n = (first + j * (1 + (k >> 8) % max(have - 1, 1))) % have
+            if any(n == x for x, _q in lines):
+                n = next(x for x in range(have) if all(x != y for y, _q in lines))
+            lines.append((n, 1 + (k >> (40 + 3 * j)) % 3))
+        return c, g, lines
+
+    @staticmethod
+    def order_state(o: int) -> str:
+        x = _h("order-state", o) % 1000
+        for state, upto in ORDER_STATES:
+            if x < upto:
+                return state
+        return ORDER_STATES[-1][0]
+
+    def sale_orders(self, limit: int):
+        """The orders that get a SIMULATED paid outcome: the first ``limit`` whose target state is collected."""
+        n = 0
+        for o in range(self.orders_planned()):
+            if n >= limit:
+                return
+            if self.order_state(o) == "collected":
+                n += 1
+                yield o
 
     # ---- the plan table ----
     def table(self, *, authority_in_force: bool) -> dict:
@@ -207,7 +246,7 @@ class Layout:
                 add(entity, self.account_county(role, i), 1, 1)
             add(entity, "unassigned", req - planned, 0)
             if planned < req:
-                reasons[entity].append(REASON_PHONE.format(cap=PHONE_BLOCKS[role][1]))
+                reasons[entity].append(REASON_PHONE.format(cap=phone_capacity(role)))
         managers_scoped = self.shop_managers + self.business_managers
         if managers_scoped < self.accounts["manager"]:
             reasons["managers"].append(REASON_NO_SCOPE)
@@ -241,19 +280,21 @@ class Layout:
         add("orders", "unassigned", t.orders - no, 0)
         if no < t.orders:
             reasons["orders"].append(REASON_NO_LISTINGS if not nl else REASON_NO_CUSTOMERS)
-        ns = self.sales_planned(authority_in_force)
+        sale_list = list(self.sale_orders(self.targets.sales)) if no else []
+        ns = len(sale_list)
         add("sales", "unassigned", t.sales - ns, 0)
         if ns:
             cs = self.county_shops()
-            for o in range(ns):
+            for o in sale_list:
                 _c, g, _n, _q = self.order_of(o, cs)
                 add("sales", self.shop_county(g), 1, 1)
                 rows["sales"]["unassigned"]["requested"] -= 1
                 rows["sales"][self.shop_county(g)]["requested"] += 1
         if ns < t.sales:
             reasons["sales"].append(REASON_NO_ORDERS if not no else
-                                    "BLOCKED: no Owner-approved financial authority is in force "
-                                    "(commerce/core/financial_authority.current returned None)")
+                                    f"simulated sales are bounded by the orders whose target fulfilment state is "
+                                    f"collected ({ns}); a simulated sale is never recorded for an open or cancelled "
+                                    "order")
         return {"rows": rows, "reasons": {k: v for k, v in reasons.items() if v},
                 "managers": {"accounts": self.accounts["manager"], "shop_memberships": self.shop_managers,
                              "business_memberships": self.business_managers}}

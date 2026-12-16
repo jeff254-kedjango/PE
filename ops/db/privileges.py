@@ -426,11 +426,16 @@ COMMERCE = RoleModel(
                  "financial_records", "financial_delegations", "financial_delegation_revocations", "shop_receipts",
                  "receipt_outbox", "receipt_delivery_attempts", "receipt_statutory_references",
                  # 2026-12-15: the Project-Owner decisions the service enforces (commerce/models/owner_decisions.py)
-                 "owner_decisions"),
+                 "owner_decisions",
+                 # 2026-12-16: the development-data contract (commerce/models/development.py; dev/seed/) — rows exist
+                 # only in a database marked disposable, written by the seeder through the migration credential
+                 "synthetic_provenance", "dev_shop_placements", "dev_simulated_sales"),
     # Written by the migration credential only (building_references designate-reviewer / withdraw-reviewer): no
     # runtime or service role can designate a reviewer, itself included. owner_decisions (2026-12-15): the migration
     # credential presents the Project Owner's VERIFIED assertion — it records nothing on its own (owner_decisions_guard).
-    migration_only=("building_reviewer_designations", "owner_decisions"),
+    migration_only=("building_reviewer_designations", "owner_decisions",
+                    # 2026-12-16: the development-data contract — the runtime and purpose roles only read it
+                    "synthetic_provenance", "dev_shop_placements", "dev_simulated_sales"),
     # shops.location_revision (WP-C7 hardening; commerce/core/database.py POSTGRES_LOCATION_REVISION_DDL):
     # the database counts every change of a shop's point and refuses a lower value, for every writer.
     # A twin reference result is applied only to the revision it was exported for, so a database
@@ -516,6 +521,16 @@ COMMERCE = RoleModel(
         # stays bound to the request it stood for (scope, key, resource, fingerprint, status) — no writer re-points it.
         Guard("idempotency_keys", "trg_idempotency_keys_financial_guard", "idempotency_keys_financial_guard",
               ROW_BEFORE_UPDATE_TGTYPE),
+        # 2026-12-16 (commerce/core/rls_development.py DEVELOPMENT_GUARDS): the development-data tables are append-only
+        # for every role, and refuse every insert unless the database carries the disposable marker — no development
+        # row can be written in a production database, by any credential.
+        Guard("synthetic_provenance", "trg_synthetic_provenance_append_only", "commerce_append_only",
+              APPEND_ONLY_TGTYPE),
+        Guard("synthetic_provenance", "trg_synthetic_provenance_dev_guard", "commerce_dev_data_guard", 1 | 2 | 4),
+        Guard("dev_shop_placements", "trg_dev_shop_placements_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("dev_shop_placements", "trg_dev_shop_placements_dev_guard", "commerce_dev_data_guard", 1 | 2 | 4),
+        Guard("dev_simulated_sales", "trg_dev_simulated_sales_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
+        Guard("dev_simulated_sales", "trg_dev_simulated_sales_dev_guard", "commerce_dev_data_guard", 1 | 2 | 4),
     ),
     # PostGIS is not a trusted extension (superuser only); pg_trgm backs the search indexes.
     extensions=("postgis", "pg_trgm"),
@@ -540,6 +555,8 @@ COMMERCE_ROW_SECURITY = (
     "receipt_outbox", "receipt_delivery_attempts", "receipt_statutory_references",
     # 2026-12-15: the Project-Owner decisions (read by commerce_app; written by the migration credential only)
     "owner_decisions",
+    # 2026-12-16: the development-data contract (commerce/core/rls_development.py)
+    "synthetic_provenance", "dev_shop_placements", "dev_simulated_sales",
 )
 
 # The digital-twin spatial core (docs/insar-city-digital-twin/08-m2-spatial-foundation.md): its own

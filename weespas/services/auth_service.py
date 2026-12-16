@@ -248,9 +248,13 @@ def _is_access_token(token: str, payload: dict) -> bool:
 
 def create_commerce_token(
     user_id: str, role: str = "user", scopes: list[str] | None = None, name: str | None = None,
-    epoch: int = 0, sid: str | None = None,
+    epoch: int = 0, sid: str | None = None, ttl_seconds: int | None = None,
 ) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=settings.commerce_token_ttl_min)
+    # ttl_seconds: a SHORTER lifetime for a token minted for one server-side request (the Twin's discovery door,
+    # services/commerce_discovery_client.py); default: the session token's commerce_token_ttl_min
+    now = datetime.now(timezone.utc)
+    expire = now + (timedelta(seconds=int(ttl_seconds)) if ttl_seconds else
+                    timedelta(minutes=settings.commerce_token_ttl_min))
     payload = {
         "sub": user_id,
         "role": role,
@@ -259,6 +263,8 @@ def create_commerce_token(
         "ae": int(epoch),   # credential epoch — checked by the session authority on every use
         "exp": expire,
     }
+    if ttl_seconds:
+        payload["iat"] = now
     if sid:
         payload["sid"] = sid   # the originating device session (services/session_service.py)
     # The caller's display name, carried as a claim so commerce can SNAPSHOT it onto comments/

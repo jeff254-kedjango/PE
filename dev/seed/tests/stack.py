@@ -93,7 +93,11 @@ class Stack:
                    PE_DEMO_SEED_TWIN_DATABASE_URL=self.url("twin"),
                    PE_DEMO_SEED_PASSWORD=password, PE_DEMO_SEED_AUTHORITY_KEY=self.key_path,
                    PE_DEMO_SEED_AUTHORITY_KID=self.kid, PE_DEMO_SEED_STATE_DIR=state_dir,
-                   PE_DEMO_SEED_WEESPAS_PYTHON=python("weespas"), PE_DEMO_SEED_COMMERCE_PYTHON=python("commerce"))
+                   PE_DEMO_SEED_WEESPAS_PYTHON=python("weespas"), PE_DEMO_SEED_COMMERCE_PYTHON=python("commerce"),
+                   PE_DEMO_SEED_TWIN_PYTHON=python("twin"),
+                   PE_DEMO_SEED_COMMERCE_MIGRATION_DATABASE_URL=self.cluster.url(self.dbs["commerce"],
+                                                                                 "commerce_migrator"),
+                   PE_DEMO_SEED_COMMERCE_MIGRATION_SET_ROLE="commerce_owner")
         if allow:
             env["PE_DEMO_SEED_ALLOW"] = "1"
         if redis_url:
@@ -107,8 +111,26 @@ def _role_models():
     return P.WEESPAS, P.COMMERCE, P.TWIN
 
 
-def build_templates(cluster: Cluster, workdir: Path, tag: str = "tmpl") -> Stack:
-    """Provision + install the three schemas once (templates for clone())."""
+M3_BUNDLE = Path.home() / ".local/share/pe-evidence/m9-m10-s10b4fa9/m9-core/m3-bundle/ingest-bundle.json"
+M6_TILESET = Path.home() / ".local/share/pe-m6-tiles/m4run-315a9a014dfc261d-lod1-v4-ellipsoidal-s804e651c"
+
+
+def load_counties(cluster: Cluster, twin_db: str) -> dict:
+    """The genuine geoBoundaries ADM1 counties into a DISPOSABLE twin, with the established loader (ingest_m3)."""
+    if not M3_BUNDLE.is_file():
+        raise RuntimeError(f"the accepted M3 bundle is missing: {M3_BUNDLE}")
+    import time as _t
+    t0 = _t.monotonic()
+    _run([python("twin"), "-m", "PE.twin.ingest_m3", str(M3_BUNDLE)],
+         _env(TWIN_ENV="development",
+              TWIN_DATABASE_URL=cluster.url(twin_db, "twin_worker").replace("+psycopg2", "")), cwd=import_root(),
+         timeout=1800)
+    return {"seconds": round(_t.monotonic() - t0, 1)}
+
+
+def build_templates(cluster: Cluster, workdir: Path, tag: str = "tmpl", counties: bool = True) -> Stack:
+    """Provision + install the three schemas once (templates for clone()); the genuine ADM1 counties are loaded into
+    the twin template (ingest_m3) unless ``counties`` is False."""
     from PE.ops.db import assertions as A
     from PE.ops.db import privileges as P
     sys.path.insert(0, str(REPO / "dev" / "e2e"))
@@ -156,6 +178,8 @@ def build_templates(cluster: Cluster, workdir: Path, tag: str = "tmpl") -> Stack
          _env(TWIN_ENV="development",
               TWIN_MIGRATION_DATABASE_URL=cluster.url(dbs["twin"], "twin_migrator").replace("+psycopg2", "")),
          cwd=import_root())
+    if counties:
+        load_counties(cluster, dbs["twin"])
     return Stack(cluster=cluster, dbs=dbs, key_path=str(key_path), kid=signer.kid, workdir=workdir)
 
 
@@ -186,7 +210,8 @@ def drop(stack: Stack) -> None:
 
 TRAP_TABLES = {"weespas": ("users", "auth_sessions"),
                "commerce": ("businesses", "shops", "sellers", "memberships", "membership_invitations", "listings",
-                            "shop_orders", "permission_decisions", "business_identity_events", "shop_view_events")}
+                            "shop_orders", "permission_decisions", "business_identity_events", "shop_view_events",
+                            "synthetic_provenance", "dev_shop_placements", "dev_simulated_sales")}
 
 
 def install_write_trap(stack: Stack) -> None:

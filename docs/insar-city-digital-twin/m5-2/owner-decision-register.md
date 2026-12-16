@@ -1314,3 +1314,16 @@ written; this section supersedes their *open* status only where it says so.
 OD-31 – OD-34, shop-order commission (`not_assessed`), eTIMS (disabled), M6 performance acceptance (P-07 / P-08
 unresolved), M9 registration and validation, M10 classification / licences / C4 access, applying migrations to the
 standing databases. No new Owner decision was needed to begin the M11 Core and WP-C11 scope.
+
+# Update — 2026-12-16 (round 3, baseline `8199009`): new items found; no settled decision reopened
+
+Engineering record (uncommitted on `8199009`). Evidence: `~/.local/share/pe-evidence/2026-12-16-r3/lead/starting-conditions.txt`.
+
+| Item | Finding | Safe default in force | Needs |
+|---|---|---|---|
+| **Loss of the full M4 run data** | The run directory the M5.1 import read on 2026-12-02 and the M6 build read on 2026-12-04 (`…/trajectory-unresolved-e72daafb/runs/m4run-315a9a014dfc261d-20261127T110745Z`) no longer exists anywhere this account can reach (all three `runs/` emptied 2026-12-03 11:20; the M5.1 full database emptied 2026-12-04 22:14; filesystem-wide search incl. `/mnt/c`). The M5.1 *evidence import* remains verified on its record; its *database* is gone. The complete candidate GEOMETRY and the 1,018 source-reported heights survive in the M6 tiles (manifest `ddeffce9…0ecd` verified) and are now used by M11 and the development seeder. | No full-scale M5.2 registration is possible: it needs the run (`twin.identity import <RUN_DIR>`). 0 admitted `wsp_id`; every genuine building-link journey is DATA-BLOCKED. | **NEEDS OWNER DECISION / ACTION**: locate a surviving copy of the run (another account, backup, the Christine host), or authorise a re-run of M4 (the assignment forbids it without that), before registration can be scheduled. |
+| **Seeding the standing development environment** | The seeder is complete and was run at the default profile on disposable databases. Applying it to the standing `127.0.0.1:5433` databases needs: a Weespas database credential (none available to this account), the Commerce C10 upgrade applied there (`db_migrate apply` with the migrator credential — the standing schema lacks `idempotency_keys.request_fingerprint`, so today's Commerce refuses to start against it), the development authority key registered in Commerce `pe_auth` (superuser), and the `pe-demo-seed:disposable` marker. | Not applied; standing databases untouched. | **NEEDS OWNER DECISION**: authorise and provide those operator steps, or keep the standing environment unseeded. |
+| **Old synthetic telephone convention** | `+254700000xxx`–`+254700002xxx` (weespas tests, earlier seed) lie in an operator-assigned block per the CA plan. The seeder now uses NDC 199 (CA/SRM/NNP/MAY/2025: shared resource for internal network testing, 9-digit NSN). | Seeder uses NDC 199; existing test fixtures unchanged. | Engineering follow-up (not an Owner decision): migrate test fixtures to NDC 199. |
+
+No Owner decision is created, signed or simulated. OD-29 – OD-34, OD-38, OD-39, the production renderer, commission
+`not_assessed`, eTIMS disabled and the P-07 / P-08 thresholds are unchanged.

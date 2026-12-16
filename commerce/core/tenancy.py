@@ -175,9 +175,22 @@ def _after_begin(session, _transaction, connection):
 
 
 def _reapply(session: Session) -> None:
-    """Apply the (changed) scope to the transaction already in progress, if any."""
+    """Apply the (changed) scope to the transaction already in progress, if any.
+
+    2026-12-16: if that transaction can no longer run a statement — it was aborted by an earlier error (e.g. the
+    database refused an assertion that expired mid-request) or its connection was lost — it is ROLLED BACK instead.
+    That is fail-closed: a pe_auth binding is keyed to its transaction, so a rollback discards it exactly as
+    ``pe_auth.clear()`` would, and the next transaction binds the (new) scope in ``after_begin``. Without this, the
+    request's teardown (``restore``) raised a second, unmapped error inside the aborted transaction and masked the
+    original one as a bare 500."""
     if session.in_transaction() and session.get_bind().dialect.name == "postgresql":
-        _apply(session, session.connection(), reapply=True)
+        from sqlalchemy.exc import DBAPIError, PendingRollbackError
+        try:
+            _apply(session, session.connection(), reapply=True)
+        except (DBAPIError, PendingRollbackError):        # aborted / lost, or a flush already failed in it
+            logger.warning("tenancy: the transaction could not take the new scope (aborted or connection lost); "
+                           "rolled back — its binding is discarded with it")
+            session.rollback()
 
 
 def bind(session: Session, scope: Optional[Scope]) -> Optional[Scope]:

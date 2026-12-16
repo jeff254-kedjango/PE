@@ -15,7 +15,7 @@ const card = (id: string, biz: string, linked: boolean, rated = false): Discover
   media: { avatar_url: null, banner_url: null }, location: { status: 'mapped', lat: -1.29, lng: 36.785, basis: 'shop_published_point' },
   building: linked ? { wsp_id: 'wsp:building:01J0C11TEST0000000000000A1', floor: 'G', unit: '1', shop_number: null, entrance: null, wayfinding: null } : null,
   neighbourhood: { slug: 'kilimani', name: 'Kilimani' },
-  rating: rated ? { average: 4.5, count: 2, basis: 'verified_purchase', scope: 'seller' } : { average: null, count: 0, basis: 'verified_purchase', scope: 'seller' },
+  rating: rated ? { average: 4.5, count: 2, available: true, basis: 'verified_purchase', scope: 'seller' } : { average: null, count: 0, available: true, basis: 'verified_purchase', scope: 'seller' },
 });
 
 function fakeApi() {
@@ -60,5 +60,13 @@ describe('Discover', () => {
     const table = await screen.findByTestId('discover-compare-table');
     expect(api.compare).toHaveBeenCalledWith(session, ['a', 'b']);
     expect(table).toHaveTextContent('KES 123.45');
+  });
+});
+
+describe('ratingText', () => {
+  it('unavailable ratings are never shown as "none"', async () => {
+    const { ratingText } = await import('../api/discovery');
+    expect(ratingText({ average: null, count: null, available: false, basis: 'verified_purchase', scope: 'seller' })).toBe('Ratings unavailable');
+    expect(ratingText({ average: null, count: 0, available: true, basis: 'verified_purchase', scope: 'seller' })).toBe('No verified ratings yet');
   });
 });

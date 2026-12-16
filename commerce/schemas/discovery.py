@@ -45,9 +45,12 @@ class NeighbourhoodRefOut(BaseModel):
 
 
 class RatingOut(BaseModel):
-    """The existing verified-purchase rating (one review per settled order, by its buyer), per seller."""
+    """The existing verified-purchase rating (one review per settled order, by its buyer), per seller, over reviews
+    with NO development-generated provenance. ``available: false`` (average and count null) when the provenance
+    cannot be read — unavailable, never "no ratings"."""
     average: Optional[float] = None
-    count: int
+    count: Optional[int] = None
+    available: bool
     basis: Literal["verified_purchase"]
     scope: Literal["seller"]
 
@@ -192,6 +195,25 @@ class NeighbourhoodsOut(BaseModel):
     neighbourhoods: list[NeighbourhoodRefOut]
     neighbourhood_basis: str
     wards: WardsOut
+
+
+class DevPlacementOut(BaseModel):
+    """DEVELOPMENT ONLY: a simulated placement of a seeded shop — never a building link, never a marker."""
+    shop_id: str
+    name: str
+    lat: float
+    lng: float
+    county_code: Optional[str] = None
+    label: Literal["simulated_development_placement"]
+
+
+class DevPlacementsOut(BaseModel):
+    format: Format
+    simulated: Literal[True]
+    label: Literal["simulated_development_placement"]
+    statement: str
+    placements: list[DevPlacementOut]
+    truncated: bool
 
 
 class ContractOut(BaseModel):

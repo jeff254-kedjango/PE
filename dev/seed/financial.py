@@ -1,4 +1,9 @@
-"""Phase 3 (Commerce virtualenv): completed sales — ONLY through the protected financial workflow.
+"""Phase "financial" (Commerce virtualenv): REAL payments of shop orders — ONLY through the protected financial workflow.
+
+(The development population's paid sales are SIMULATED — sales.py, ``dev_simulated_sales``. This phase is the gate
+for genuine C10 payments; in every development run it is BLOCKED, because no Owner-approved financial authority is in
+force. Only the automated tests put a SYNTHETIC authority in force inside their disposable database.)
+
 
 A sale is complete when the shop's Manager records the customer's payment of a shop order through
 ``POST /shops/{shop}/shop-orders/{order}/payments/rail`` (routers/finance.py → services/financial_records.py
@@ -21,7 +26,8 @@ import time
 
 from PE.dev.seed import ids, safety
 from PE.dev.seed import plan as P
-from PE.dev.seed.commerce import Run, detail_code
+from PE.dev.seed.commerce import InProcess as Run
+from PE.dev.seed.commerce import detail_code
 
 REASON_NO_AUTHORITY = ("BLOCKED: no Owner-approved financial authority is in force "
                        "(commerce/core/financial_authority.current returned None) — nothing financial was created")
@@ -71,9 +77,11 @@ def execute(run: Run) -> dict:
         m.note("tripwire", safety.TRIPWIRE.report())
         m.finish()
         return m.data
-    n = min(requested, planned_orders)
+    # the orders a sale belongs to: the first `sales` whose target fulfilment state is collected (plan.py)
+    sale_list = list(L.sale_orders(requested))
+    n = len(sale_list)
     cs = L.county_shops()
-    for o in range(n):
+    for o in sale_list:
         _c, g, _n, _q = L.order_of(o, cs)
         cell = m._cell("sales", L.shop_county(g))
         cell["requested"] += 1
@@ -83,7 +91,7 @@ def execute(run: Run) -> dict:
     receipts = commission_not_assessed = 0
     for ci, lo, hi in run._chunks("sales", n):
         snap = run._snapshot("sales")
-        for o in range(lo, hi):
+        for o in sale_list[lo:hi]:
             _c, g, _n, _q = L.order_of(o, cs)
             b, s = L.shop_of(g)
             county = L.business_county(b)

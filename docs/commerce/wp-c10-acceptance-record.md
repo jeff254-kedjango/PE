@@ -367,3 +367,33 @@ nullable `idempotency_keys.request_fingerprint`, the NOT VALID CHECK and the tri
 `SELECT count(*) FROM idempotency_keys WHERE scope LIKE 'fin-%';` — those rows stay without fingerprint and become
 non-replayable (a retried financial request with such a key answers 409; a new key is needed). Stop if readiness
 reports the trigger missing after the upgrade.
+
+## 10. 2026-12-16 (round 3, baseline `8199009`) — running-services receipt verification (engineering record, not Owner acceptance)
+
+The criterion left open by §8 — the dispatcher and the Weespas consumer tested only in-process — is now executed with
+**separate running processes**. Work uncommitted on `8199009`. Evidence: `~/.local/share/pe-evidence/2026-12-16-r3/c10/`.
+
+Stack (`ci/test-receipt-cross-service.sh`, module `commerce/tests/test_receipt_cross_service_processes.py`, fault
+proxy `commerce/tests/receipt_cross_service_proxy.py`): disposable PostgreSQL with the production Commerce role
+model; Commerce API (uvicorn) as `commerce_app`, schema `verify`; **two** dispatcher processes
+(`python -m PE.commerce.services.receipt_outbox`) as `commerce_sweeper`; a loopback fault proxy between dispatchers and
+Weespas; the Weespas API (uvicorn, `APP_ENV=test`, receipt external channels off) + Redis; real Weespas sign-ups
+(NDC 199 test numbers, codes from the test outbox). Run inside a **loopback-only network namespace** (`unshare -rn`;
+interfaces `["lo"]`, external probe errno 101). The financial authority is the existing test-only synthetic Owner
+decision in that disposable database; default deny was observed first (403).
+
+| Item | Result | Evidence |
+|---|---|---|
+| Running-services receipt verification | **PASS** — 5/5, 0 skipped, exit 0, 237.9 s (earlier identical run `xs-netns`: 5/5) | `xs-netns-2.{meta,runner.log}`, `xs-netns-2/` |
+| ≥ 100 injected failures, exactly one receipt and one notification per sale | 118 injected failures over 40 sales (reset 11, hang 7, 503 19, garbage-before 13, lost 15, 502-after 10, garbage-after 13, truncated-after 24, refused 6), all recovered within ≤ 6 of 8 attempts; 48 sales → 48 receipts, 48 outbox events, 47 notifications (1 deliberate terminal failure → 0), never > 1 per sale; 38 duplicate deliveries absorbed | `xs-netns-2/receipt-cross-service.json` |
+| Per-channel status, idempotency, terminal behaviour | 197 attempts recorded (in_app delivered 9 / duplicate 38; transport failed 150; push/sms/whatsapp disabled 9 / not_attempted 38 each); 25 proxied + 8 concurrent direct replays all `duplicate`; wrong secret 401; undeliverable event `failed` after 8, never retried (0 attempts in 6 s after); `--status` → `{"pending":0,"delivered":47,"failed":1}`; receipt still readable by the customer | same |
+| Recovery from process failure | both dispatchers SIGKILLed with 6 sales committed, Weespas stopped (Commerce fails closed 503 while its session authority is down) → after restarts 6/6 delivered once | same |
+| Previews / eTIMS / external messages | preview "Your receipt from <shop>" only — no amount, item, payment method or hash in any proxied body or inbox item (41 inbox notices read over HTTP); 0 eTIMS calls, 0 statutory references; 0 external messages | same |
+| C10 suites (13 files incl. the defect tests, a new deterministic unique-violation test `test_c10_regression_postgres.py` and the cross-service module) | **PASS** — 110/110 SQLite mode, 110/110 PostgreSQL mode, 0 skipped | `c10-suite-{sqlite,postgres}.*` |
+| In-process integration (`test_receipt_integration_weespas`) | **PASS** — 6/6 SQLite, 6/6 PostgreSQL | `receipt-integration-inprocess-*` |
+
+Not verified: Weespas ran as the disposable superuser (not its production role split); Commerce `COMMERCE_ENV=
+development`; production TLS database links; real providers (none exist; channels disabled); the receipt flow was
+driven over HTTP, not through the browser. No app code changed; no defect found. Default deny, append-only, hash
+chain, fingerprint-bound idempotency (pe-fin-idem/1), approval ordering (`consume_approvals_now`), commission
+`not_assessed`, eTIMS disabled and "NOT A TAX INVOICE" are unchanged.

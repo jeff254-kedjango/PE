@@ -20,8 +20,8 @@ def client(db_session):
 
 
 @pytest.fixture
-def market(client, db_session):
-    return build_market(client, db_session)
+def market(request, client, db_session):
+    return build_market(client, db_session, request)
 
 
 def _ids(body, key="shops"):

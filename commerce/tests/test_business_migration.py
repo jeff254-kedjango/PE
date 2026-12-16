@@ -215,7 +215,14 @@ def _snapshot(url: str) -> dict:
                                                              "financial_records", "financial_delegations",
                                                              "financial_delegation_revocations", "shop_receipts",
                                                              "receipt_outbox", "receipt_delivery_attempts",
-                                                             "receipt_statutory_references"}):
+                                                             "receipt_statutory_references",
+                                                             # 2026-12-15: the Project-Owner decisions (a new table;
+                                                             # its own tests: tests/test_financial_authority_postgres)
+                                                             "owner_decisions",
+                                                             # 2026-12-16: the development-data contract (dev/seed/;
+                                                             # its own tests: dev/seed/tests) — new tables, no data
+                                                             "synthetic_provenance", "dev_shop_placements",
+                                                             "dev_simulated_sales"}):
             out["counts"][table] = c.execute(text(f"SELECT count(*) FROM {table}")).scalar()   # nosec B608
         cast = "CAST({} AS TEXT)" if eng.dialect.name == "sqlite" else "{}::text"
         shop_cols = ", ".join(cast.format(col) if col in ("created_at", "building_identity_checked_at") else col

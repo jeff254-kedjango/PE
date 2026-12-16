@@ -718,6 +718,12 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
                          "valid_from": a["valid_from"], "valid_to": a["valid_to"], "permanent": True,
                          "successors": succ,
                          "current": [a["wsp_id"]] if a["status"] == "active" else [s["wsp_id"] for s in succ if s["status"] == "active"]}
+        # WP-C11 (2026-12-16, read-only, no migration): whether an ADMISSION RECORD exists for this identity, for every
+        # reader — the Twin client confirms it before it draws a Commerce building marker. Only presence and time: the
+        # evidence itself (candidates, policies) stays reviewers-only below.
+        adm = a.get("admission")
+        a["admission_record"] = {"present": isinstance(adm, dict),
+                                 "admitted_at": adm.get("admitted_at") if isinstance(adm, dict) else None}
         if not p.is_reviewer:
             a.pop("admission", None)                # the admission evidence names candidates and policies: reviewers only
         a["links"] = {k: f"/v1/assets/{wsp_id}/{k}" for k in ("xrefs", "geometry-versions", "lineage", "hierarchy", "attributes")}

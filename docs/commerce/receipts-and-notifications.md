@@ -76,7 +76,7 @@ No API change was needed for the screen. If a future screen is to tell the custo
 assessed, that is a **contract change**: add `commission_status` (never the amount of the shop's net) to
 `MyShopReceiptOut` deliberately, reviewed against the confidentiality rule above — do not widen the member payload.
 
-## 5. The cross-service test
+## 5. The cross-service test (in-process)
 
 `commerce/tests/test_receipt_integration_weespas.py` runs the REAL dispatcher pass (`receipt_outbox._tick`, purpose
 `sweeper`) and `WeespasTransport` against the REAL Weespas application (ASGI, in-process) through a fault-injecting
@@ -97,3 +97,55 @@ COMMERCE_TEST_DB=postgres …same…      # Commerce under the production privil
 Not yet wired into a CI script (ci/test-cross-service.sh would need a step with that interpreter).
 On PostgreSQL, Weespas gets its own fresh database on the same disposable server, created by the cluster superuser
 (not Weespas's restricted runtime role).
+
+## 6. Running-services verification (2026-12-16)
+
+The in-process test above is NOT a running-services verification: both applications share one interpreter and talk
+through an httpx transport. `commerce/tests/test_receipt_cross_service_processes.py` runs the same flow over SEPARATE
+operating-system processes on loopback, started by `ci/test-receipt-cross-service.sh`:
+
+| process | what | database credential |
+|---|---|---|
+| PostgreSQL (initdb, ci/lib.sh) | throwaway cluster; the Commerce database provisioned with the PRODUCTION role model (tests/operations_pg_support.py `build_database`), a Weespas database beside it | — |
+| redis-server | Weespas OTP / rate-limit store | — |
+| Weespas API (uvicorn) | APP_ENV=test: sign-up codes to the test SMS outbox file; session authority of Commerce (issues the database assertion); consumer `POST /internal/commerce/receipt-issued`; receipt channels push/SMS/WhatsApp disabled, no provider | disposable cluster superuser (as dev/e2e/ws2_identity_e2e.py) |
+| Commerce API (uvicorn) | `DATABASE_SCHEMA_STARTUP=verify` (refuses a non-restricted role); every request introspected at Weespas | `commerce_app`; every purpose has its own credential (no fallback) |
+| receipt dispatcher × 2 | `python -m PE.commerce.services.receipt_outbox`, interval 1 s, backoff 1 s doubling capped at 3 s (test values; the bound stays the engineering default 8), timeout 1 s; the two share the advisory lock | `commerce_sweeper` only (its DATABASE_URL is the sweeper's too) |
+| fault proxy | `commerce/tests/receipt_cross_service_proxy.py` between the dispatchers and Weespas: per-event scripts of `reset`, `hang`, `503`, `garbage-before` (Weespas never sees the event) and `lost`, `502-after`, `garbage-after`, `truncated-after` (Weespas filed it); a closed listener for a real ECONNREFUSED window; a 502 when Weespas itself is down | — |
+
+The script re-executes itself inside an unprivileged user + network namespace whose ONLY interface is loopback (a
+nested user namespace maps the caller's uid back, because initdb refuses root): no process of the stack can reach
+anything off the machine. People sign up through the real Weespas API (+254 199 test-range numbers, codes from the test
+outbox); the shop, the Manager's membership and the catalogue are created through the Commerce API; the Manager's cash
+payment runs under the EXISTING test-only synthetic Owner authority (tests/finance_support.py TEST_AUTHORITY, signed
+with the synthetic Owner key of tests/owner_decision_support.py registered in the disposable database only) — after the
+suite has shown that without it the Manager is refused (403, default deny).
+
+What it checks: (1) one sale → payment + settlement + receipt + ONE outbox event committed together; a refused payment
+(wrong amount) leaves none; delivered on attempt 1 with every channel's status; the dispatcher's purpose recorded under
+`commerce_sweeper`; the customer's inbox through the Weespas HTTP API holds exactly one notice, nobody else's does;
+25 replays through the proxy and 8 concurrent replays straight to Weespas are all `duplicate`; a wrong secret is 401;
+(2) 40 sales under ≥ 100 injected failures — every attempt matched to the fault that caused it, every event delivered
+within the bound, `duplicate` exactly when an earlier attempt had reached Weespas; (3) both dispatchers SIGKILLed while
+sales commit, Weespas stopped (Commerce then refuses authenticated requests, 503 — fail closed), dispatchers restarted
+(attempts fail `http-502`), Weespas restarted → all delivered, one notice each; (4) an undeliverable event ends `failed`
+after 8 attempts, is never tried again, files no notice; the operator's `--status` command (its own process, sweeper
+credential) counts it; the customer still reads the receipt and the Owner sees the failure; (5) totals: one receipt
+and one event per sale, at most one notice per sale, external channels only `disabled` / `not_attempted`, no
+`receipt_statutory_references` row (eTIMS disabled), the test SMS outbox holds the sign-up codes only, no traceback in
+any service log. Previews carry the shop's name only; no amount / item / payment detail in any request body the proxy
+saw or any inbox item.
+
+```bash
+flock <lock> ci/test-receipt-cross-service.sh            # RECEIPT_CROSS_SERVICE_OUT=<dir outside the repo> optional
+```
+
+Without COMMERCE_TEST_PG_URL / redis-server / the Weespas interpreter the module is SKIPPED with the reason;
+`PE_REQUIRE_RECEIPT_CROSS_SERVICE=1` (set by the script) makes that a failure. The module also runs under the plain
+commerce runner (normal network namespace; the evidence then records `"isolated": false`). Evidence:
+`receipt-cross-service.json` (pids, ports, roles, process starts/stops, counts, the proxy's request log) and every
+process log. Measured results of the recorded runs: docs/commerce/wp-c10-acceptance-record.md.
+
+Not covered here: Weespas runs on the disposable superuser, not its production role split; Commerce runs with
+`COMMERCE_ENV=development` (production would also require TLS database links), schema in `verify` mode; real
+providers (FCM / SMS / WhatsApp / e-mail) do not exist and are not exercised; the dispatcher timings are test values.

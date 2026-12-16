@@ -67,7 +67,7 @@ PUBLIC_ITEM = {"id", "shop_id", "business_id", "title", "description", "media_ur
 DISCOVERY_CARD = {"shop_id", "business_id", "trading_name", "name", "shop_category", "description", "media",
                   "avatar_url", "banner_url", "location", "status", "lat", "lng", "basis", "building", "wsp_id",
                   "floor", "unit", "shop_number", "entrance", "wayfinding", "neighbourhood", "slug", "rating",
-                  "average", "count", "scope"}
+                  "average", "count", "available", "scope"}
 DISCOVERY_PAGE = DISCOVERY_CARD | {"format", "shops", "next_cursor", "neighbourhood_basis"}
 DISCOVERY_DETAIL = DISCOVERY_CARD | {"format", "hours", "state", "open_now", "next_change_at", "fulfilment",
                                      "collection_offered", "delivery_offered"}
@@ -123,6 +123,10 @@ PUBLISHED = {
     "/api/v1/discovery/compare/{shop_id}": DISCOVERY_DETAIL | {"shops", "catalogue", "published_items",
                                                                "product_categories", "price_range_cents", "min",
                                                                "max", "currency"},
+    # DEVELOPMENT ONLY (404 in production and unless COMMERCE_DISCOVERY_DEV_PLACEMENTS=1): labelled simulated
+    # placements of seeded shops — no M4 candidate id, tile reference or run id
+    "/api/v1/discovery/dev/placements": {"format", "simulated", "label", "statement", "placements", "shop_id", "name",
+                                         "lat", "lng", "county_code", "truncated"},
 }
 # Public before WP-C8 and NOT named in §14.2's published list — pinned, reported, not removed here.
 BEYOND_14_2 = {
@@ -179,7 +183,9 @@ def business(client, db_session):
 
 
 def test_ac_c8_3_public_discovery_works_without_shop_context_and_carries_no_private_field(client, business,
-                                                                                         db_session):
+                                                                                         db_session, monkeypatch):
+    # the development-only simulated placements route is swept too (enabled, in a development configuration)
+    monkeypatch.setenv("COMMERCE_DISCOVERY_DEV_PLACEMENTS", "1")
     # the caller has NO shop context of any kind: it owns nothing and is a member of nothing
     assert db_session.query(Business).filter(Business.owner_user_uuid == VISITOR).count() == 0
     assert db_session.query(Membership).filter(Membership.user_uuid == VISITOR).count() == 0

@@ -3,8 +3,10 @@
     python dev/seed/tests/login_check.py <role> <i> [<i> ...]     (DATABASE_URL = the disposable Weespas database,
                                                                    PE_DEMO_SEED_PASSWORD = the run's password)
 
-Calls services/auth_service.login_user exactly as POST /auth/login does (email + password) and prints one JSON line
-per account: {"role", "i", "ok", "status", "has_token"}. Also tries ONE wrong password per account (must fail).
+Calls services/auth_service.login_user exactly as POST /auth/login does — email + password, AND telephone + password
+(the NDC 199 number, normalised by the real LoginRequest validator) — and prints one JSON line per account:
+{"role", "i", "ok", "status", "has_token", "phone_ok", …}. Also tries ONE wrong password per account (must fail).
+The phone-only (OTP) path is never called: it would text a code.
 The login creates a Weespas device session (auth_sessions) for the synthetic account — in the disposable database only.
 """
 from __future__ import annotations
@@ -37,6 +39,14 @@ def main(argv) -> int:
                            sub_matches=res.get("user", {}).get("id") == ids.account_id(role, i))
             except HTTPException as exc:
                 out.update(ok=False, status=exc.status_code, has_token=False)
+        with SessionLocal() as db:
+            try:
+                req = LoginRequest(phone=ids.phone(role, i), password=password)
+                out["phone_normalised"] = req.phone
+                res = auth_service.login_user(db, req)
+                out.update(phone_ok=True, phone_sub_matches=res.get("user", {}).get("id") == ids.account_id(role, i))
+            except HTTPException as exc:
+                out.update(phone_ok=False, phone_status=exc.status_code)
         with SessionLocal() as db:
             try:
                 auth_service.login_user(db, LoginRequest(email=email, password=password + "-wrong"))

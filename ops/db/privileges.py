@@ -512,6 +512,10 @@ COMMERCE = RoleModel(
         # credential alone could put a financial authority in force.
         Guard("owner_decisions", "trg_owner_decisions_append_only", "commerce_append_only", APPEND_ONLY_TGTYPE),
         Guard("owner_decisions", "trg_owner_decisions_guard", "owner_decisions_guard", 1 | 2 | 4),
+        # 2026-12-16 (C10 defect 1A; commerce/core/rls_financial.py IDEMPOTENCY_GUARDS): a financial idempotency key
+        # stays bound to the request it stood for (scope, key, resource, fingerprint, status) — no writer re-points it.
+        Guard("idempotency_keys", "trg_idempotency_keys_financial_guard", "idempotency_keys_financial_guard",
+              ROW_BEFORE_UPDATE_TGTYPE),
     ),
     # PostGIS is not a trusted extension (superuser only); pg_trgm backs the search indexes.
     extensions=("postgis", "pg_trgm"),

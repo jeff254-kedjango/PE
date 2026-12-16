@@ -1,5 +1,6 @@
 // The 3D city's buildings with InSAR as an analysis and Weespas shops as markers — the workspace's use of
-// lib/workspace/insarStatus and lib/workspace/twinShops, with the twin's tile stream replaced by one holding the
+// lib/workspace/insarStatus and (M11 / WP-C11) lib/workspace/commerceDiscovery (the public discovery contract, markers only
+// over identities the twin confirms active and admitted), with the twin's tile stream replaced by one holding the
 // SYNTHETIC fixture tile (three buildings: 0 with a test wsp_id, 1 and 2 candidates). The WebGL scene is a stand-in
 // with the map's contract (as in CityWorkspace.test.tsx); the cart button itself is rendered for real below.
 import { act, configure, render, screen, waitFor, within } from "@testing-library/react";
@@ -92,6 +93,13 @@ const SHOPS: ShopRow[] = [
   { shop_id: "shop-b", name: "Salon Pendo", category: null, wsp_id: WSP },
 ];
 const shopCalls: string[][] = [];
+/** A SYNTHETIC card of the discovery contract for a row (two businesses: shop-a's and shop-b's). */
+const card = (r: ShopRow) => ({ shop_id: r.shop_id, business_id: `biz-${r.shop_id}`, trading_name: `${r.name} Ltd`, name: r.name, shop_category: r.category,
+  description: null, media: { avatar_url: null, banner_url: null }, location: { status: "mapped", lat: -1.2997, lng: 36.8003, basis: "shop_published_point" },
+  building: { wsp_id: r.wsp_id, floor: "G", unit: null, shop_number: null, entrance: null, wayfinding: null }, neighbourhood: null,
+  rating: { average: r.shop_id === "shop-a" ? 4.5 : null, count: r.shop_id === "shop-a" ? 2 : 0, basis: "verified_purchase", scope: "seller" } });
+/** The twin's answer for the fixture identity: an ACTIVE, ADMITTED, non-simulated building (the marker rule). */
+const ADMITTED = { wsp_id: WSP, kind: "building", status: "active", origin_class: "external_reference", identity: { current: [WSP] } };
 let shopAnswer: (asked: string[]) => Record<string, ShopRow[]> = (asked) => (asked.includes(WSP) ? { [WSP]: SHOPS } : {});
 
 beforeEach(() => {
@@ -99,6 +107,15 @@ beforeEach(() => {
   shopAnswer = (asked) => (asked.includes(WSP) ? { [WSP]: SHOPS } : {});
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const u = new URL(String(url), "http://localhost");
+    if (u.pathname.endsWith("/insar/discovery/buildings")) {
+      // M11 / WP-C11: the public discovery contract through Weespas (SYNTHETIC cards)
+      const asked = u.searchParams.getAll("wsp_id");
+      shopCalls.push(asked);
+      const answer = shopAnswer(asked);
+      return { ok: true, status: 200, json: async () => ({ format: "pe-commerce-discovery/1", partial: false, truncated: false,
+        building_rule: "linked_by_twin_reference_only",
+        buildings: Object.entries(answer).map(([wsp, rows]) => ({ wsp_id: wsp, shops: rows.map((r) => card(r)) })) }) } as Response;
+    }
     if (u.pathname.endsWith("/insar/shops/by-buildings")) {
       const asked = u.searchParams.getAll("wsp_id");
       shopCalls.push(asked);
@@ -188,6 +205,8 @@ describe("InSAR, read per building of the 3D city", () => {
 });
 
 describe("Weespas shops on the 3D city's buildings", () => {
+  beforeEach(() => { api.asset.mockResolvedValue(ADMITTED); });
+
   it("marks only the buildings commerce links shops to (by identity), in one batched request for the view", async () => {
     await open();
     await waitFor(() => expect((mapProps.current?.shopMarkers as unknown[] | null)?.length).toBe(1));
@@ -201,20 +220,23 @@ describe("Weespas shops on the 3D city's buildings", () => {
     expect(shopCalls).toEqual([[WSP]]);
   });
 
-  it("opens a dialog naming the building and listing all its shops, each with a link to its page", async () => {
+  it("opens a popup naming the building and listing all its shops as separate cards, each with a link to its page", async () => {
     await open();
     await waitFor(() => expect((mapProps.current?.shopMarkers as unknown[] | null)?.length).toBe(1));
     act(() => (mapProps.current?.onShopMarker as (w: string) => void)(WSP));
     const dialog = screen.getByRole("dialog");
-    expect(screen.getByTestId("shops-dialog-building")).toHaveTextContent(`Building ${WSP}`);
-    const shops = within(dialog).getAllByTestId("shops-dialog-shop");
+    expect(screen.getByTestId("discovery-popup-building")).toHaveTextContent(`Building ${WSP}`);
+    expect(screen.getByTestId("discovery-popup-summary")).toHaveTextContent("2 shops of 2 businesses");
+    const shops = within(dialog).getAllByTestId("discovery-card");
     expect(shops.map((s) => s.dataset.shop)).toEqual(["shop-a", "shop-b"]);
-    const links = within(dialog).getAllByTestId("shops-dialog-link");
+    expect(within(shops[0]).getByTestId("discovery-card-rating")).toHaveTextContent("4.5 ★ · 2 verified purchases");
+    expect(within(shops[1]).getByTestId("discovery-card-rating")).toHaveTextContent("No verified ratings yet");
+    const links = within(dialog).getAllByTestId("discovery-card-open");
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["http://localhost:5174/trade/shops/shop-a", "http://localhost:5174/trade/shops/shop-b"]);
     expect(links.every((a) => a.getAttribute("rel")?.includes("noopener"))).toBe(true);
     // the marker is not a building click: nothing is selected until the user asks for it
     expect(screen.queryByTestId("building-panel")).toBeNull();
-    await userEvent.click(screen.getByTestId("shops-dialog-select"));
+    await userEvent.click(screen.getByTestId("discovery-popup-select"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(window.location.search).toContain(`ref=${encodeURIComponent(WSP)}`);
   });
@@ -239,6 +261,24 @@ describe("Weespas shops on the 3D city's buildings", () => {
     shopAnswer = () => ({ "wsp:building:01M8HR6FWN0000000000000099": [{ shop_id: "x", name: "Next door", category: null, wsp_id: "wsp:building:01M8HR6FWN0000000000000099" }] });
     await open();
     await waitFor(() => expect(shopCalls).toHaveLength(1));
+    expect(mapProps.current?.shopMarkers ?? null).toBeNull();
+  });
+
+  it.each([
+    ["a SIMULATED identity (a test registry)", { ...ADMITTED, origin_class: "simulated" }],
+    ["a RETIRED identity", { ...ADMITTED, status: "retired", identity: { current: [] } }],
+    ["not a building", { ...ADMITTED, kind: "dwelling" }],
+  ])("draws no marker over %s — the shops stay out of the map, the withheld building is said", async (_label, asset) => {
+    api.asset.mockResolvedValue(asset);
+    await open();
+    await waitFor(() => expect(screen.getByTestId("twin-shops-withheld")).toHaveTextContent("1 building with shops not confirmed by the twin: no marker"));
+    expect(mapProps.current?.shopMarkers ?? null).toBeNull();
+  });
+
+  it("draws no marker when the twin cannot confirm the identity (unknown or unreachable)", async () => {
+    api.asset.mockRejectedValue(Object.assign(new Error("down"), { status: 503 }));
+    await open();
+    await waitFor(() => expect(screen.getByTestId("twin-shops-withheld")).toBeInTheDocument());
     expect(mapProps.current?.shopMarkers ?? null).toBeNull();
   });
 

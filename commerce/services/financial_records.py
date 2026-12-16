@@ -59,7 +59,7 @@ from PE.commerce.models.finance import (
     STATE_PARTIALLY_REFUNDED, STATE_REFUNDED, STATE_REVERSED, STATE_SETTLED, FinancialRecord,
 )
 from PE.commerce.models.operations import ORDER_CANCELLED, ShopOrder
-from PE.commerce.services import operations, payment_rail
+from PE.commerce.services import authorisation, operations, payment_rail
 from PE.commerce.services.operations import OperationError
 
 CORRELATION_MAX = 64
@@ -69,6 +69,49 @@ CORRELATION_MAX = 64
 COMMISSION_NOT_ASSESSED = "not_assessed"
 COMMISSION_STATUS = COMMISSION_NOT_ASSESSED
 INCREASE, DECREASE = "increase", "decrease"
+# ----------------------------- the request an idempotency key stands for (C10 defect 1A) -----------------------------
+# A financial Idempotency-Key replays ONLY the identical request. The request is reduced to a canonical form and
+# hashed; the hash is stored with the key (idempotency_keys.request_fingerprint, mandatory for every "fin-*" scope by
+# CHECK) and compared on every replay — including the replay of a concurrent request that lost the unique (scope, key).
+# The scope already binds the key to the actor and the shop (``operations.scope``): a key never replays across
+# actors, shops or tenants. Equivalent spellings produce the same fingerprint (amounts as exact integers, currency
+# upper-case and defaulted to the order's, an omitted original resolved to the payment, a reversal's omitted amount
+# resolved to the payment's, a take-back's direction fixed, a reason whitespace-normalised). The correlation id is
+# tracing metadata and is deliberately NOT part of the request.
+FINGERPRINT_VERSION = "pe-fin-idem/1"
+
+
+def _exact_cents(value) -> Optional[str]:
+    """An amount in integer cents as its exact canonical string — never through floating point."""
+    from decimal import Decimal, InvalidOperation
+    if value is None:
+        return None
+    if isinstance(value, bool) or isinstance(value, float):
+        raise OperationError(422, "amount-invalid")          # a float is never a canonical money value
+    try:
+        d = Decimal(str(value))
+    except InvalidOperation:
+        raise OperationError(422, "amount-invalid")
+    if d != d.to_integral_value():
+        raise OperationError(422, "amount-invalid")
+    return str(int(d))
+
+
+def request_fingerprint(operation: str, **fields) -> str:
+    """SHA-256 of the canonical JSON of a financial request (sorted keys, no whitespace, every value a string or
+    null)."""
+    import json
+    body = {"v": FINGERPRINT_VERSION, "operation": operation,
+            **{k: (None if v is None else str(v)) for k, v in fields.items()}}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _currency(requested: Optional[str], order: ShopOrder) -> str:
+    """The currency of the request: the one named (upper-case), else the order's. A request naming another currency
+    than its order's is refused — after the replay check, so a REUSED key with another currency is a conflict."""
+    return (requested or order.currency or "").strip().upper()
+
+
 # the permission each kind of record is written under (core/permissions.py)
 PERMISSION_OF = {
     (RECORD_PAYMENT, METHOD_CASH): "payments.cash.record", (RECORD_PAYMENT, METHOD_RAIL): "payments.payment.take",
@@ -223,9 +266,9 @@ def _check_writer(ctx, permission: str) -> None:
         raise OperationError(403, "permission-denied", permission=permission)
 
 
-def _commit(db: Session, scope: str, key: str) -> Optional[str]:
+def _commit(db: Session, scope: str, key: str, fingerprint: Optional[str] = None) -> Optional[str]:
     try:
-        return operations.commit_or_replay(db, scope, key)
+        return operations.commit_or_replay(db, scope, key, fingerprint)
     except IntegrityError:
         db.rollback()
         raise OperationError(409, "order-changed")        # a concurrent financial write on this order won
@@ -244,7 +287,8 @@ def _replay(db: Session, ctx, record_id: str) -> dict:
 
 
 def record_payment(db: Session, ctx, shop_order_id: str, *, method: str, amount_cents: int,
-                   idempotency_key: Optional[str], correlation_id: Optional[str] = None) -> dict:
+                   idempotency_key: Optional[str], correlation_id: Optional[str] = None,
+                   currency: Optional[str] = None) -> dict:
     """The customer's payment of a shop order as the shop received it — and, in the same transaction, the settlement,
     the receipt and its outbox event: the sale is complete, or nothing was written."""
     from PE.commerce.services import financial_delegation, receipt_outbox, shop_receipts
@@ -253,11 +297,20 @@ def record_payment(db: Session, ctx, shop_order_id: str, *, method: str, amount_
     _check_writer(ctx, PERMISSION_OF[(RECORD_PAYMENT, method)])
     key = operations.idempotency_key(idempotency_key)
     scope = operations.scope("fin-payment", ctx.authority.user_uuid, ctx.authority.shop_id)
-    first = operations.replayed(db, scope, key)
+    amount_text = _exact_cents(amount_cents)
+    correlation_id = correlation(correlation_id)
+    # the order is locked FIRST and the key checked UNDER the lock: a concurrent identical retry waits here and then
+    # replays the committed result instead of meeting "already-paid"; a concurrent mismatched reuse is refused
+    order = _order(db, ctx.authority, shop_order_id, lock=True)
+    requested_currency = _currency(currency, order)
+    fingerprint = request_fingerprint("payment", shop_order_id=str(order.id), amount_cents=amount_text,
+                                      currency=requested_currency, method=method)
+    first = operations.replayed(db, scope, key, fingerprint)
     if first is not None:
         return _replay(db, ctx, first)
-    correlation_id = correlation(correlation_id)
-    order = _order(db, ctx.authority, shop_order_id, lock=True)
+    if requested_currency != order.currency:
+        db.rollback()
+        raise OperationError(422, "currency-mismatch", order_currency=order.currency)
     rows = chain(db, str(order.id))
     if rows:
         db.rollback()
@@ -283,6 +336,7 @@ def record_payment(db: Session, ctx, shop_order_id: str, *, method: str, amount_
             db.rollback()
             raise OperationError(502, "rail-failed")
         rail_ref = (obligation.ref or "")[:64] or None
+    authorisation.consume_approvals_now(db)               # 1B: decision, then approval used, THEN the record
     payment = _append(db, order, ctx, rows, record_type=RECORD_PAYMENT, method=method, amount_cents=amount_cents,
                       effect_cents=amount_cents, state_after=STATE_PAID, correlation_id=correlation_id,
                       rail_ref=rail_ref)
@@ -292,8 +346,8 @@ def record_payment(db: Session, ctx, shop_order_id: str, *, method: str, amount_
                          commission_status=COMMISSION_STATUS, rail_ref=rail_ref)
     receipt = shop_receipts.issue(db, order, payment, settlement, issued_by=ctx.authority.user_uuid)
     receipt_outbox.enqueue_shop_receipt(db, receipt)      # the SAME transaction as the records and the receipt
-    operations.remember(db, scope, key, str(payment.id), 201)
-    first = _commit(db, scope, key)
+    operations.remember(db, scope, key, str(payment.id), 201, fingerprint)
+    first = _commit(db, scope, key, fingerprint)
     if first is not None:
         return _replay(db, ctx, first)
     return _written(db, _order(db, ctx.authority, shop_order_id), payment, replayed=False)
@@ -310,18 +364,31 @@ def record_correction(db: Session, ctx, shop_order_id: str, *, record_type: str,
     _check_writer(ctx, PERMISSION_OF[record_type])
     key = operations.idempotency_key(idempotency_key)
     scope = operations.scope(f"fin-{record_type}", ctx.authority.user_uuid, ctx.authority.shop_id)
-    first = operations.replayed(db, scope, key)
-    if first is not None:
-        return _replay(db, ctx, first)
+    amount_text = _exact_cents(amount_cents)
     reason = " ".join((reason or "").split())[:REASON_MAX]
-    if len(reason) < 3:
-        raise OperationError(422, "reason-required")
     if direction not in (INCREASE, DECREASE):
         raise OperationError(422, "direction-unknown")
     correlation_id = correlation(correlation_id)
     order = _order(db, ctx.authority, shop_order_id, lock=True)
     rows = chain(db, str(order.id))
     payment = next((r for r in rows if r.record_type == RECORD_PAYMENT), None)
+    # the canonical request, resolved under the order lock (C10 defect 1A): an omitted original is the payment; a
+    # reversal's omitted amount is the payment's; a take-back always decreases
+    resolved_original = str(original_record_id) if original_record_id is not None else (
+        str(payment.id) if payment is not None else None)
+    resolved_amount = amount_text
+    if record_type == RECORD_REVERSAL and resolved_amount is None and payment is not None:
+        resolved_amount = str(int(payment.amount_cents))
+    resolved_direction = DECREASE if record_type in (RECORD_REFUND, RECORD_REVERSAL, RECORD_CHARGEBACK) else direction
+    fingerprint = request_fingerprint(record_type, shop_order_id=str(order.id), original_record_id=resolved_original,
+                                      amount_cents=resolved_amount, direction=resolved_direction, reason=reason,
+                                      currency=order.currency)
+    first = operations.replayed(db, scope, key, fingerprint)
+    if first is not None:
+        return _replay(db, ctx, first)
+    if len(reason) < 3:
+        db.rollback()
+        raise OperationError(422, "reason-required")
     if payment is None:
         db.rollback()
         raise OperationError(409, "not-paid")
@@ -373,11 +440,12 @@ def record_correction(db: Session, ctx, shop_order_id: str, *, record_type: str,
         after = current
     else:
         after = STATE_SETTLED if new_net == paid else STATE_REFUNDED if new_net == 0 else STATE_PARTIALLY_REFUNDED
+    authorisation.consume_approvals_now(db)               # 1B: decision, then approval used, THEN the record
     record = _append(db, order, ctx, rows, record_type=record_type, amount_cents=amount, effect_cents=effect,
                      state_after=after, correlation_id=correlation_id, original=original, payment=payment,
                      reason=reason)
-    operations.remember(db, scope, key, str(record.id), 201)
-    first = _commit(db, scope, key)
+    operations.remember(db, scope, key, str(record.id), 201, fingerprint)
+    first = _commit(db, scope, key, fingerprint)
     if first is not None:
         return _replay(db, ctx, first)
     return _written(db, _order(db, ctx.authority, shop_order_id), record, replayed=False)

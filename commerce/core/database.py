@@ -776,6 +776,10 @@ def _upgrade_sqlite_finance(bind) -> None:
             columns = [r[1] for r in conn.exec_driver_sql(f"PRAGMA table_info({table})")]
             if columns and "commission_status" not in columns:
                 conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN commission_status VARCHAR(16)")
+        # 2026-12-16 (C10 defect 1A): the request fingerprint of an idempotency key (NULL on older rows)
+        columns = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(idempotency_keys)")]
+        if columns and "request_fingerprint" not in columns:
+            conn.exec_driver_sql("ALTER TABLE idempotency_keys ADD COLUMN request_fingerprint VARCHAR(64)")
 
 
 def apply_row_security(bind=None, model=None) -> dict:

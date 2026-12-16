@@ -1,0 +1,117 @@
+# WP-C11 — Social Commerce and Twin City Commerce discovery: acceptance record (engineering)
+
+> **2026-12-16. Engineering record — not an acceptance by the Project Owner. The work is uncommitted**, on baseline
+> `00be017` (`main`), in a tree other workstreams edit concurrently. Work package: plan 15 §9 (F-48 … F-54,
+> AC-C11-1 … AC-C11-5); milestone M11 (07 — M11 row). Statuses: PASS / FAIL / NOT RUN / BLOCKED / NOT VERIFIED; PASS
+> only with an executed test of this record. Evidence: `~/.local/share/pe-evidence/2026-12-16-c10-seed-m11/wp-c11/`.
+
+## 1. Scope and sources
+
+Built: the versioned public discovery contract `pe-commerce-discovery/1` ([public-discovery-contract.md](public-discovery-contract.md))
+for PE's OWN businesses, shop locations and products; shop and product discovery with shop-category, product-category,
+neighbourhood, text and bbox filters; street exploration and shop comparison; building markers and multi-shop popup
+cards in the Twin map (MapLibre + deck.gl, the integrated renderer); a Social Commerce "Discover" page in the Weespas
+trade frontend; every card leads into the EXISTING shop page → catalogue → basket → order path.
+
+Settled directions applied (not reopened): OD-39 A (own shops only; M14 may consume this contract), OD-25 (no WeeStock
+credit / finance figure in any discovery payload), OD-38 (existing genuine verified ratings only), OD-29 / OD-30
+(unchanged), production renderer MapLibre + deck.gl only (no CesiumJS markers — lead reconciliation of AC-C11-5 /
+deliverable 9), the shop → building identity rule, the neighbourhood / ward distinction (lead reconciliation: the
+Commerce `neighbourhoods` are offered as NEIGHBOURHOOD areas, never wards; official ward filtering is unavailable).
+
+Sources read: plan 15 §9, §13.2 (IC-4), §14.2; 07 (M11 row); 02 §7.4; owner-decision register (OD-25, OD-29, OD-30,
+OD-38, OD-39); 14 (P-07 / P-08); WP-C7 … WP-C10 records; the existing code named in §4.
+
+## 2. Readiness (what the work rests on — inspected, 2026-12-16)
+
+| Dependency | State found | Consequence |
+|---|---|---|
+| Public shop / catalogue fields (WP-C8 / WP-C9) | present; pinned by `test_public_discovery_fields.py`, `test_api_disclosure.py` | cards reuse them; the discovery routes were added to both pins |
+| Shop → building link (WP-C7, `pe-identity-reference-result/1`) | present; `shops.building_identity_status = 'linked'` set only by applying a twin result | the building rule of the contract |
+| Twin admission state | `GET /v1/assets/{wsp_id}` (kind, status, origin_class, identity.current); a non-simulated building exists only through an admission (twin 0007) | the client confirms each identity before a marker; no twin migration or twin code change |
+| Verified ratings (`services/reviews.py`) | per seller, one per settled order | used as is; synthetic demo reviews (`demo-…`) excluded |
+| Standing commerce DB (read-only, runtime role) | 64 shops, **0 linked** to a building; 34 reviews, **all 34 by the synthetic demo seeder** | in the standing environment discovery shows no building and no rating — honestly |
+| Standing twin DB (lead, read-only) | asset 0, identity_admission 0, admin_boundary_version 0 | no marker can appear in the standing environment; ward filter unavailable |
+| M11 ward indicators | no admitted ward boundary | official ward filter: 409 `ward-boundaries-unavailable` |
+
+## 3. Contract
+
+`pe-commerce-discovery/1` — eight `GET` routes under `/api/v1/discovery` (`contract`, `neighbourhoods`, `shops`,
+`shops/{shop_id}`, `products`, `buildings`, `street`, `compare/{shop_id}`), all `discovery` access class (signed in, no
+shop context), reads only. Exact shapes, refusals and rules: [public-discovery-contract.md](public-discovery-contract.md).
+Weespas door for the Twin client: `GET /api/v1/insar/discovery/{buildings,street,shops/{shop_id},compare/{shop_id}}`.
+
+## 4. Implementation
+
+| Part | Files |
+|---|---|
+| Commerce contract | `commerce/services/discovery.py`, `commerce/schemas/discovery.py`, `commerce/routers/discovery.py` (new); `commerce/main.py` (router registration, additive); `commerce/core/rls.py` (one new owner-owned, non-updatable view `public_business_names` in `VIEWS` — additive; no table, no policy change; `core/database.py` unchanged) |
+| Weespas door | `weespas/services/commerce_discovery_client.py`, `weespas/routers/insar_discovery.py` (new); `weespas/main.py` (registration, additive) |
+| Twin client (MapLibre + deck.gl) | `src/lib/workspace/commerceDiscovery.ts`, `src/components/workspace/DiscoveryPopup.tsx`, `src/components/workspace/StreetExplorer.tsx` (new); `CityWorkspace.tsx` (minimal: the discovery hook replaces the old by-buildings hook, the popup replaces the old dialog, the withheld notice and the street panel button) |
+| Weespas trade frontend | `src/api/discovery.ts`, `src/pages/DiscoverPage.tsx` (new, route `/trade/discover`); `src/App.tsx` (route, additive) |
+| Generated | `docs/commerce/permission-catalogue.md` (regenerated by `scripts/permission_docs.py` for the eight routes) |
+
+Linked vs unlinked shops:
+- **Linked** (the twin applied a `linked` result for that canonical `wsp_id`, and the shop has a point): card carries
+  `building`; listed in `/discovery/buildings` for that identity; drawn under a marker ONLY when the twin answers, now,
+  that the identity is an active, admitted, non-simulated building. Otherwise the building is counted as "withheld"
+  on the map (no marker).
+- **Unlinked** (no link, conflict, review, unresolved, ambiguous, never checked, or no point): `building: null`; in the
+  shop / product lists, street exploration, comparison and its own card with its own published point only; never in a
+  building answer, never under a marker.
+
+## 5. Acceptance
+
+| Criterion | Status | Proven by |
+|---|---|---|
+| AC-C11-1 N eligible shops → one marker, a popup with exactly N separate cards (N = 1, 3, 8, ≥ 2 businesses); none → no marker | **PASS** (contract, client, real browser with the identity answer stubbed) | `test_discovery_contract.py::test_ac_c11_1_*` (SQLite + PostgreSQL); `DiscoveryPopup.test.tsx` (N = 1, 3, 8); `TwinBuildingInsarShops.test.tsx`; `twin/e2e/commerce-discovery.e2e.cjs` test 2 (8 / 3 / 1 cards in headless Chromium) |
+| Building rule (explicit link to an active admitted canonical identity only) | **PASS** | `test_building_rule_only_linked_shops_never_conflict_review_unmapped_or_proximity`; `commerceDiscovery.test.ts` (marker rule); `TwinBuildingInsarShops.test.tsx` (simulated / retired / not a building / twin down → no marker); e2e test 1 (REAL twin answer for a test registry → no marker, withheld notice) |
+| AC-C11-2 card → profile / catalogue → basket → order | **PASS** (API); browser: card link verified, the basket / order screens are the existing `/trade/shops/:id` | `test_ac_c11_2_*` (existing basket + checkout routes; no payment / receipt written); e2e test 2 (card href); `DiscoverPage.test.tsx` |
+| AC-C11-3 "butchers in Kilimani", product-category, combined | **PASS** (neighbourhood areas); official wards **BLOCKED** (no admitted boundary — unavailable, not zero) | `test_area_filters.py` |
+| AC-C11-4 / OD-25 0 private fields in any discovery response | **PASS** | `test_discovery_public_fields.py` (schema allow-list over all 8 routes, live sweep with a WeeStock-consenting seller, popup / comparison / street cards); `test_public_discovery_fields.py`, `test_api_disclosure.py`, `test_financial_permissions.py::test_no_discovery_response_carries_anything_financial_on_the_wire` (unchanged) |
+| RLS: public reads as `commerce_app` with no principal | **PASS** | `test_discovery_postgres.py` (production role model, no harness policy) |
+| AC-C11-5 markers in the integrated renderer; P-07 / P-08 repeated with markers | markers **PASS** (MapLibre + deck.gl only, by direction); P-07 / P-08 **NOT RUN** (no reference hardware / procedure); the exploratory software-WebGL timing test **FAILED its own sampling floor** (9 / 5 frames in 5 s) — no performance statement is made | e2e tests 2 and 4 (§8) |
+
+## 6. Evidence
+
+Runs and files: §8. P-07 / P-08: not measured. The exploratory frame timing (headless Chromium, SwiftShader, shared
+host under load, 3 markers) is `c11-twin-browser-4-playwright/wpc11-frame-timing.json`: without markers 9 frames in
+5 s (median 233 ms), with markers 5 frames (median 400 ms). Too few frames to compare anything; not P-07 / P-08; no
+threshold is claimed or changed.
+
+## 7. Limitations
+
+- Ratings are per SELLER (the existing mechanism); a seller with several businesses shows one rating on each. Synthetic
+  reviews are recognised only by the documented seeder prefix `demo-`.
+- The neighbourhoods are approximate rectangles; a shop's neighbourhood is resolved by the reverse-geocode priority rule.
+- Street geometry is the user's trace (no street register); street search matches shop points within a corridor.
+- In the standing environment there is no linked shop and no admitted identity: no marker can appear there today.
+- The browser test stubs the Weespas / Commerce answers (this twin stack has neither) and, in tests 2 – 4, the twin's
+  identity answer; the contract itself is proven in the Commerce suites. No real Weespas + Commerce + twin stack was run
+  together in a browser.
+- The legacy Weespas route `/insar/shops/by-buildings` and `lib/workspace/twinShops.ts` remain (the study-area view's
+  pins and other callers); the 3D city no longer uses them.
+- No reference-environment acceptance is claimed.
+
+## 8. Runs
+
+Evidence directory `~/.local/share/pe-evidence/2026-12-16-c10-seed-m11/wp-c11/` (each run: `.log` with command, cwd,
+exit and duration; `.junit.xml` where the tool writes one; `.meta`). Every command ran under the shared test lock;
+databases were disposable (ci/lib.sh / the twin e2e stack); the standing databases were only read (read-only
+transactions, runtime role) for §2's counts.
+
+| Run | Command (abridged) | DB | Exit | Collected / passed / failed / skipped | Duration |
+|---|---|---|---|---|---|
+| `c11-commerce-sqlite` | `run.sh … sqlite` — `test_discovery_contract.py test_area_filters.py test_discovery_public_fields.py test_public_discovery_fields.py test_api_disclosure.py test_tenant_isolation_api.py test_financial_permissions.py::test_no_discovery_response_carries_anything_financial_on_the_wire test_permission_engine.py test_permission_coverage.py` | SQLite (per test) | 0 | 155 / 155 / 0 / 0 | 368 s |
+| `c11-commerce-postgres` | `run.sh … postgres` — the same + `test_discovery_postgres.py`, as `commerce_app` | disposable PostgreSQL 14 + PostGIS | 0 | 159 / 159 / 0 / 0 | 458 s |
+| `c11-weespas` | `pytest tests/test_insar_discovery.py tests/test_authority_coverage.py tests/test_shops_by_buildings.py` | suite SQLite | 0 | 21 / 21 / 0 / 0 | 4 s |
+| `c11-twin-frontend` → `c11-twin-frontend-2` (after a hook fix) | `tsc -b --noEmit`; `vitest run commerceDiscovery.test.ts DiscoveryPopup.test.tsx TwinBuildingInsarShops.test.tsx CityWorkspace.test.tsx twinShops.test.ts` | — | 0 / 0 | 89 / 89 → 90 / 90 / 0 / 0 | 53 s / 47 s |
+| `c11-weespas-frontend` | `tsc --noEmit -p .`; `vitest run DiscoverPage.test.tsx routerContract.test.tsx` | — | 0 | 12 / 12 / 0 / 0 | 40 s |
+| `c11-twin-browser` | `python -m PE.twin.e2e.stack commerce-discovery.e2e.cjs` (headless Chromium) | disposable (stack) | 1 | 4: 1 failed (stack: "Authentication is temporarily unavailable"), 3 not run | 100 s |
+| `c11-twin-browser-2` | same | disposable | 1 | 4: 1 failed — a real client bug (an answer arriving after the view moved was dropped), fixed; 3 not run | 58 s |
+| `c11-twin-browser-3` | same | disposable | 1 | 4: 1 passed, 1 failed (neighbouring markers overlap and intercept a pointer click), 2 not run | 66 s |
+| `c11-twin-browser-4` | same (marker activated by keyboard) | disposable | 1 | 4: **3 passed** (real-twin withheld; markers + popup N = 8 / 3 / 1 + compare + card link; street exploration), 1 failed (exploratory timing sampling floor) | 117 s |
+
+Browser-test status: real browser (headless Chromium, SwiftShader WebGL) against the real twin stack; the Weespas /
+Commerce answers are stubbed in the browser (that stack has neither) and, for tests 2 – 4, the twin's identity answer
+too. No run of a real Weespas + Commerce + twin stack in one browser session.

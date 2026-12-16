@@ -293,6 +293,12 @@ VIEWS: dict[str, str] = {
     "shop_follower_counts": "SELECT shop_id, count(*) AS followers FROM shop_subscriptions GROUP BY shop_id",
     "comment_like_counts": "SELECT comment_id, count(*) AS likes FROM comment_likes GROUP BY comment_id",
     "listing_inquiry_inbox_seq": "SELECT seller_id, max(seq) AS max_seq FROM listing_inquiries GROUP BY seller_id",
+    # M11 / WP-C11 (public discovery contract pe-commerce-discovery/1): the TRADING NAME of an ACTIVE business is a
+    # published field (plan 15 §14.2); the businesses row itself (legal name, registration reference, owner) stays
+    # private. Two columns only, active businesses only. DISTINCT makes the view NOT auto-updatable: the runtime role's
+    # INSERT / UPDATE / DELETE grant on every owner relation (ops/db/privileges.py apply_grants) can never write
+    # businesses through it with the owner's rights (tests/test_discovery_postgres.py proves the refusal).
+    "public_business_names": "SELECT DISTINCT id AS business_id, trading_name FROM businesses WHERE status = 'active'",
 }
 
 TABLES: tuple[str, ...] = tuple(dict.fromkeys(p.table for p in POLICIES))

@@ -128,6 +128,30 @@ def authorise(db: Session, authority: Authority, permission: str, *, operation_r
 _TO_CONSUME = "pe_approvals_to_consume"
 
 
+def consume_approvals_now(db: Session) -> int:
+    """Use the approvals of this transaction's admitted actions NOW, in the order the database requires — for an
+    action whose own row is checked against its approval in the same transaction (2026-12-16, C10 defect 1B: a
+    Manager financial write under ``approval_required``; ``financial_records_guard`` requires the approval to be
+    consumed by this transaction BEFORE the record is inserted, and the record is flushed long before commit).
+
+      1. flush: the permission-decision row is written while the approval is still approved and unused (what
+         ``permission_decisions_guard`` requires);
+      2. mark each approval used and flush that update;
+      — then the caller inserts its record. All of it commits, or none of it: a rollback undoes the consumption
+      (``after_rollback`` forgets the pending list), so a failed action never leaves an approval used.
+
+    Returns the number of approvals consumed. Idempotent: the pending list is emptied, so ``before_commit`` does
+    nothing more for them."""
+    pending = db.info.pop(_TO_CONSUME, None)
+    if not pending:
+        return 0
+    db.flush()
+    for approval, when in pending:
+        approval.consumed_at = when
+    db.flush()
+    return len(pending)
+
+
 @event.listens_for(Session, "before_commit")
 def _consume_approvals(session):
     pending = session.info.pop(_TO_CONSUME, None)

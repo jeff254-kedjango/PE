@@ -1,0 +1,610 @@
+"""Public discovery of PE's OWN Commerce shops and products — contract ``pe-commerce-discovery/1`` (M11 / WP-C11).
+
+What this module serves (plan 15 §9; docs/commerce/public-discovery-contract.md — the authoritative contract text):
+
+  * SHOP CARDS — one card per shop location (``shop_id``), each with its own ``business_id``; shops sharing a
+    building are never collapsed, sharing a building says nothing about sharing a business, and one business may have
+    branches in many buildings. Only the published fields of plan 15 §14.2 plus the pre-existing public location
+    point (``BEYOND_14_2`` of tests/test_public_discovery_fields.py) — never a stock quantity, a supplier, a sales or
+    finance figure, a WeeStock credit profile / limit / status / balance / exposure (OD-25), a staff or membership
+    record, a customer record, a conversation, a presence entry, a registration reference, a legal name or an owner.
+  * PRODUCT CARDS — published, active, in-stock catalogue items (the buyer-visibility rule of the catalogue,
+    services/catalogue_items.public_items) with availability as a boolean, never the quantity, and their shop.
+  * BUILDINGS — the shops of up to ``BUILDINGS_BATCH_MAX`` canonical building identities. A shop is under a building
+    ONLY when the twin LINKED it (services/building_identity.shops_by_building: ``building_identity_status`` =
+    ``linked``, a point, exact ``wsp_id`` equality). Never by proximity, never by a candidate footprint, never by a
+    ``wsp_id`` this service derives. Whether that identity is still an ACTIVE, ADMITTED, non-simulated building is
+    the twin's to say: the web client checks it against the twin API (``GET /v1/assets/{wsp_id}``) before it draws a
+    marker — Commerce is given no twin data beyond ``wsp_id`` (plan 15 §9 item 7).
+  * An UNLINKED shop (no building, a building under review / in conflict / unresolved, or never checked) is still
+    discoverable — in the shop and product lists, the street exploration, the comparison and its own card — with its
+    own published point only (``location``) and ``building: null``. It is in no building answer.
+  * NEIGHBOURHOOD filter — the existing Commerce ``neighbourhoods`` rectangles (development / reverse-geocode areas,
+    approximate, services/reverse_geocode.py). They are NOT official wards and are never presented as such. A shop's
+    neighbourhood is the highest-priority rectangle containing its own point (the reverse-geocode rule); the filter
+    returns exactly the shops whose resolved neighbourhood is the one asked. OFFICIAL WARD filtering is UNAVAILABLE:
+    Commerce holds no ward boundaries, and wards come only from genuine admitted boundaries (M11 Core) — none is
+    admitted; asking for a ward is answered 409 ``ward-boundaries-unavailable`` (unavailable is not zero shops).
+  * STREET exploration — the shops whose OWN published point lies within ``width_m`` of a street centreline the client
+    supplies (from its map), ordered along the line. This is a spatial search of shop points along a line; it never
+    places a shop in a building.
+  * COMPARISON — up to ``COMPARE_MAX`` shop cards side by side with their published opening status, fulfilment options
+    and a summary of their PUBLIC catalogue (count of published in-stock items, product categories, public price
+    range). Nothing private.
+  * RATINGS — the EXISTING verified-purchase mechanism only (services/reviews: one review per SETTLED order, by its
+    buyer), summarised per seller as everywhere else in Commerce. Reviews written by the documented synthetic demo
+    seeders (reviewer ids ``demo-…``: scripts/seed_weesstock_credit.py and the trending / viewer demos) are not
+    genuine purchases and are never counted (OD-38). No new review, moderation or ranking.
+
+Reads only. Every query here runs as the restricted runtime role with NO shop context: the public-read policies of
+shops, listings, reviews, neighbourhoods, shop settings / hours, and the owner-owned, non-updatable view
+``public_business_names`` (core/rls.py VIEWS: the trading name of an ACTIVE business, nothing else). A shop of a
+business that is not active is not discoverable.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Iterable, Optional, Sequence
+
+from sqlalchemy import column, func, or_, table
+from sqlalchemy.orm import Session
+
+from PE.commerce.core import categories
+from PE.commerce.core.database import utcnow
+from PE.commerce.models.listing import POST_KIND_PRODUCT, Listing
+from PE.commerce.models.neighbourhood import Neighbourhood
+from PE.commerce.models.review import Review
+from PE.commerce.models.seller import LOCATION_MAPPED, Shop
+from PE.commerce.services import branches, building_identity, catalogue_items, operations, pricing
+from PE.commerce.services.operations import OperationError
+
+FORMAT = "pe-commerce-discovery/1"
+CONTRACT_DOC = "docs/commerce/public-discovery-contract.md"
+
+BUILDINGS_BATCH_MAX = 50              # = the existing by-building cap (schemas.SHOPS_BY_BUILDING_BATCH_MAX)
+BUILDINGS_RESULT_MAX = 500            # shops in one building answer; ``truncated`` says when cut
+PAGE_DEFAULT, PAGE_MAX = 20, 50
+COMPARE_MIN, COMPARE_MAX = 1, 4           # one shop alone is its comparison row; a comparison is 2 … 4
+STREET_POINTS_MAX = 20                # vertices of a supplied street centreline
+STREET_LENGTH_MAX_M = 5_000.0         # a street segment, not a city
+STREET_WIDTH_DEFAULT_M, STREET_WIDTH_MAX_M = 40.0, 200.0
+STREET_RESULT_MAX = 200
+Q_MAX = 80
+BBOX_MAX_DEG = 0.5                    # a bounding box larger than ~55 km on a side is refused
+
+# Reviews written by the documented synthetic demo seeders: never a genuine purchase (OD-38).
+SYNTHETIC_REVIEWER_PREFIX = "demo-"
+RATING_BASIS = "verified_purchase"    # services/reviews.py: the buyer of a SETTLED order, once per order
+RATING_SCOPE = "seller"               # the existing mechanism summarises per seller (reviews.seller_id)
+NEIGHBOURHOOD_BASIS = ("commerce neighbourhood rectangle (development / reverse-geocode area, approximate) — "
+                       "not an official ward or administrative boundary")
+WARD_UNAVAILABLE = ("official ward boundaries are not available to Commerce discovery: wards come only from genuine "
+                    "admitted boundaries (M11 Core) and none is admitted; unavailable is not zero")
+
+# The owner-owned view of the published trading names (core/rls.py VIEWS) — not part of Base.metadata.
+public_business_names = table("public_business_names", column("business_id"), column("trading_name"))
+
+_EARTH_M = 6_371_008.8
+
+
+# ----------------------------- validation -----------------------------
+
+def _check_shop_category(value: Optional[str]) -> None:
+    if value is not None and not categories.is_valid_category(value):
+        raise OperationError(422, "shop-category-unknown")
+
+
+def _check_product_category(value: Optional[str]) -> None:
+    if value is not None and not categories.is_valid_product_category(value):
+        raise OperationError(422, "product-category-unknown")
+
+
+def _check_q(q: Optional[str]) -> Optional[str]:
+    if q is None:
+        return None
+    q = q.strip()
+    if not q:
+        return None
+    if len(q) > Q_MAX:
+        raise OperationError(422, "q-too-long")
+    return q
+
+
+def _like(q: str) -> str:
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def parse_bbox(raw: Optional[str]) -> Optional[tuple[float, float, float, float]]:
+    """``west,south,east,north`` (EPSG:4326 degrees) or None."""
+    if raw is None or raw == "":
+        return None
+    try:
+        w, s, e, n = (float(v) for v in raw.split(","))
+    except ValueError:
+        raise OperationError(422, "bbox-invalid") from None
+    if not all(math.isfinite(v) for v in (w, s, e, n)) or not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
+        raise OperationError(422, "bbox-invalid")
+    if e - w > BBOX_MAX_DEG or n - s > BBOX_MAX_DEG:
+        raise OperationError(422, "bbox-too-large")
+    return w, s, e, n
+
+
+def parse_line(raw: Optional[str]) -> list[tuple[float, float]]:
+    """``lng,lat;lng,lat[;…]`` — 2 … STREET_POINTS_MAX vertices, at most STREET_LENGTH_MAX_M long."""
+    if not raw:
+        raise OperationError(422, "line-required")
+    pts: list[tuple[float, float]] = []
+    for part in raw.split(";"):
+        try:
+            lng, lat = (float(v) for v in part.split(","))
+        except ValueError:
+            raise OperationError(422, "line-invalid") from None
+        if not (math.isfinite(lng) and math.isfinite(lat) and -180 <= lng <= 180 and -90 <= lat <= 90):
+            raise OperationError(422, "line-invalid")
+        pts.append((lng, lat))
+    if not 2 <= len(pts) <= STREET_POINTS_MAX:
+        raise OperationError(422, "line-invalid")
+    length = sum(_metres(a, b) for a, b in zip(pts, pts[1:]))
+    if length <= 0:
+        raise OperationError(422, "line-invalid")
+    if length > STREET_LENGTH_MAX_M:
+        raise OperationError(422, "line-too-long")
+    return pts
+
+
+def check_ward(ward: Optional[str]) -> None:
+    if ward is not None:
+        raise OperationError(409, "ward-boundaries-unavailable")
+
+
+# ----------------------------- geometry (local metres; a street is short) -----------------------------
+
+def _metres(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat0 = math.radians((a[1] + b[1]) / 2)
+    dx = math.radians(b[0] - a[0]) * math.cos(lat0) * _EARTH_M
+    dy = math.radians(b[1] - a[1]) * _EARTH_M
+    return math.hypot(dx, dy)
+
+
+def _along(line: Sequence[tuple[float, float]], p: tuple[float, float]) -> tuple[float, float]:
+    """(distance along the line to the nearest point, distance off the line) in metres — an equirectangular projection
+    around the line's first vertex (exact enough for ≤ 5 km)."""
+    lat0 = math.radians(line[0][1])
+    kx, ky = math.cos(lat0) * _EARTH_M * math.pi / 180, _EARTH_M * math.pi / 180
+
+    def xy(q):
+        return ((q[0] - line[0][0]) * kx, (q[1] - line[0][1]) * ky)
+
+    px, py = xy(p)
+    best = (math.inf, 0.0)
+    walked = 0.0
+    for a, b in zip(line, line[1:]):
+        ax, ay = xy(a)
+        bx, by = xy(b)
+        dx, dy = bx - ax, by - ay
+        seg = math.hypot(dx, dy)
+        t = 0.0 if seg == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (seg * seg)))
+        off = math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+        if off < best[0]:
+            best = (off, walked + t * seg)
+        walked += seg
+    return best[1], best[0]
+
+
+# ----------------------------- neighbourhoods -----------------------------
+
+@dataclass(frozen=True)
+class _Area:
+    slug: str
+    name: str
+    min_lat: float
+    max_lat: float
+    min_lng: float
+    max_lng: float
+    priority: int
+
+
+def _areas(db: Session) -> list[_Area]:
+    rows = db.query(Neighbourhood).order_by(Neighbourhood.priority.asc(), Neighbourhood.slug.asc()).all()
+    return [_Area(r.slug, r.name, r.min_lat, r.max_lat, r.min_lng, r.max_lng, int(r.priority or 0)) for r in rows]
+
+
+def _resolve(areas: Iterable[_Area], lat, lng) -> Optional[_Area]:
+    """The reverse-geocode rule (services/reverse_geocode.py): the highest-priority rectangle containing the point."""
+    if lat is None or lng is None:
+        return None
+    for a in areas:                                   # ordered by priority, slug
+        if a.min_lat <= lat <= a.max_lat and a.min_lng <= lng <= a.max_lng:
+            return a
+    return None
+
+
+def neighbourhoods(db: Session) -> dict:
+    return {"format": FORMAT,
+            "neighbourhoods": [{"slug": a.slug, "name": a.name} for a in _areas(db)],
+            "neighbourhood_basis": NEIGHBOURHOOD_BASIS,
+            "wards": {"available": False, "reason": WARD_UNAVAILABLE}}
+
+
+def _area_by_slug(areas: list[_Area], slug: Optional[str]) -> Optional[_Area]:
+    if slug is None:
+        return None
+    for a in areas:
+        if a.slug == slug:
+            return a
+    raise OperationError(422, "neighbourhood-unknown")
+
+
+# ----------------------------- ratings (the existing verified mechanism) -----------------------------
+
+def verified_ratings(db: Session, seller_ids: Iterable[str]) -> dict[str, tuple[float, int]]:
+    """(average, count) per seller over GENUINE verified-purchase reviews: services/reviews.seller_ratings, minus the
+    reviews the documented synthetic demo seeders wrote. Sellers without one are absent (unrated)."""
+    ids = sorted({str(s) for s in seller_ids if s})
+    if not ids:
+        return {}
+    rows = (db.query(Review.seller_id, func.avg(Review.rating), func.count(Review.id))
+            .filter(Review.seller_id.in_(ids), ~Review.reviewer_uuid.like(SYNTHETIC_REVIEWER_PREFIX + "%"))
+            .group_by(Review.seller_id).all())
+    return {str(sid): (round(float(avg), 2), int(n)) for sid, avg, n in rows}
+
+
+def _rating_out(r: Optional[tuple[float, int]]) -> dict:
+    avg, n = r if r else (None, 0)
+    return {"average": avg, "count": n, "basis": RATING_BASIS, "scope": RATING_SCOPE}
+
+
+# ----------------------------- cards -----------------------------
+
+def _eligible(db: Session):
+    """Shops of ACTIVE businesses, with their published trading name."""
+    return (db.query(Shop, public_business_names.c.trading_name)
+            .join(public_business_names, public_business_names.c.business_id == Shop.business_id))
+
+
+def _building_out(shop: Shop) -> Optional[dict]:
+    wsp = building_identity.linked_wsp_id(shop)
+    if wsp is None or shop.location_status != LOCATION_MAPPED:
+        return None
+    return {"wsp_id": wsp, "floor": shop.floor, "unit": shop.unit, "shop_number": shop.shop_number,
+            "entrance": shop.entrance, "wayfinding": shop.wayfinding}
+
+
+def _location_out(shop: Shop) -> dict:
+    mapped = shop.location_status == LOCATION_MAPPED and shop.lat is not None and shop.lng is not None
+    return {"status": "mapped" if mapped else "unmapped",
+            "lat": shop.lat if mapped else None, "lng": shop.lng if mapped else None,
+            "basis": "shop_published_point"}
+
+
+def shop_card(shop: Shop, trading_name: Optional[str], areas: list[_Area], ratings: dict) -> dict:
+    area = _resolve(areas, shop.lat, shop.lng) if shop.location_status == LOCATION_MAPPED else None
+    return {
+        "shop_id": str(shop.id),
+        "business_id": str(shop.business_id),
+        "trading_name": trading_name,
+        "name": shop.name,
+        "shop_category": shop.category,
+        "description": shop.description,
+        "media": {"avatar_url": shop.avatar_url, "banner_url": shop.banner_url},
+        "location": _location_out(shop),
+        "building": _building_out(shop),
+        "neighbourhood": {"slug": area.slug, "name": area.name} if area else None,
+        "rating": _rating_out(ratings.get(str(shop.seller_id))),
+    }
+
+
+def _cards(db: Session, rows, areas: Optional[list[_Area]] = None) -> list[dict]:
+    areas = _areas(db) if areas is None else areas
+    ratings = verified_ratings(db, [s.seller_id for s, _t in rows])
+    return [shop_card(s, t, areas, ratings) for s, t in rows]
+
+
+def _has_public_item(product_category: Optional[str] = None):
+    """EXISTS a published, active, in-stock product item of the shop (of the category, when given)."""
+    q = (Listing.shop_id == Shop.id) & Listing.is_public_clause() & (Listing.post_kind == POST_KIND_PRODUCT) \
+        & (Listing.stock_qty > 0)
+    if product_category is not None:
+        q = q & (Listing.product_category == product_category)
+    return Listing.__table__.select().where(q).exists()
+
+
+def _in_rect(q, area: _Area):
+    return q.filter(Shop.location_status == LOCATION_MAPPED, Shop.lat >= area.min_lat, Shop.lat <= area.max_lat,
+                    Shop.lng >= area.min_lng, Shop.lng <= area.max_lng)
+
+
+def _in_bbox(q, bbox):
+    w, s, e, n = bbox
+    return q.filter(Shop.location_status == LOCATION_MAPPED, Shop.lat >= s, Shop.lat <= n, Shop.lng >= w,
+                    Shop.lng <= e)
+
+
+def search_shops(db: Session, *, shop_category: Optional[str] = None, product_category: Optional[str] = None,
+                 neighbourhood: Optional[str] = None, ward: Optional[str] = None, q: Optional[str] = None,
+                 bbox: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None) -> dict:
+    """Shop cards, ordered by shop id (keyset cursor). Filters combine (AND)."""
+    check_ward(ward)
+    _check_shop_category(shop_category)
+    _check_product_category(product_category)
+    q = _check_q(q)
+    box = parse_bbox(bbox)
+    n = min(limit or PAGE_DEFAULT, PAGE_MAX)
+    areas = _areas(db)
+    area = _area_by_slug(areas, neighbourhood)
+    query = _eligible(db)
+    if shop_category is not None:
+        query = query.filter(Shop.category == shop_category)
+    if product_category is not None:
+        query = query.filter(_has_public_item(product_category))
+    if q is not None:
+        query = query.filter(or_(Shop.name.ilike(_like(q), escape="\\"),
+                                 public_business_names.c.trading_name.ilike(_like(q), escape="\\")))
+    if box is not None:
+        query = _in_bbox(query, box)
+    if area is not None:
+        query = _in_rect(query, area)
+    after = operations.decode_cursor(cursor, 1)
+    if after is not None:
+        query = query.filter(Shop.id > after[0])
+    query = query.order_by(Shop.id)
+    out: list = []
+    last_id = None
+    # A neighbourhood filter keeps only the shops whose RESOLVED neighbourhood is the one asked (rectangles overlap):
+    # read in chunks until the page is full or the rows end.
+    chunk = n + 1 if area is None else max(4 * n, 50)
+    offset = 0
+    exhausted = False
+    while len(out) <= n:
+        rows = query.offset(offset).limit(chunk).all()
+        offset += len(rows)
+        if len(rows) < chunk:
+            exhausted = True
+        for s, t in rows:
+            if area is not None and (_resolve(areas, s.lat, s.lng) or area).slug != area.slug:
+                continue
+            out.append((s, t))
+            if len(out) > n:
+                break
+        if exhausted or len(out) > n:
+            break
+    more = len(out) > n
+    out = out[:n]
+    if out:
+        last_id = str(out[-1][0].id)
+    return {"format": FORMAT, "shops": _cards(db, out, areas),
+            "next_cursor": operations.encode_cursor(last_id) if more and last_id else None,
+            "neighbourhood_basis": NEIGHBOURHOOD_BASIS if area is not None else None}
+
+
+def shop(db: Session, shop_id: str) -> dict:
+    """One shop's card with its published opening status and fulfilment options; 404 unless discoverable."""
+    row = _eligible(db).filter(Shop.id == shop_id).one_or_none()
+    if row is None:
+        raise OperationError(404, "not-found")
+    card = _cards(db, [row])[0]
+    return {"format": FORMAT, "shop": {**card, **_open_and_fulfilment(db, shop_id)}}
+
+
+def _open_and_fulfilment(db: Session, shop_id: str) -> dict:
+    st = branches.status_of(db, shop_id)
+    f = branches.fulfilment_of(db, shop_id)
+    return {"hours": {"state": st["state"], "open_now": st["open_now"], "next_change_at": st["next_change_at"]},
+            "fulfilment": {k: f.get(k) for k in ("collection_offered", "delivery_offered")}}
+
+
+def buildings(db: Session, wsp_ids: Sequence[str]) -> dict:
+    """Shop cards of up to BUILDINGS_BATCH_MAX canonical building identities, grouped by building. Only shops the twin
+    LINKED (exact ``wsp_id``) with a point, of active businesses; every shop its own card. A building with none is
+    absent — never an error, never a nearest-building guess."""
+    asked = list(dict.fromkeys(wsp_ids))
+    if not 1 <= len(asked) <= BUILDINGS_BATCH_MAX:
+        raise OperationError(422, "wsp-id-count")
+    if not all(building_identity.is_canonical_wsp_id(w) for w in asked):
+        raise OperationError(422, "wsp-id-not-canonical")
+    linked, truncated = building_identity.shops_by_building(db, asked, limit=BUILDINGS_RESULT_MAX)
+    ids = [str(s.id) for s in linked]
+    rows = _eligible(db).filter(Shop.id.in_(ids)).order_by(Shop.wsp_id, Shop.id).all() if ids else []
+    grouped: dict[str, list[dict]] = {}
+    for card in _cards(db, rows):
+        b = card["building"]
+        if b is None or b["wsp_id"] not in asked:          # defensive: only what was asked, only what is linked
+            continue
+        grouped.setdefault(b["wsp_id"], []).append(card)
+    return {"format": FORMAT,
+            "buildings": [{"wsp_id": w, "shops": grouped[w]} for w in asked if w in grouped],
+            "truncated": truncated, "building_rule": "linked_by_twin_reference_only"}
+
+
+def street(db: Session, line: str, *, width_m: Optional[float] = None, shop_category: Optional[str] = None,
+           product_category: Optional[str] = None) -> dict:
+    """The discoverable shops whose own published point lies within ``width_m`` of the supplied centreline, ordered
+    along it (``along_m``), each with its distance off the line (``offset_m``)."""
+    pts = parse_line(line)
+    width = STREET_WIDTH_DEFAULT_M if width_m is None else float(width_m)
+    if not (math.isfinite(width) and 1 <= width <= STREET_WIDTH_MAX_M):
+        raise OperationError(422, "width-invalid")
+    _check_shop_category(shop_category)
+    _check_product_category(product_category)
+    lat_pad = width / 111_000.0
+    lng_pad = width / max(1.0, 111_000.0 * math.cos(math.radians(pts[0][1])))
+    w = min(p[0] for p in pts) - lng_pad
+    e = max(p[0] for p in pts) + lng_pad
+    s = min(p[1] for p in pts) - lat_pad
+    n = max(p[1] for p in pts) + lat_pad
+    query = _in_bbox(_eligible(db), (w, s, e, n))
+    if shop_category is not None:
+        query = query.filter(Shop.category == shop_category)
+    if product_category is not None:
+        query = query.filter(_has_public_item(product_category))
+    hits = []
+    for shop_row, t in query.order_by(Shop.id).limit(5_000).all():
+        along, off = _along(pts, (shop_row.lng, shop_row.lat))
+        if off <= width:
+            hits.append((along, off, shop_row, t))
+    hits.sort(key=lambda h: (h[0], str(h[2].id)))
+    truncated = len(hits) > STREET_RESULT_MAX
+    hits = hits[:STREET_RESULT_MAX]
+    cards = _cards(db, [(h[2], h[3]) for h in hits])
+    for card, h in zip(cards, hits):
+        card["street"] = {"along_m": round(h[0], 1), "offset_m": round(h[1], 1)}
+    length = sum(_metres(a, b) for a, b in zip(pts, pts[1:]))
+    return {"format": FORMAT, "shops": cards, "truncated": truncated,
+            "street": {"length_m": round(length, 1), "width_m": width, "points": len(pts),
+                       "basis": "client_supplied_centreline"}}
+
+
+def compare(db: Session, shop_ids: Sequence[str]) -> dict:
+    """COMPARE_MIN … COMPARE_MAX discoverable shops side by side (the first is the path's). 404 if any is not
+    discoverable (no partial comparison)."""
+    ids = list(dict.fromkeys(shop_ids))
+    if not COMPARE_MIN <= len(ids) <= COMPARE_MAX:
+        raise OperationError(422, "compare-count")
+    rows = _eligible(db).filter(Shop.id.in_(ids)).all()
+    if len(rows) != len(ids):
+        raise OperationError(404, "not-found")
+    order = {sid: i for i, sid in enumerate(ids)}
+    rows.sort(key=lambda r: order[str(r[0].id)])
+    out = []
+    for card in _cards(db, rows):
+        sid = card["shop_id"]
+        out.append({**card, **_open_and_fulfilment(db, sid), "catalogue": _catalogue_summary(db, sid)})
+    return {"format": FORMAT, "shops": out}
+
+
+def _catalogue_summary(db: Session, shop_id: str) -> dict:
+    """Of the shop's PUBLIC catalogue only (the items anybody can list at GET /shops/{id}/items). Prices are the
+    public item's own (services/catalogue_items.public_item_out: a variant item is priced by its active variants)."""
+    rows = (db.query(Listing).filter(Listing.shop_id == shop_id, Listing.is_public_clause(),
+                                     Listing.post_kind == POST_KIND_PRODUCT, Listing.stock_qty > 0)
+            .order_by(Listing.id).limit(500).all())
+    now = utcnow()
+    offers = pricing.live_offers(db, shop_id, now) if rows else []
+    variants = catalogue_items.variants_of(db, [str(r.id) for r in rows if r.has_variants], active_only=True)
+    prices: list[int] = []
+    for r in rows:
+        item = catalogue_items.public_item_out(r, "", variants.get(str(r.id), []), offers, now)
+        if item["has_variants"]:
+            prices += [v["effective_price_cents"] for v in item["variants"] if v.get("effective_price_cents") is not None]
+        elif item.get("effective_price_cents") is not None:
+            prices.append(item["effective_price_cents"])
+    currencies = sorted({r.currency for r in rows if r.currency})
+    return {"published_items": len(rows),
+            "product_categories": sorted({r.product_category for r in rows if r.product_category}),
+            "price_range_cents": {"min": min(prices), "max": max(prices)} if prices else None,
+            "currency": currencies[0] if len(currencies) == 1 else None}
+
+
+def search_products(db: Session, *, product_category: Optional[str] = None, shop_category: Optional[str] = None,
+                    neighbourhood: Optional[str] = None, ward: Optional[str] = None, q: Optional[str] = None,
+                    bbox: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None) -> dict:
+    """Product cards (published, active, in stock) of discoverable shops, newest first, each with its shop's card."""
+    check_ward(ward)
+    _check_shop_category(shop_category)
+    _check_product_category(product_category)
+    q = _check_q(q)
+    box = parse_bbox(bbox)
+    n = min(limit or PAGE_DEFAULT, PAGE_MAX)
+    areas = _areas(db)
+    area = _area_by_slug(areas, neighbourhood)
+    query = (db.query(Listing, Shop, public_business_names.c.trading_name)
+             .join(Shop, Shop.id == Listing.shop_id)
+             .join(public_business_names, public_business_names.c.business_id == Shop.business_id)
+             .filter(Listing.is_public_clause(), Listing.post_kind == POST_KIND_PRODUCT, Listing.stock_qty > 0))
+    if product_category is not None:
+        query = query.filter(Listing.product_category == product_category)
+    if shop_category is not None:
+        query = query.filter(Shop.category == shop_category)
+    if q is not None:
+        query = query.filter(or_(Listing.title.ilike(_like(q), escape="\\"),
+                                 Listing.description.ilike(_like(q), escape="\\")))
+    if box is not None:
+        query = _in_bbox(query, box)
+    if area is not None:
+        query = _in_rect(query, area)
+    before = operations.decode_cursor(cursor, 2)
+    if before is not None:
+        from PE.commerce.services import inventory
+        when = inventory._dt(before[0])
+        query = query.filter(or_(Listing.created_at < when, (Listing.created_at == when) & (Listing.id < before[1])))
+    query = query.order_by(Listing.created_at.desc(), Listing.id.desc())
+    picked: list = []
+    offset, chunk = 0, (n + 1 if area is None else max(4 * n, 50))
+    while len(picked) <= n:
+        rows = query.offset(offset).limit(chunk).all()
+        offset += len(rows)
+        for lst, s, t in rows:
+            if area is not None and (_resolve(areas, s.lat, s.lng) or area).slug != area.slug:
+                continue
+            picked.append((lst, s, t))
+            if len(picked) > n:
+                break
+        if len(rows) < chunk or len(picked) > n:
+            break
+    more = len(picked) > n
+    picked = picked[:n]
+    now = utcnow()
+    shop_ids = sorted({str(s.id) for _l, s, _t in picked})
+    offers = {sid: pricing.live_offers(db, sid, now) for sid in shop_ids}
+    variants = catalogue_items.variants_of(db, [str(lst.id) for lst, _s, _t in picked if lst.has_variants],
+                                           active_only=True)
+    ratings = verified_ratings(db, [s.seller_id for _l, s, _t in picked])
+    items = []
+    for lst, s, t in picked:
+        item = catalogue_items.public_item_out(lst, s.business_id, variants.get(str(lst.id), []),
+                                               offers.get(str(s.id), []), now)
+        item = {k: item[k] for k in PRODUCT_FIELDS}
+        item["shop"] = shop_card(s, t, areas, ratings)
+        items.append(item)
+    nxt = None
+    if more and picked:
+        last = picked[-1][0]
+        nxt = operations.encode_cursor(last.created_at.isoformat(), last.id)
+    return {"format": FORMAT, "products": items, "next_cursor": nxt,
+            "neighbourhood_basis": NEIGHBOURHOOD_BASIS if area is not None else None}
+
+
+# The product card: the public catalogue item (schemas/operations.py PublicItemOut) as published — §14.2's name,
+# description, media, category, variant names, public price, availability as a boolean.
+PRODUCT_FIELDS = ("id", "shop_id", "business_id", "title", "description", "media_urls", "item_kind",
+                  "product_category", "currency", "pricing_mode", "price_cents", "effective_price_cents", "offer",
+                  "in_stock", "has_variants", "variants")
+
+
+def contract() -> dict:
+    """The machine-readable summary of the contract (for the web clients and for M14, which may consume it — OD-39 A).
+    The authoritative text: docs/commerce/public-discovery-contract.md."""
+    return {
+        "format": FORMAT,
+        "document": CONTRACT_DOC,
+        "scope": "PE's own Commerce businesses, shop locations and products only (OD-39 A); no third-party places",
+        "routes": [
+            "GET /api/v1/discovery/contract",
+            "GET /api/v1/discovery/neighbourhoods",
+            "GET /api/v1/discovery/shops",
+            "GET /api/v1/discovery/shops/{shop_id}",
+            "GET /api/v1/discovery/products",
+            "GET /api/v1/discovery/buildings",
+            "GET /api/v1/discovery/street",
+            "GET /api/v1/discovery/compare/{shop_id}",
+        ],
+        "identities": {"shop_id": "one shop location", "business_id": "the business the shop belongs to",
+                       "wsp_id": "the twin's permanent building identity (present only when the twin linked it)",
+                       "rule": "wsp_id, business_id and shop_id are distinct; one building may hold many shops of "
+                               "many businesses; one business may have shops in many buildings"},
+        "building_rule": ("a shop is under a building only when the twin LINKED its reference to that canonical "
+                          "wsp_id; never by proximity or candidate footprint; the client confirms the identity is an "
+                          "active, admitted, non-simulated building at the twin before drawing a marker"),
+        "rating": {"basis": RATING_BASIS, "scope": RATING_SCOPE,
+                   "excluded": "reviews written by the documented synthetic demo seeders (reviewer id 'demo-…')"},
+        "neighbourhood_basis": NEIGHBOURHOOD_BASIS,
+        "wards": {"available": False, "reason": WARD_UNAVAILABLE},
+        "never_public": ["stock quantities", "supplier data and prices", "sales and finance figures",
+                         "WeeStock credit profile, limits, status, balances, exposure (OD-25)",
+                         "staff and membership data", "customer records", "conversations", "presence entries",
+                         "registration references", "legal name", "owner identity"],
+        "limits": {"buildings_batch_max": BUILDINGS_BATCH_MAX, "page_max": PAGE_MAX, "compare_max": COMPARE_MAX,
+                   "street_points_max": STREET_POINTS_MAX, "street_length_max_m": STREET_LENGTH_MAX_M,
+                   "street_width_max_m": STREET_WIDTH_MAX_M, "bbox_max_deg": BBOX_MAX_DEG},
+    }

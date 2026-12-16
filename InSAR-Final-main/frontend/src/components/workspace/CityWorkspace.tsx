@@ -44,7 +44,9 @@ import {
 import {
   INSAR_STATE_LABEL, aoiAt, buildInsarIndex, buildingAnchor, centreOf, classifyTwinBuilding, countStates, identitiesOf, type InsarCounts,
 } from "../../lib/workspace/insarStatus";
-import { useBuildingShops } from "../../lib/workspace/twinShops";
+// M11 / WP-C11: the shops of the twin's buildings come from Commerce's public discovery contract, drawn only for
+// identities the twin confirms as active admitted buildings (lib/workspace/commerceDiscovery.ts)
+import { useDiscoveryBuildings } from "../../lib/workspace/commerceDiscovery";
 import type { IdentityCollection } from "../../lib/workspace/mapStyle";
 import { INFRA_MAX_VIEW_KM2 } from "../../lib/workspace/infrastructure";
 import type { Theme } from "../../lib/workspace/palette";
@@ -52,7 +54,8 @@ import { DataProvenanceNote, ExportButton, NarrativeCard, PhenomenonLegend } fro
 import { Chip, ErrorNote } from "../identity/ui";
 import RadarLoader from "../ui/RadarLoader";
 import { BuildingInspector, type Selection } from "./BuildingInspector";
-import { BuildingShopsDialog } from "./BuildingShops";
+import { DiscoveryPopup } from "./DiscoveryPopup";
+import { StreetExplorer, type TraceMap } from "./StreetExplorer";
 import { LayerPanel, type MetricOption } from "./LayerPanel";
 import { InfrastructureInfo, InfrastructurePanel } from "./Infrastructure";
 import { useInfrastructure } from "./useInfrastructure";
@@ -413,6 +416,7 @@ export function CityWorkspace() {
     setShopsSeen((cur) => (cur.count === info.shops.count && cur.partial === info.shops.partial ? cur : info.shops));
   }, []);
   const onScene = useCallback((h: SceneHandle | null) => { sceneHandle.current = h; }, []);
+  const getTraceMap = useCallback(() => (sceneHandle.current?.map ?? null) as unknown as TraceMap | null, []);
   // Arriving via "View Building Risk Analysis": the building's analysis is brought into view (the user came for it).
   const buildingCard = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -451,7 +455,8 @@ export function CityWorkspace() {
     const sorted = [...ids].sort();
     return { ids: sorted, key: sorted.join(",") };
   }, [twinShopsOn, stream, stats]);
-  const buildingShops = useBuildingShops(inView.ids, inView.key, twinShopsOn);
+  const buildingShops = useDiscoveryBuildings(inView.ids, inView.key, twinShopsOn);
+  const [streetOpen, setStreetOpen] = useState(false);
   const markersMemo = useRef<{ sig: string; list: ShopMarker[] }>({ sig: "", list: [] });
   const shopMarkers = useMemo(() => {
     if (!twinShopsOn || !stream || buildingShops.byWsp.size === 0) return null;
@@ -802,7 +807,7 @@ export function CityWorkspace() {
           </Suspense>
 
           {shopsOf && (buildingShops.byWsp.get(shopsOf)?.length ?? 0) > 0 && (
-            <BuildingShopsDialog wspId={shopsOf} shops={buildingShops.byWsp.get(shopsOf) ?? []} onClose={closeShops}
+            <DiscoveryPopup wspId={shopsOf} cards={buildingShops.byWsp.get(shopsOf) ?? []} onClose={closeShops}
               onSelectBuilding={(w) => { closeShops(); selectTwinRef(w); }} />
           )}
 
@@ -907,6 +912,20 @@ export function CityWorkspace() {
                   title="The InSAR data of the study area in view is generated demonstration data, not satellite observations of these buildings.">
                   InSAR here: simulated data
                 </div>
+              )}
+              {twinShown && twinShopsOn && buildingShops.withheld > 0 && (
+                <div className="rounded border border-amber-300/30 bg-ink-950/90 px-2 py-1 text-[11px] text-amber-300" data-testid="twin-shops-withheld"
+                  title="Commerce lists shops for these buildings, but the twin did not confirm the identity as an active, admitted building: no marker is drawn (the shops stay discoverable in the shop lists).">
+                  {buildingShops.withheld} building{buildingShops.withheld === 1 ? "" : "s"} with shops not confirmed by the twin: no marker
+                </div>
+              )}
+              {twinShown && twinShopsOn && (
+                streetOpen
+                  ? <StreetExplorer getMap={getTraceMap} onClose={() => setStreetOpen(false)} />
+                  : <button type="button" onClick={() => setStreetOpen(true)} data-testid="street-explorer-open"
+                      className="pointer-events-auto rounded border border-wire-600 bg-ink-950/90 px-2 py-1 text-[11px] text-slate-200 hover:border-signal-cyan">
+                      Shops along a street
+                    </button>
               )}
               {twinShown && buildingShops.partial && layerStates.shops.on && (
                 <div className="rounded border border-amber-300/30 bg-ink-950/90 px-2 py-1 text-[11px] text-amber-300" data-testid="twin-shops-unavailable">Shops unavailable</div>

@@ -197,6 +197,12 @@ idle. Screenshots: `E/pilot-browser/pilot-<county>.png`.
 
 ## 6. Renderer: deck.gl or CesiumJS — status
 
+> **Decided 2026-12-16 (Project Owner direction in the assignment of that date; register "Update — 2026-12-16").**
+> MapLibre + deck.gl is the **production renderer**. CesiumJS stays a comparison / benchmark path only
+> (`dev/bench/twin/m6`), not a second production renderer. The text below is the status as written before that
+> direction and is kept as history. The direction does **not** settle performance: P-07 / P-08 acceptance on the
+> reference profiles remains unresolved (§5–§6 and document 05).
+
 **Not decided.** The decision rule (keep deck.gl if it meets the lower-capability profile; consider CesiumJS only
 if deck.gl fails and CesiumJS measurably does better) needs measurements on the LC profile, which this phase does
 not have. What exists:

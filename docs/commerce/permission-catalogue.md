@@ -180,6 +180,14 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `GET /api/v1/catalogue/items/{listing_id}` | `discovery` | — | — |
 | `PATCH /api/v1/comments/{comment_id}/hidden` | `reputation.comment.moderate` | owner-account | platform |
 | `POST /api/v1/comments/{comment_id}/like` | `self` | — | — |
+| `GET /api/v1/discovery/buildings` | `discovery` | — | — |
+| `GET /api/v1/discovery/compare/{shop_id}` | `discovery` | — | — |
+| `GET /api/v1/discovery/contract` | `discovery` | — | — |
+| `GET /api/v1/discovery/neighbourhoods` | `discovery` | — | — |
+| `GET /api/v1/discovery/products` | `discovery` | — | — |
+| `GET /api/v1/discovery/shops` | `discovery` | — | — |
+| `GET /api/v1/discovery/shops/{shop_id}` | `discovery` | — | — |
+| `GET /api/v1/discovery/street` | `discovery` | — | — |
 | `GET /api/v1/feed` | `discovery` | — | — |
 | `GET /api/v1/flash-sales` | `discovery` | — | — |
 | `PATCH /api/v1/inquiries/{inquiry_id}/read` | `customers.inquiry.mark_read` | owner-account | — |
@@ -320,4 +328,4 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `GET /health/authority` | `public` | — | — |
 | `GET /health/ready` | `public` | — | — |
 
-168 routes: 22 discovery, 11 financial, 58 membership, 42 owner-account, 3 platform, 3 public, 29 self.
+176 routes: 30 discovery, 11 financial, 58 membership, 42 owner-account, 3 platform, 3 public, 29 self.

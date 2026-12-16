@@ -36,6 +36,8 @@ from PE.weespas.routers.metering import router as metering_router
 from PE.weespas.routers.policy import router as policy_router
 from PE.weespas.routers.insar import router as insar_router
 from PE.weespas.routers.insar_telemetry import router as insar_telemetry_router
+# M11 / WP-C11: the Twin client's door to Commerce's public discovery contract (pe-commerce-discovery/1)
+from PE.weespas.routers.insar_discovery import router as insar_discovery_router
 from PE.weespas.routers.notifications import router as notifications_router
 from PE.weespas.routers.flag_reviews import router as flag_reviews_router
 from PE.weespas.routers.commerce import router as commerce_router
@@ -199,6 +201,7 @@ app.include_router(metering_router, prefix="/api/v1", tags=["metering"])
 app.include_router(policy_router, prefix="/api/v1", tags=["policy"])
 app.include_router(insar_router, prefix="/api/v1", tags=["insar"])
 app.include_router(insar_telemetry_router, prefix="/api/v1", tags=["insar-telemetry"])
+app.include_router(insar_discovery_router, prefix="/api/v1", tags=["insar"])
 app.include_router(notifications_router, prefix="/api/v1", tags=["notifications"])
 app.include_router(flag_reviews_router, prefix="/api/v1", tags=["flag-reviews"])
 app.include_router(commerce_router, prefix="/api/v1", tags=["commerce"])

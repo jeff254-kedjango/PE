@@ -760,6 +760,13 @@ additive, proven on disposable PostgreSQL including an upgrade from the baseline
     - AC-C11-4 0 private fields in any discovery response (schema allow-list test over every route).
     - AC-C11-5 Markers in both renderer paths; the 3D view's P-07 / P-08 measurements repeated with markers on, under
       the same thresholds (no threshold changed).
+    - *Reconciled 2026-12-16 (Owner directions, register "Update — 2026-12-16"):* the production renderer is
+      MapLibre + deck.gl; "both renderer paths" in §5, deliverable 9 and AC-C11-5 is read as **the production renderer
+      (MapLibre + deck.gl)** — CesiumJS is a benchmark path, not an acceptance target. OD-39 (a) is adopted: WP-C11
+      owns PE's own shops; M14 third-party places. PRIV-SHOP-04 is excluded from discovery (OD-25, M11 scope);
+      ratings are existing verified ones only (OD-38, M11 scope). Areas: official wards only from genuine admitted
+      boundaries (M11 Core); the existing `neighbourhoods` may serve as a *neighbourhood* filter, never labelled as
+      wards. Record: [`wp-c11-acceptance-record.md`](../commerce/wp-c11-acceptance-record.md).
 11. **Verification.** `test_discovery_contract.py`, `test_discovery_public_fields.py`, `test_area_filters.py`;
     `twin/e2e/twin3d.e2e.cjs` + a new `commerce-discovery.e2e.cjs` (headless) for markers, popups, card → catalogue →
     basket; `dev/bench/twin/m6` campaign with markers.

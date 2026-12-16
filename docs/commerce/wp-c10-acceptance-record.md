@@ -308,3 +308,62 @@ CHECKs, replaced functions/policies) — no data rewrite to reverse.
 Owner signing key; Manager financial authority; OD-31 ([proposal](od-31-od-32-proposals.md)); OD-32 (idem);
 OD-33 channels ([receipts-and-notifications](receipts-and-notifications.md)); OD-34 eTIMS (disabled); shop-order
 commission; financial visibility; applying the Commerce upgrade to the real database.
+
+## 9. 2026-12-16 — the three reproduced C10 defects corrected (baseline `00be017`; engineering record, not Owner acceptance)
+
+Baseline: `00be017` ("Promote selected M9 M10 and Commerce C9 C10 implementation"), clean and equal to `origin/main`
+at the start. The corrections below are on the working tree, **uncommitted**. Evidence:
+`~/.local/share/pe-evidence/2026-12-16-c10-seed-m11/c10/` (a new directory — nothing of another session is in it).
+All database tests: DISPOSABLE PostgreSQL 14.24 clusters started by `ci/lib.sh`, production role model, the real
+application as `commerce_app` (not superuser, no BYPASSRLS) with database-verified principals; direct SQL as
+`commerce_app` and as the migration credential. No standing database was touched.
+
+| Defect | Correction | Where |
+| --- | --- | --- |
+| **1A** An Idempotency-Key replayed a previous financial operation when reused for another order, amount, currency, method or correction | Canonical request fingerprint (`pe-fin-idem/1`: operation, order, exact integer cents via `Decimal` — floats refused —, currency upper-cased and defaulted to the order's, method; for corrections the resolved original record, resolved amount, normalised direction and reason) stored in `idempotency_keys.request_fingerprint`; replay only on an equal fingerprint, else `409 idempotency-key-reused`; a financial key without a fingerprint (pre-upgrade row) is never assumed identical (`409 idempotency-key-unverifiable`). The key is now checked **under the order lock**, so a concurrent identical retry replays (previously it met `409 already-paid`) and a concurrent mismatched reuse is refused, also on the unique-violation path. Database: CHECK `ck_idempotency_financial_fingerprint` (every `fin-*` key carries a 64-hex fingerprint; NOT VALID on upgraded databases), trigger `trg_idempotency_keys_financial_guard` (a financial key's scope / key / resource / fingerprint / status cannot be re-pointed by any writer, the table owner included; registered in readiness). Optional `currency` on `PaymentIn` (must equal the order's). | `services/financial_records.py`, `services/operations.py`, `models/order.py`, `core/rls_financial.py`, `core/database.py`, `ops/db/privileges.py`, `schemas/finance.py`, `routers/finance.py` |
+| **1B** A valid Manager `approval_required` financial write was refused by the database (approval consumed at `before_commit`; record flushed earlier) | `authorisation.consume_approvals_now`: flush the decision while the approval is approved and unused → mark the approval used and flush → insert the record → settlement, receipt, outbox → commit. One transaction; a rollback undoes the consumption. Guards unchanged. | `services/authorisation.py`, `services/financial_records.py` |
+| **1C** The database accepted a settlement authored by another writer than its payment | `financial_records_guard`: a settlement's `actor_user_uuid`, `actor_role`, `permission`, `delegation_id` must equal the linked payment's — for every writer | `core/rls_financial.py` |
+
+**Tests** (`commerce/tests/test_c10_defects_postgres.py`, new — 11 tests):
+
+| Case | Result |
+| --- | --- |
+| 1A reuse with another order / amount / currency / method → 409; identical and equivalent spellings (currency named, lower-case) → replay | PASS |
+| 1A refund (amount, reason), correction (target, direction, amount), adjustment (direction) reuse → 409; whitespace-equivalent reason → replay | PASS |
+| 1A same key text, another actor / another shop → three independent operations | PASS |
+| 1A 6 concurrent identical payments → 6 × 201, 1 performed + 5 replays, 1 payment, 1 receipt, 1 key row | PASS |
+| 1A concurrent mismatched reuse (two orders; one order two methods) → one 201, one 409 | PASS |
+| 1A direct SQL as `commerce_app`: fin key without / with malformed fingerprint refused (CHECK); no UPDATE reach; as table owner: re-pointing refused (trigger) | PASS |
+| 1A upgraded database: a pre-fingerprint financial key → 409 unverifiable, nothing written | PASS |
+| 1B approval-required Manager payment → 201; approval consumed once; 1 performed decision; failure in the receipt step → full rollback, approval unused; second use and use on another operation → 403 `approval-invalid` | PASS |
+| 1B direct SQL without a consumed approval → refused (guard not weakened) | PASS |
+| 1C settlement by another Manager / another role / another permission / another Staff delegation → refused (as `commerce_app` and as table owner); invalid role (CHECK) and missing actor refused; NOT NULL verified in the catalogue; the payment's own writer → accepted; no mismatched pair exists | PASS |
+| Earlier protections spot-check (no authority → refused; append-only; Owner writes none) | PASS |
+
+| Run | Scope | Count | Status |
+| --- | --- | --- | --- |
+| `r2-c10-defects` (earlier `-try1/2/3` failed on test assertions only, kept as history) | the 11 tests | 11 / 11, 0 skipped, 57 s | **PASS** |
+| `r2-c10-final-pg-roles` | defects + authority + append-only + schema / privilege / tenant pins (disposable PG) + the 9 financial / receipt / membership suites (SQLite) | 280 / 280, 0 skipped, 531 s | **PASS** |
+| `r2-c10-final-pg-mode` | the 9 financial / receipt / membership suites, PostgreSQL mode | 88 / 88, 0 skipped, 286 s | **PASS** |
+
+Earlier regression runs `r2-c10-regression-pg-roles` / `-pg-mode` failed on (a) the upgrade test's baseline
+simulation (it dropped the new guard function without its trigger — corrected: the baseline is now written first and
+reduced to the previous release's shape, and the one intended baseline-table change — `idempotency_keys` gains the
+nullable column and its trigger — is asserted explicitly; `r2-c10-upgrade-rerun5` PASS) and (b) a 500 from the
+in-progress WP-C11 route `/discovery/compare/{shop_id}`, caught by the existing financial-leak test and fixed by that
+workstream (not a C10 defect).
+
+**Preserved:** Owner-signed authority and default deny; forced RLS; guards; append-only + hash chain; atomic payment /
+settlement / receipt / outbox; receipt snapshot integrity; bounded retries and consumer dedup (delivery pipeline
+unchanged — the 2026-12-15 fault-injection result is **historical**, not rerun); commission `not_assessed`; eTIMS
+disabled; "NOT A TAX INVOICE". OD-31 limits remain off.
+
+**Known residual (not a regression):** an *identical retry* of an approval-required payment after it succeeded
+returns `403 approval-invalid` (the approval is single-use and is checked before the idempotent replay) instead of
+the replay. Safe (nothing is written twice); a client must treat the first 201 as final.
+
+**Upgrade runbook additions** (Commerce, not applied anywhere real): the same `db_migrate apply` path adds the
+nullable `idempotency_keys.request_fingerprint`, the NOT VALID CHECK and the trigger. Preflight:
+`SELECT count(*) FROM idempotency_keys WHERE scope LIKE 'fin-%';` — those rows stay without fingerprint and become
+non-replayable (a retried financial request with such a key answers 409; a new key is needed). Stop if readiness
+reports the trigger missing after the upgrade.

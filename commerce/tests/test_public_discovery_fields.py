@@ -63,6 +63,16 @@ PUBLIC_ITEM = {"id", "shop_id", "business_id", "title", "description", "media_ur
                "currency", "pricing_mode", "price_cents", "effective_price_cents", "offer", "in_stock",
                "has_variants", "variants", "name", "attributes", "kind", "percent_off", "amount_off_cents",
                "ends_at"}
+# M11 / WP-C11 (schemas/discovery.py): the shop card of the public discovery contract
+DISCOVERY_CARD = {"shop_id", "business_id", "trading_name", "name", "shop_category", "description", "media",
+                  "avatar_url", "banner_url", "location", "status", "lat", "lng", "basis", "building", "wsp_id",
+                  "floor", "unit", "shop_number", "entrance", "wayfinding", "neighbourhood", "slug", "rating",
+                  "average", "count", "scope"}
+DISCOVERY_PAGE = DISCOVERY_CARD | {"format", "shops", "next_cursor", "neighbourhood_basis"}
+DISCOVERY_DETAIL = DISCOVERY_CARD | {"format", "hours", "state", "open_now", "next_change_at", "fulfilment",
+                                     "collection_offered", "delivery_offered"}
+DISCOVERY_NEIGHBOURHOODS = {"format", "neighbourhoods", "slug", "name", "neighbourhood_basis", "wards", "available",
+                            "reason"}
 PUBLISHED = {
     "/api/v1/boosts/tiers": {"tiers", "tier", "scope_kind", "radius_m", "daily_free_cap", "duration_default_seconds",
                              "price_kes"},
@@ -100,6 +110,19 @@ PUBLISHED = {
                                       "date", "closed", "opens", "closes", "note", "weekday", "overnight", "state",
                                       "open_now", "next_change_at", "next_change_local", "evaluated_at",
                                       "collection_offered", "delivery_offered", "preparation_minutes"},
+    # --- M11 / WP-C11: the public discovery contract pe-commerce-discovery/1 (reviewed against §14.2 and OD-25;
+    # the full allow-list and its proofs: tests/test_discovery_public_fields.py) ---
+    "/api/v1/discovery/contract": None,          # reference data about no business
+    "/api/v1/discovery/neighbourhoods": DISCOVERY_NEIGHBOURHOODS,
+    "/api/v1/discovery/shops": DISCOVERY_PAGE,
+    "/api/v1/discovery/shops/{shop_id}": DISCOVERY_DETAIL | {"shop"},
+    "/api/v1/discovery/products": DISCOVERY_PAGE | PUBLIC_ITEM | {"products", "shop"},
+    "/api/v1/discovery/buildings": DISCOVERY_CARD | {"format", "buildings", "shops", "truncated", "building_rule"},
+    "/api/v1/discovery/street": DISCOVERY_CARD | {"format", "shops", "truncated", "street", "along_m", "offset_m",
+                                                  "length_m", "width_m", "points"},
+    "/api/v1/discovery/compare/{shop_id}": DISCOVERY_DETAIL | {"shops", "catalogue", "published_items",
+                                                               "product_categories", "price_range_cents", "min",
+                                                               "max", "currency"},
 }
 # Public before WP-C8 and NOT named in §14.2's published list — pinned, reported, not removed here.
 BEYOND_14_2 = {
@@ -116,6 +139,13 @@ BEYOND_14_2 = {
                        "attributes", "percent_off", "amount_off_cents", "ends_at"],
     "M9 public hours": ["timezone", "status", "fulfilment", "collection_offered", "delivery_offered",
                         "preparation_minutes", "note"],
+    # M11 / WP-C11 — discovery card fields §14.2 does not name literally: the shop's own published point (public on
+    # the shop card since before WP-C8), its neighbourhood (a Commerce rectangle, NOT a ward), the rating's basis
+    # and scope words, the street position along a client-supplied line, and the PUBLIC catalogue summary of the
+    # comparison (a count and a price range of items anybody can list) — reported for the Owner, not hidden
+    "M11 discovery card": ["location (status, lat, lng, basis)", "neighbourhood", "rating.basis", "rating.scope",
+                           "street (along_m, offset_m)", "catalogue (published_items, product_categories, "
+                           "price_range_cents, currency)", "fulfilment"],
 }
 
 

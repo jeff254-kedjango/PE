@@ -206,6 +206,9 @@ QUERIES = {
     ("GET", "/api/v1/shops/handle-available"): {"handle": "c8-b-shop"},
     ("POST", "/api/v1/shops/{shop_id}/promote-all"): {"duration_seconds": 600},
     ("GET", "/api/v1/sellers/me/ranking"): {"radius_km": 5},
+    # M11 / WP-C11: the public discovery contract's required queries (tests/test_discovery_public_fields.py)
+    ("GET", "/api/v1/discovery/buildings"): {"wsp_id": WSP},
+    ("GET", "/api/v1/discovery/street"): {"line": "36.8209,-1.2920;36.8229,-1.2920"},
 }
 TENANT_PARAMS = ("shop_id", "business_id", "listing_id", "order_id", "inquiry_id", "comment_id", "grant_id")
 # customer actions that name a record of B (or of another person): refused

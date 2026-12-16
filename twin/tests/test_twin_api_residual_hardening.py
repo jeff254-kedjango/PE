@@ -188,7 +188,12 @@ SESSION_ROUTES = {("GET", "/v1/me"), ("GET", "/v1/assets"), ("POST", "/v1/assets
                   # grant that the DATABASE checks (twin 0026), with a reason, audited
                   ("GET", "/v1/infrastructure/coverage"), ("GET", "/v1/infrastructure/assets"),
                   ("GET", "/v1/infrastructure/assets/{wsp_id}"), ("GET", "/v1/infrastructure/restricted"),
-                  ("GET", "/v1/infrastructure/export")}
+                  ("GET", "/v1/infrastructure/export"),
+                  # M11 Core: geometric urban measurements (twin/api/urban.py) — for any session; every answer labelled
+                  # geometric and "not a statutory/legal determination"
+                  ("GET", "/v1/urban/status"), ("GET", "/v1/urban/sun"), ("GET", "/v1/urban/shadow"),
+                  ("GET", "/v1/urban/sunlight"), ("GET", "/v1/urban/separation"), ("GET", "/v1/urban/setbacks"),
+                  ("GET", "/v1/urban/wards"), ("GET", "/v1/urban/privacy")}
 OPEN_ROUTES = {("GET", "/healthz"), ("GET", "/readyz")}
 
 
@@ -209,6 +214,8 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
     32 before M9.)
     Since M10 (2026-12-15): 41 application routes — 39 under /v1: 25 for any session (the 5 infrastructure routes
     added) and 10 for an identity reviewer (the infrastructure quality report added); still 3 POST. (35 before M10.)
+    Since M11 Core (2026-12-16): 49 application routes — 47 under /v1: 33 for any session (the 8 urban routes added);
+    still 3 POST. (41 before M11.)
     Development adds 4 framework routes (the contract and its pages). Nothing is mounted: the 3D tiles are served by
     routes with the session dependency, not by a static mount. A route added without a session dependency fails here."""
     from fastapi.routing import APIRoute
@@ -219,7 +226,7 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
         if isinstance(r, APIRoute):
             for m in r.methods:
                 found[(m, r.path)] = _dependencies(r.dependant)
-    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | CONTRIBUTOR_ROUTES | OPEN_ROUTES and len(found) == 41
+    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | CONTRIBUTOR_ROUTES | OPEN_ROUTES and len(found) == 49
     for key in REVIEWER_ROUTES:
         assert {"reviewer", "authenticate"} <= found[key], key
     for key in CONTRIBUTOR_ROUTES:

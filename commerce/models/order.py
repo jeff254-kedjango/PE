@@ -20,6 +20,7 @@ Design pillars (all enforced in services.settlement):
 import uuid
 
 from sqlalchemy import (
+    CheckConstraint,
     BigInteger,
     Column,
     DateTime,
@@ -154,8 +155,15 @@ class IdempotencyKey(Base):
     idem_key = Column(String(128), nullable=False)
     order_id = Column(String, nullable=True)          # the order the first call produced
     status_code = Column(Integer, nullable=False)     # the HTTP status the first call returned
+    # 2026-12-16 (C10 defect 1A): the SHA-256 of the canonical REQUEST the key stood for (services/financial_records.py
+    # ``request_fingerprint``). A financial key ("fin-*" scope) replays only the identical request; a reuse for another
+    # order, amount, currency, method or correction is a conflict. Mandatory for every financial key (CHECK below);
+    # NULL elsewhere and on rows written before it existed (which can therefore never be replayed as financial).
+    request_fingerprint = Column(String(64), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("scope", "idem_key", name="uq_idempotency_scope_key"),
+        CheckConstraint("scope NOT LIKE 'fin-%' OR (request_fingerprint IS NOT NULL "
+                        "AND length(request_fingerprint) = 64)", name="ck_idempotency_financial_fingerprint"),
     )

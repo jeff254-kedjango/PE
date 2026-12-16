@@ -264,6 +264,10 @@ app.include_router(baskets_router, prefix="/api/v1")
 # A financial write is FINANCIAL-bound: the general engine denies it to everybody; core/financial_context.py decides.
 from PE.commerce.routers.finance import router as finance_router  # noqa: E402
 app.include_router(finance_router, prefix="/api/v1")
+# M11 / WP-C11: the public discovery contract pe-commerce-discovery/1 (docs/commerce/public-discovery-contract.md) —
+# reads only, every route `discovery` (published fields, no shop context).
+from PE.commerce.routers.discovery import router as discovery_router  # noqa: E402
+app.include_router(discovery_router, prefix="/api/v1")
 
 # AC-C8-6: every route declares its permission (core/permissions.py). An application with an undeclared route does
 # not start — it is refused here, at import, not found later.

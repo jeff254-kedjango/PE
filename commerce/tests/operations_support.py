@@ -141,7 +141,10 @@ SWEEP_BODIES = {"/api/v1/shops/by-building": {"wsp_ids": ["wsp:building:01HZX3KQ
 def sweep_queries(search: str, handle: str) -> dict:
     return {"/api/v1/feed": NEAR, "/api/v1/search": {"q": search, **NEAR}, "/api/v1/quick-buys": NEAR,
             "/api/v1/trending": NEAR, "/api/v1/flash-sales": NEAR,
-            "/api/v1/shops/handle-available": {"handle": handle}}
+            "/api/v1/shops/handle-available": {"handle": handle},
+            # M11 / WP-C11: the public discovery contract's required queries
+            "/api/v1/discovery/buildings": {"wsp_id": SWEEP_BODIES["/api/v1/shops/by-building"]["wsp_ids"][0]},
+            "/api/v1/discovery/street": {"line": f"{LNG - 0.001},{LAT};{LNG + 0.001},{LAT}"}}
 
 
 def sweep_discovery(client, who: str, values: dict, queries: dict) -> dict:

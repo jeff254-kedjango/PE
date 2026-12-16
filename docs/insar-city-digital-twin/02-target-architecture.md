@@ -228,6 +228,10 @@ limitations text.
 | Team familiarity | Existing code | None in repository | MapLibre |
 | Licence | BSD-3 (MapLibre), MIT (deck.gl) per their repositories (NOT VERIFIED in M1) | Apache 2.0 per its repository (NOT VERIFIED in M1) | Both permissive, subject to confirmation |
 
+> *2026-12-16:* the production renderer is decided — **MapLibre + deck.gl** (Owner direction; register
+> "Update — 2026-12-16"). CesiumJS remains a benchmark/comparison path only. The rule below is kept as the history of
+> how the question was framed; P-07 / P-08 acceptance is still open.
+
 **Decision rule for M6:** benchmark deck.gl `Tile3DLayer` against CesiumJS on the same LoD1
 tileset, using the representative 3D workload ([05 §4](05-performance-and-quality-specification.md)).
 

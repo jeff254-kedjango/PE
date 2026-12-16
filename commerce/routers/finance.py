@@ -84,7 +84,8 @@ def _pay(db, ctx, shop_id, shop_order_id, body, method, idempotency_key, correla
 
     def run():
         out = financial_records.record_payment(db, ctx, shop_order_id, method=method, amount_cents=body.amount_cents,
-                                               idempotency_key=idempotency_key, correlation_id=correlation_id)
+                                               idempotency_key=idempotency_key, correlation_id=correlation_id,
+                                               currency=body.currency)
         if not out["replayed"] and out["receipt"] is not None:
             # after the sale committed: the statutory-invoice path (eTIMS is disabled — nothing is sent: OD-34)
             etims.on_receipt_issued(receipt_kind=RECEIPT_KIND_SHOP_ORDER, receipt_id=out["receipt"]["id"],

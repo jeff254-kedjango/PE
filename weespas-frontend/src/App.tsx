@@ -46,6 +46,8 @@ const ShopTeamPage = lazy(() => import('./pages/ShopTeamPage'));
 const ShopOperationsPage = lazy(() => import('./pages/ShopOperationsPage'));
 const SuppliersPage = lazy(() => import('./pages/SuppliersPage'));
 const ShopBasketPage = lazy(() => import('./pages/ShopBasketPage'));
+// M11 / WP-C11: discovery of PE's own shops and products (Commerce's public discovery contract)
+const DiscoverPage = lazy(() => import('./pages/DiscoverPage'));
 const MyShopOrdersPage = lazy(() => import('./pages/MyShopOrdersPage'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
 const MarketDetailPage = lazy(() => import('./pages/MarketDetailPage'));
@@ -403,6 +405,7 @@ const AppContent: React.FC = () => {
         <Route path="/trade/sell/shops/:shopId/:tab?" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ShopOperationsPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/sell/businesses/:businessId/suppliers" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><SuppliersPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/shops/:shopId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ShopBasketPage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        <Route path="/trade/discover" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><DiscoverPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/orders" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><MyShopOrdersPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/orders/:orderId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><MyShopOrdersPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/sellers/:sellerId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><TradePage /></Suspense></SessionGate></RouteErrorBoundary>} />

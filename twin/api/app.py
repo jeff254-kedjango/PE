@@ -38,6 +38,7 @@ from PE.twin.identity import matching as M
 from PE.twin.identity.admission import IdempotencyConflict
 
 from . import API_VERSION, audit, config, contributions, flood, infrastructure, landslide, limits, queries as Q, tiles3d
+from . import urban
 from .auth import Principal, authenticate, reviewer
 from .errors import ApiError
 from .session_authority import SessionAuthority
@@ -1034,6 +1035,10 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
     # infrastructure under an Owner grant (twin/api/infrastructure.py; twin 0026)
     infrastructure.register(app, settings, reading=reading, review_engine=review_engine, rid=_rid,
                             audit_fields=_audit_fields, check_bbox=_check_bbox, responses=_ERRORS)
+
+    # ---- M11 Core: geometric urban measurements — sunlight / shadow, separation, parcel-boundary distance, ward indicators,
+    # the privacy evidence gate; every answer labelled geometric, never legal (twin/api/urban.py, twin/urban)
+    urban.register(app, settings, reading=reading, check_bbox=_check_bbox, responses=_ERRORS)
 
     # ---- M7: CSV data contribution (twin/api/contributions.py) -----------------------------------------------------
     contributions.register(app, settings, engine=contribution_engine, reading=reading, rid=_rid, audit_fields=_audit_fields,

@@ -19,8 +19,10 @@ class _In(BaseModel):
 # ----------------------------- requests -----------------------------
 
 class PaymentIn(_In):
-    """The amount the shop received — it must be the order's total (the server refuses anything else)."""
+    """The amount the shop received — it must be the order's total (the server refuses anything else). ``currency``
+    is optional; when given it must be the order's (it is part of the request an Idempotency-Key stands for)."""
     amount_cents: int = Field(ge=1, le=2_000_000_000)
+    currency: Optional[str] = Field(default=None, pattern="^[A-Za-z]{3}$")
 
 
 class RefundIn(_In):

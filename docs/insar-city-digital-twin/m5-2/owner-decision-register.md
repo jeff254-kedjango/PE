@@ -1292,3 +1292,25 @@ generalisation (doc 23).
 | Infrastructure quality targets and freshness | provisional engineering targets only; never PASS on synthetic data | 05, 23-m10 |
 | Real database migrations (Twin `0026`+, Commerce C9/C10 upgrade) | prepared and tested on disposable databases; **not applied** (Twin standing DB at version 25) | runbooks in 23-m10 and wp-c10 record |
 | M9 registration and independent validation | 0 M9 products / coverage / generations in the standing DB; validation DATA-BLOCKED | 22-m9 |
+
+# Update — 2026-12-16: M11 Owner directions recorded (assignment of 2026-12-16, Phase 0C)
+
+**How these are recorded.** The Project Owner gave the directions below in the engineering assignment of 2026-12-16
+("Phase 0C … settled for this assignment … treat them as Project Owner direction"). They are recorded here as
+**Owner directions given in that assignment, dated 2026-12-16**. No signature, signed Owner decision (`pe_auth`
+`owner_decision`) or earlier approval date exists for them, and none is implied. The entries above are kept as
+written; this section supersedes their *open* status only where it says so.
+
+| Entry | Direction (2026-12-16) | Status now | Effect on implementation |
+| --- | --- | --- | --- |
+| **OD-39** | **Option A adopted.** WP-C11 owns discovery of PE's **own** Commerce businesses and shop locations through the public discovery contract (`pe-commerce-discovery/1`). M14 owns **third-party** place and service discovery under its own source licensing. M14 may consume WP-C11's contract; neither takes the other's records, data ownership or responsibilities. | **DECIDED (Owner direction, 2026-12-16)** — was *open, recommendation (a)* | WP-C11 proceeds; no M14 data is a prerequisite of WP-C11; M14 is not redesigned |
+| **OD-25 / PRIV-SHOP-04** (M11 scope) | Public shop and product discovery never exposes WeeStock credit profiles, credit limits or status, outstanding balances or exposure, private financial figures, or any non-public financial / credit information of shops, businesses, staff or customers — in cards, APIs, search indexes, map popups or comparison views. An M11/WP-C11 **scope** decision, not a general financial-disclosure policy. | **DECIDED for M11 / WP-C11 (Owner direction, 2026-12-16)**; the wider OD-25 questions (contact disclosure) remain as recorded above | allow-list tests over every discovery route (AC-C11-4) |
+| **OD-38** (M11 scope) | M11 / WP-C11 shows **existing genuine verified ratings** only, through the existing mechanism (one verified review per settled order). No unverified or fabricated reviews, no ratings from synthetic test orders, no new moderation, dispute or ranking policy — those stay with later work (M13). | **DECIDED for M11 (Owner direction, 2026-12-16)**; unverified content / moderation / ranking / disputes remain **open** for M13 as recorded above | ratings shown only where genuine verified reviews exist |
+| **OD-29 / OD-30** | Unchanged (decided 2026-12-08). No new Staff operation mappings; bundles stay empty without their authority; Managers get no Owner-only power. Public read-only discovery needs no new Staff permission. | unchanged | — |
+| **Production renderer (M6 / ADR-0007)** | **MapLibre + deck.gl is the production renderer.** CesiumJS remains a comparison / benchmarking path only — not a second production renderer. M11 production markers are implemented and accepted in the integrated MapLibre + deck.gl renderer. | **DECIDED (Owner direction, 2026-12-16)** — was *not decided* (14 §6) | WP-C11 AC-C11-5 reads "markers in the production renderer (MapLibre + deck.gl)"; P-07 / P-08 thresholds unchanged and still unaccepted |
+| **Shop → building identity** | A shop is represented as belonging to a building (marker / multi-shop popup) only through an explicit link to a genuine, active, admitted canonical `wsp_id` — never by proximity, candidate footprint, inferred address or synthetic `wsp_id`. Unlinked shops with an independently authorised location stay discoverable in ordinary discovery, profile and catalogue, never in a building popup. | **DIRECTION (2026-12-16)** | WP-C11 and the development seeder |
+
+**Not changed by these directions:** C10 financial authority (Owner-signed, default deny; no authority is in force),
+OD-31 – OD-34, shop-order commission (`not_assessed`), eTIMS (disabled), M6 performance acceptance (P-07 / P-08
+unresolved), M9 registration and validation, M10 classification / licences / C4 access, applying migrations to the
+standing databases. No new Owner decision was needed to begin the M11 Core and WP-C11 scope.

@@ -501,19 +501,9 @@ def test_the_m10_upgrade_is_additive_idempotent_and_leaves_a_baseline_database_u
         create_tables(bind=owner, model=it.model)
         with owner.begin() as c:
             P.apply_grants(c, it.model)
-        # … made a BASELINE database: the M10 objects removed (as if this release had never been installed)
-        with owner.begin() as c:
-            c.execute(text("DROP VIEW commerce_financial_delegations_in_force CASCADE"))
-            c.execute(text("DROP VIEW commerce_financial_authority_in_force CASCADE"))
-            for table in reversed(TABLES):
-                c.execute(text(f"DROP TABLE {table} CASCADE"))
-            c.execute(text("DROP TABLE owner_decisions CASCADE"))           # 2026-12-15: also not in the baseline
-            for fn in rls_financial.FINANCIAL_FUNCTIONS:
-                c.execute(text(f"DROP FUNCTION IF EXISTS {fn}()"))
-        with it.engine("commerce_app").connect() as c:
-            missing = [f for f in __import__("PE.commerce.core.schema_check", fromlist=["x"]).schema_findings(c)]
-            assert sorted(missing) == sorted(f"missing table {t}" for t in (*TABLES, "owner_decisions"))
-        # baseline data, written through the API as the people themselves (M7 – M9 only)
+        # baseline data, written through the API as the people themselves (M7 – M9 only) — BEFORE the database is
+        # reduced to the previous release's shape: today's code is never run on the old schema (production
+        # upgrades the schema first), and the baseline rows are what the previous release would have written
         with serving(it) as make_client:
             client = make_client()
             w = build(client, "up")
@@ -521,12 +511,31 @@ def test_the_m10_upgrade_is_additive_idempotent_and_leaves_a_baseline_database_u
             legacy = ok(client.post(f"{API}/shops/{w['a']}/listings", headers=auth(w["owner"]),
                                     json={"title": "Synthetic baseline item", "price_cents": 4000, "stock_qty": 2,
                                           "pricing_mode": "fixed"}), 201)["id"]
+        # … made a BASELINE database: the M10 objects removed (as if this release had never been installed)
+        with owner.begin() as c:
+            c.execute(text("DROP VIEW commerce_financial_delegations_in_force CASCADE"))
+            c.execute(text("DROP VIEW commerce_financial_authority_in_force CASCADE"))
+            for table in reversed(TABLES):
+                c.execute(text(f"DROP TABLE {table} CASCADE"))
+            c.execute(text("DROP TABLE owner_decisions CASCADE"))           # 2026-12-15: also not in the baseline
+            # 2026-12-16 (C10 1A): the financial idempotency guard sits on a BASELINE table — drop its trigger too
+            c.execute(text("DROP TRIGGER IF EXISTS trg_idempotency_keys_financial_guard ON idempotency_keys"))
+            c.execute(text("ALTER TABLE idempotency_keys DROP COLUMN request_fingerprint CASCADE"))
+            for fn in rls_financial.FINANCIAL_FUNCTIONS:
+                c.execute(text(f"DROP FUNCTION IF EXISTS {fn}()"))
+        with it.engine("commerce_app").connect() as c:
+            missing = [f for f in __import__("PE.commerce.core.schema_check", fromlist=["x"]).schema_findings(c)]
+            assert sorted(missing) == sorted([*(f"missing table {t}" for t in (*TABLES, "owner_decisions")),
+                                              "table idempotency_keys lacks column(s) request_fingerprint"])
         existing = [r[0] for r in rows(it, "SELECT tablename FROM pg_tables WHERE schemaname = 'public' "
                                            "AND tablename <> 'spatial_ref_sys' ORDER BY 1")]
         assert not set(existing) & {*TABLES, "owner_decisions"} and "shop_orders" in existing
 
         def snapshot():
-            return {t: rows(it, f"SELECT md5(string_agg(md5(x::text), '' ORDER BY md5(x::text))), count(*) "
+            # each row's values as JSON, minus the one column this upgrade adds to a baseline table (C10 1A) — its
+            # values on baseline rows are checked separately (NULL: never replayable as financial)
+            return {t: rows(it, "SELECT md5(string_agg(md5((to_jsonb(x) - 'request_fingerprint')::text), '' "
+                                "ORDER BY md5((to_jsonb(x) - 'request_fingerprint')::text))), count(*) "
                                 f"FROM {t} x") for t in existing}
 
         def catalog():
@@ -549,7 +558,15 @@ def test_the_m10_upgrade_is_additive_idempotent_and_leaves_a_baseline_database_u
             with owner.connect() as c:
                 assert P.audit(c, it.model) == [] and rls.findings(c) == [], run
             assert snapshot() == data_before, f"run {run}: an existing row changed"
-            assert catalog() == catalog_before, f"run {run}: an existing table or trigger changed"
+            # the ONLY intended change to a baseline table (2026-12-16, C10 1A): idempotency_keys gains the nullable
+            # request_fingerprint and its binding trigger — everything else is identical
+            cols, trigs = catalog()
+            added_col = [r for r in cols if r[0] == "idempotency_keys" and r[1] == "request_fingerprint"]
+            added_trig = [r for r in trigs if r[1] == "trg_idempotency_keys_financial_guard"]
+            assert [r[3] for r in added_col] == [False] and len(added_trig) == 1, (run, added_col, added_trig)
+            assert rows(it, "SELECT count(*) FROM idempotency_keys WHERE request_fingerprint IS NOT NULL") == [(0,)]
+            assert ([r for r in cols if r not in added_col], [r for r in trigs if r not in added_trig]) \
+                == catalog_before, f"run {run}: an existing table or trigger changed"
         with it.engine("commerce_app").connect() as c:
             assert P.runtime_self_check(c, append_only=it.model.append_only, guards=it.model.guards,
                                         migration_only=it.model.migration_only) == []

@@ -209,7 +209,7 @@ OWNER_DECISION_GUARDS: tuple[tuple[str, str, str, int], ...] = (
 FINANCIAL_VIEWS: tuple[str, ...] = ("commerce_financial_delegations_in_force", AUTHORITY_VIEW)
 FINANCIAL_FUNCTIONS: tuple[str, ...] = ("financial_records_guard", "financial_delegations_guard",
                                         "financial_delegation_revocations_guard", "shop_receipts_guard",
-                                        "owner_decisions_guard")
+                                        "owner_decisions_guard", "idempotency_keys_financial_guard")
 
 
 # The upgrade of a database built by the first M10 release (e2b7e03): the commission status of a settlement and of a
@@ -217,6 +217,17 @@ FINANCIAL_FUNCTIONS: tuple[str, ...] = ("financial_records_guard", "financial_de
 # NOT VALID — they bind every NEW row, and the rows already written (append-only: never rewritten) keep NULL, i.e.
 # "written before the status was recorded". core/database.py runs these with the other additive statements.
 FINANCIAL_ADDITIVE_DDL: tuple[str, ...] = (
+    # 2026-12-16 (C10 defect 1A): the request a financial Idempotency-Key stands for. NOT VALID: rows written before
+    # it keep NULL (and services/operations.py refuses to replay them as financial: "idempotency-key-unverifiable").
+    "ALTER TABLE idempotency_keys ADD COLUMN IF NOT EXISTS request_fingerprint VARCHAR(64)",
+    """DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_idempotency_financial_fingerprint'
+                      AND conrelid = 'idempotency_keys'::regclass) THEN
+        ALTER TABLE idempotency_keys ADD CONSTRAINT ck_idempotency_financial_fingerprint CHECK (
+            scope NOT LIKE 'fin-%' OR (request_fingerprint IS NOT NULL AND length(request_fingerprint) = 64))
+            NOT VALID;
+    END IF;
+END $$""",
     "ALTER TABLE financial_records ADD COLUMN IF NOT EXISTS commission_status VARCHAR(16)",
     "ALTER TABLE shop_receipts ADD COLUMN IF NOT EXISTS commission_status VARCHAR(16)",
     """DO $$ BEGIN
@@ -263,6 +274,35 @@ def _row_trigger(table: str, function: str) -> str:
 
 # Plain plpgsql running with the CALLER's rights (never SECURITY DEFINER). ``commerce_append_only()`` and the view
 # ``commerce_manager_scopes`` are core/rls_governance.py's (installed before these).
+# 2026-12-16 (C10 defect 1A): a financial idempotency key is bound to its request for good — no writer (the owner of
+# the table included) may re-point it to another resource, scope, key or request. (Deleting an expired key stays
+# possible: the key may then be used for a NEW request, never replay another one.)
+IDEMPOTENCY_GUARD_DDL: tuple[str, ...] = (
+    r"""
+CREATE OR REPLACE FUNCTION idempotency_keys_financial_guard() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, public AS $fn$
+BEGIN
+    IF (OLD.scope LIKE 'fin-%' OR NEW.scope LIKE 'fin-%')
+       AND (NEW.scope, NEW.idem_key, NEW.order_id, NEW.request_fingerprint, NEW.status_code)
+           IS DISTINCT FROM (OLD.scope, OLD.idem_key, OLD.order_id, OLD.request_fingerprint, OLD.status_code) THEN
+        RAISE EXCEPTION 'idempotency_keys: a financial idempotency key stays bound to the request it stood for'
+            USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+END $fn$
+""",
+    """DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_idempotency_keys_financial_guard'
+                      AND tgrelid = 'idempotency_keys'::regclass AND NOT tgisinternal) THEN
+        CREATE TRIGGER trg_idempotency_keys_financial_guard BEFORE UPDATE ON idempotency_keys
+            FOR EACH ROW EXECUTE FUNCTION idempotency_keys_financial_guard();
+    END IF;
+END $$""",
+)
+IDEMPOTENCY_GUARDS: tuple[tuple[str, str, str, int], ...] = (
+    ("idempotency_keys", "trg_idempotency_keys_financial_guard", "idempotency_keys_financial_guard", 1 | 2 | 16),
+)
+
 OWNER_DECISION_DDL: tuple[str, ...] = (
     # ---- an Owner decision is recorded only under the Project Owner's DATABASE-VERIFIED assertion --------------
     r"""
@@ -353,7 +393,7 @@ SELECT l.id AS decision_id, m.key AS action, m.value AS manager_outcome,
 """.replace("@MANAGER_KEYS@", _SQL_MANAGER_KEYS).replace("@PAYMENT_KEYS@", _SQL_PAYMENT_KEYS),
 )
 
-FINANCIAL_GUARD_DDL: tuple[str, ...] = OWNER_DECISION_DDL + (
+FINANCIAL_GUARD_DDL: tuple[str, ...] = IDEMPOTENCY_GUARD_DDL + OWNER_DECISION_DDL + (
     # ---- the delegations of the VERIFIED principal that are usable NOW (owner-owned security-barrier view) -------
     r"""
 CREATE OR REPLACE VIEW commerce_financial_delegations_in_force WITH (security_barrier = true) AS
@@ -414,7 +454,8 @@ BEGIN
             RAISE EXCEPTION 'financial_records: an order has one payment; what follows is a linked record'
                 USING ERRCODE = '23514';
         END IF;
-        SELECT r.id, r.amount_cents, r.permission INTO pay FROM financial_records r
+        SELECT r.id, r.amount_cents, r.permission, r.actor_user_uuid, r.actor_role, r.delegation_id
+          INTO pay FROM financial_records r
          WHERE r.id = NEW.payment_record_id AND r.shop_order_id = NEW.shop_order_id AND r.record_type = 'payment';
         IF NOT FOUND THEN
             RAISE EXCEPTION 'financial_records: a linked record names the payment of its order' USING ERRCODE = '23514';
@@ -427,6 +468,15 @@ BEGIN
         IF NEW.record_type = 'settlement' AND (NEW.original_record_id IS DISTINCT FROM pay.id
                                                OR NEW.amount_cents <> pay.amount_cents) THEN
             RAISE EXCEPTION 'financial_records: a settlement settles the payment of its order, in full' USING ERRCODE = '23514';
+        END IF;
+        -- 2026-12-16 (C10 defect 1C): a settlement is written by the SAME writer as the payment it settles, in the
+        -- same capacity and under the same delegation — never by another Manager, another role or another grant
+        IF NEW.record_type = 'settlement' AND (NEW.actor_user_uuid IS DISTINCT FROM pay.actor_user_uuid
+                                               OR NEW.actor_role IS DISTINCT FROM pay.actor_role
+                                               OR NEW.permission IS DISTINCT FROM pay.permission
+                                               OR NEW.delegation_id IS DISTINCT FROM pay.delegation_id) THEN
+            RAISE EXCEPTION 'financial_records: a settlement is attributed to the writer of the payment it settles (actor, role, permission, delegation)'
+                USING ERRCODE = '42501';
         END IF;
         SELECT COALESCE(sum(r.effect_cents), 0) INTO net FROM financial_records r WHERE r.shop_order_id = NEW.shop_order_id;
         IF net + NEW.effect_cents < 0 OR net + NEW.effect_cents > pay.amount_cents THEN

@@ -219,6 +219,7 @@ def test_fresh_install_and_every_later_boot(new_db):
         ("financial_delegations", "trg_financial_delegations_guard"),
         ("financial_records", "trg_financial_records_append_only"),
         ("financial_records", "trg_financial_records_guard"),
+        ("idempotency_keys", "trg_idempotency_keys_financial_guard"),
         ("inventory_ledger", "trg_inventory_ledger_append_only"),
         ("inventory_ledger", "trg_inventory_ledger_guard"),
         ("listing_variants", "trg_listing_variants_party_write_guard"),

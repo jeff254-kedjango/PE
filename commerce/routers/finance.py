@@ -287,8 +287,11 @@ def my_financial_authority(shop_id: str, db: Session = Depends(scoped_db), ctx: 
             if outcome == perms.DENIED:
                 reasons[key] = why
         held = [d for d in financial_delegation.mine(db, ctx.authority.user_uuid) if d["shop_id"] == shop_id]
-        return {"shop_id": shop_id, "role": ctx.authority.role, "policy": fa.policy_label(fa.current(db)), "permissions": outcomes,
-                "reasons": reasons, "delegations": held,
+        approved = fa.current(db)
+        lendable = sorted(k for k in fa.PAYMENT_ACTIONS if fa.delegable(k, approved)) \
+            if ctx.authority.role == perms.MANAGER and outcomes.get(fa.GRANT) == perms.ALLOWED else []
+        return {"shop_id": shop_id, "role": ctx.authority.role, "policy": fa.policy_label(approved), "permissions": outcomes,
+                "reasons": reasons, "delegations": held, "delegable": lendable,
                 "limits_enabled": bool(settings.financial_delegation_limits_enabled)}
     return _run(db, run)
 

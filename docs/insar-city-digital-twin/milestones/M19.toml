@@ -1,0 +1,161 @@
+# M19 — PROPOSED EXTENSION, integrated at the Owner's instruction of 2026-12-17; not started.
+# Criteria are the roadmap's PROPOSED acceptance ids (docs/product/roadmap-m13-m23.md#m19); they require Owner approval. While `planning` is
+# "proposed" the gate answers BLOCKED. Classes / gates / checks are confirmed when the Owner approves the criteria.
+id = "M19"
+title = "Supplier Network, Procurement and WeesStock Intelligence"
+objective = "Proposed extension — scope, work packages and design decisions: docs/product/roadmap-m13-m23.md#m19. Not started."
+planning = "proposed"
+depends_on = ["M18"]
+mentions = ["M19"]
+design_docs = ["docs/product/roadmap-m13-m23.md"]
+implementation_records = []
+criteria_spec = "docs/product/roadmap-m13-m23.md#m19 — Acceptance approach (PROPOSED, requires Owner approval)"
+
+[[sources]]
+doc = "docs/product/roadmap-m13-m23.md"
+anchor = "m19"
+note = "M19 section: objective, work packages, design decisions, proposed acceptance"
+
+[[sources]]
+doc = "docs/product/source/02-product-development-strategy.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[sources]]
+doc = "docs/product/source/06-m13-m22-programme-proposal.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[work_packages]]
+id = "M19-A"
+title = "Structured stock receiving"
+
+[[work_packages]]
+id = "M19-B"
+title = "Supplier Network and invitations"
+
+[[work_packages]]
+id = "M19-C"
+title = "WeesStock Intelligence"
+
+[[spec_ids]]
+doc = "docs/product/roadmap-m13-m23.md"
+pattern = 'AC-19-\d+'
+
+[[criteria]]
+id = "AC-19-1"
+statement = "Stock receipt (vision §11): Increases the correct product / variant quantity; records supplier, receiving person, date / time and note; writes a positive ledger movement; creates the supplier-product relationship if missing"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-19-2"
+statement = "Repeated receipt request (vision §11): No duplicate increase"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-19-3"
+statement = "Supplier selection (WD-14, WD-15, WD-17): Suggestions are those associated with the selected product / variant; an existing supplier is associated with a new product without a second supplier record"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-19-4"
+statement = "Supplier with no price (WD-18): Association recorded with no price and no invented price"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-19-5"
+statement = "A business reads another's supplier records (Part K): Denied at application and database layers"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-19-6"
+statement = "Bulk supplier-data extraction (Part K): Restricted, rate-limited and detected"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-19-7"
+statement = "Supplier invitation expired or revoked (Part K): Registration through it refused"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-19-8"
+statement = "Invitation abuse (vision §13): Token unpredictable; duplicate and enumeration attempts refused; no contact disclosure; rate limits hold"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-19-9"
+statement = "Private record versus public profile (WD-22, WD-23): No private record, contact, price or procurement history appears in any public or cross-business response"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-19-10"
+statement = "WeesStock explanation (vision §2): Every category shown carries evidence, period, confidence and limitations; insufficient evidence is shown as insufficient evidence, never as poor performance"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-19-11"
+statement = "Consent (WD-08): An unlisted business appears in no WeesStock surface; listing never implies a funding application"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-19-12"
+statement = "Journeys (integrations §9): Receiving stock, inviting a supplier, a supplier joining, and viewing a business / branch profile each complete from the intended user's surface"
+source = "roadmap-m13-m23.md#m19 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"

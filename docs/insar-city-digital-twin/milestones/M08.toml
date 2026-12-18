@@ -1,0 +1,598 @@
+# M8 — definition. Criteria are those of 07 §2 (M8 row), 05 §6.7, 20 (§1.5, §1.6, §1.11 three acceptance lines, §2 closure),
+# the engineering acceptance register §11.1 (ids M8-FLD-SW / -SYN / -CSI), the hardening handover 21 (H1, H3, H8, H10;
+# H5 is M8-FLD-CSI) and 15 §6 (WP-C8: AC-C8-1 … 8). Status is never written here: see STATUS.md / results/M08.json.
+# [criteria.historical] blocks quote older records.
+id = "M8"
+title = "Flooding and Water-Related Hazard Intelligence"
+objective = "Hazard layers with scenario labels; coastal inundation Mombasa; event observations. Commerce WP-C8: memberships Owner / Manager / Staff, duty profiles, allowed / denied / approval-required, permission catalogue, per-person attribution; database-level tenant isolation; service identities; revocation at server and database."
+planning = "active"
+depends_on = ["M3"]
+mentions = ["M8", "WP-C8", "Milestone 8"]
+design_docs = [
+  "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+  "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md",
+  "docs/commerce/shop-governance.md",
+  "docs/commerce/tenant-isolation.md",
+  "docs/commerce/permission-catalogue.md",
+  "docs/commerce/permission-grid-proposal.md",
+  "docs/commerce/staff-duty-profile-proposal.md",
+]
+# 20 is the Core method / contract description and its implementation record in one document (it carries the STATUS.md
+# pointer). The engineering acceptance register (§11.1) is quoted by [criteria.historical]; it is a cross-milestone
+# register without a per-milestone STATUS.md pointer, so it is not listed here.
+implementation_records = [
+  "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md",
+  "docs/insar-city-digital-twin/21-m8-hardening-completion-2026-12-07.md",
+  "docs/commerce/wp-c8-acceptance-record.md",
+]
+generators = ["commerce-permission-docs"]
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M8 row: key outputs and verification requirements (05 §6.7 CSI; coverage states where no model exists; AC-C8-1 … 8); the M8 status note of 2026-12-07 below the table"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/05-performance-and-quality-specification.md"
+anchor = "67-flood-and-landslide-m8--m9"
+note = "Grid resolution labelling, flood extent skill (CSI ≥ 0.5, provisional), scenario labelling 100 %"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md"
+anchor = "111-acceptance-summary--three-separate-lines"
+note = "Core M8: scenario contract (§1.5), coverage states (§1.6), validation (§1.7), the three acceptance lines (§1.11), fail-closed formal validation (§2)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+anchor = "6-wp-c8--m8-shop-governance-permissions-and-tenant-isolation"
+note = "WP-C8 scope, acceptance criteria (item 10), verification (item 11), unresolved decisions (item 12); §6.1 record; §14.2 published fields; §16 decisions"
+
+[[work_packages]]
+id = "Core"
+title = "Flood-hazard regional screening: terrain indices, scenario contract, coverage states, fail-closed validation"
+
+[[work_packages]]
+id = "WP-C8"
+title = "Shop governance, permissions and tenant isolation"
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+pattern = 'AC-C8-\d+'
+
+# ---- Core: the three acceptance lines of 20 §1.11 (ids of the acceptance register §11.1) --------------------------
+
+[[criteria]]
+id = "M8-FLD-SW"
+statement = "Flood screening — processing / software tests: terrain indices against hand-computed values, NoData and missing-contribution propagation, determinism (byte-identical repeats), grid / CRS / units, upstream catchment across a county boundary, input provenance, refusals."
+source = "20 §1.11 line 1, §1.10; register §11.1 M8-FLD-SW; 07 §2 M8 status note"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic rasters only. The real three-county run (exit 0, 36 files verified, 38 of 38 byte-identical on reproduction — 20 §1.10) is not repeated by this check and is not registered in any twin database."
+paths = ["dev/flood/*.py", "dev/flood/tests/*.py"]
+[criteria.check]
+type = "command"
+argv = ["env", "PYTHONPATH=dev", "/usr/bin/python3", "-X", "faulthandler", "-m", "unittest", "discover", "-v", "-s", "dev/flood/tests", "-t", "dev"]
+cwd = ""
+threshold = "exit 0 (all tests pass)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07"
+tree = "fa1fc89 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+note = "20 §2.7: \"hardened software contract — PASS (focused suites above)\"; dev/flood/tests 39 executed, 39 passed. Earlier: register §11.1 M8-FLD-SW PASS (run of 2026-12-06 on 7b1ace5: 33 / 33; twin flood tests 77 / 77; real run)."
+
+[[criteria]]
+id = "M8-FLD-SYN"
+statement = "Flood — synthetic scenario evaluation: the CSI harness computes, refuses and classifies as specified on constructed rasters; a synthetic fixture is recorded as NOT VERIFIED whatever it scores."
+source = "20 §1.11 line 2, §1.7; register §11.1 M8-FLD-SYN"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Software verification only — not accuracy: evidence class synthetic_fixture; no synthetic score is evidence of flood-extent skill (20 §1.11 line 2)."
+paths = ["dev/flood/validation.py", "dev/flood/__main__.py", "dev/flood/owner-approvals.json", "dev/flood/tests/*.py"]
+[criteria.check]
+type = "command"
+argv = ["env", "PYTHONPATH=dev", "/usr/bin/python3", "-X", "faulthandler", "-m", "unittest", "discover", "-v", "-s", "dev/flood/tests", "-t", "dev"]
+cwd = ""
+threshold = "exit 0 (the CsiTests are inside this suite)"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#111-m8--rows-added-2026-12-07-commerce-wp-c8-flood-hazard-screening"
+tree = "7b1ace5 + uncommitted (committed as 6934d44)"
+evidence = "~/.local/share/pe-evidence/m8-s7b1ace5/flood/dev-flood-unittest.log"
+note = "MAPPED. The record's own wording is not one of the seven statuses: \"Software verification only — not accuracy; no synthetic score is evidence of flood-extent skill\" (row M8-FLD-SYN; the 9 CsiTests inside the 33 that passed on 2026-12-06)."
+
+[[criteria]]
+id = "M8-FLD-CSI"
+statement = "Flood — independent real-world validation: flood-extent Critical Success Index against an independently mapped event extent (e.g. a Sentinel-1 flood map of a documented event)."
+source = "05 §6.7; 07 §2 M8 row; 20 §1.11 line 3, §1.7.1; 21 H5; register §11.1 M8-FLD-CSI"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Every flood product is NOT VERIFIED and at most processed_awaiting_qc; the approval registry (flood_validation_approval) and dev/flood/owner-approvals.json are empty; a real comparison under an unapproved rule is EXPLORATORY; no product is served as a hazard value. No independently mapped, authorised event extent exists on disk and no CSI was computed against a real observation."
+[criteria.check]
+type = "evidence"
+threshold = "CSI ≥ 0.5 (provisional — 05 §6.7; not an Owner-approved acceptance threshold) against an independent, authorised event extent, under an Owner-approved binary-extent rule fixed before the observation is opened (20 §1.7.1 items 1 – 9)"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07"
+tree = "fa1fc89 + uncommitted"
+note = "Recorded wording: \"NOT VERIFIED — DATA-BLOCKED\" (unchanged: no observation, no approved threshold, no approved rule). Same wording in 21 §B H5, register §11.1 M8-FLD-CSI and the 07 §2 M8 status note."
+
+# ---- Core: contract, coverage, API (20 §1.5, §1.6, §1.8, §2) ------------------------------------------------------
+
+[[criteria]]
+id = "M8-FLOOD-1"
+statement = "Scenario labelling: 100 % of outputs carry scenario and scenario date; a return period is accepted only with the basis that establishes it — enforced by dev/flood, by the twin contract at ingestion (one product that breaks it refuses the whole bundle) and by the database."
+source = "05 §6.7 (scenario labelling); 07 §2 M8 row (hazard layers with scenario labels); 20 §1.5"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "No scenario hazard with a return period exists: every product of the run is labelled static-terrain-no-rainfall or a TAMSAT month with return period \"not established\" (20 §1.5); the ingestion path is tested with the bundle the pipeline writes on synthetic terrain."
+paths = ["twin/flood_contract.py", "twin/ingest_flood.py", "twin/migrations/0023_m8_flood_screening.sql", "dev/flood/spec.py", "dev/flood/pipeline.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_ingest_flood.py"]
+threshold = "100 % of outputs with scenario and date (05 §6.7); all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07"
+tree = "fa1fc89 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+note = "20 §2.7: test_ingest_flood.py (71) inside 101 executed, 101 passed — \"hardened software contract — PASS (focused suites)\"; the full twin tier was not run by that work item."
+
+[[criteria]]
+id = "M8-FLOOD-2"
+statement = "Model grid resolution is declared; a grid of 30 m or coarser is labelled \"regional\" (product class regional_screening) — the database stores no other product class."
+source = "05 §6.7 (model grid resolution); 20 §1.5"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/flood_contract.py", "twin/ingest_flood.py", "twin/migrations/0023_m8_flood_screening.sql", "dev/flood/spec.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_ingest_flood.py"]
+args = ["-k", "contract"]
+threshold = "0 products of ≥ 30 m stored without the label regional (05 §6.7); all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07"
+tree = "fa1fc89 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+note = "As M8-FLOOD-1 (the same file, in the 101 executed / 101 passed of 20 §2.7)."
+
+[[criteria]]
+id = "M8-FLOOD-3"
+statement = "Coverage states where no model exists: every layer × county × dimension has an explicit coverage state with its reason and external dependency; missing data is recorded as missing; no state is a statement of low or no hazard."
+source = "07 §2 M8 row (verification requirements); 20 §1.6"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/flood_contract.py", "twin/ingest_flood.py", "twin/migrations/0023_m8_flood_screening.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_ingest_flood.py"]
+args = ["-k", "state or coverage"]
+threshold = "every layer × county has a state and a reason, never a value; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07"
+tree = "fa1fc89 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+note = "As M8-FLOOD-1. 07 §2 M8 status note (2026-12-07): coverage states are recorded for every layer without a model."
+
+[[criteria]]
+id = "M8-FLOOD-4"
+statement = "The flood API returns coverage states, reasons, external dependencies and scenario metadata — never a hazard value, a depth or a product file; a session is required; a validated record without verified proof is answered inconsistent_validation_record."
+source = "20 §1.8, §2.2 (API)"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/api/flood.py", "twin/flood_contract.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_twin_api_flood.py"]
+threshold = "0 hazard values, depths or files in any response; all pass, 0 skipped"
+min_tests = 9
+[criteria.historical]
+status = "PASS"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07"
+tree = "fa1fc89 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+note = "20 §2.7: test_twin_api_flood.py (9) inside 101 executed, 101 passed."
+
+[[criteria]]
+id = "M8-FLOOD-5"
+statement = "Twin flood validation fails closed: a product — and the coverage of its layer × county — is validated_with_limitations only when a formal PASS is verified against Owner approvals held in a registry no runtime credential can write (conditions 1 – 12); a bundle cannot declare its own validation; a forged claim is not believed."
+source = "20 §2.2, §2.3, §2.4"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-07"
+kind = "hardening"
+limitations = "Everything is synthetic: the run, the \"observations\" and the TEST-ONLY approvals of the positive path. An approval rests on access control, not on a signature: whoever holds the migration credential can record one (20 §2.5)."
+paths = ["twin/flood_contract.py", "twin/ingest_flood.py", "twin/api/flood.py", "twin/migrations/0024_m8_flood_formal_validation.sql", "dev/flood/validation.py", "dev/flood/owner-approvals.json", "ops/db/privileges.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_flood_formal_validation.py", "twin/tests/test_flood_forged_validation.py"]
+threshold = "0 flood layers elevated without a verified formal PASS; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07"
+tree = "fa1fc89 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+note = "20 §2.7: test_flood_formal_validation.py (19) and test_flood_forged_validation.py (2; 2 of 2 FAILED on fa1fc89 before the fix) inside 101 executed, 101 passed."
+
+[[criteria]]
+id = "M8-OD-CSI-RULE"
+statement = "The Owner's decisions for a formal flood validation: the CSI threshold for formal acceptance; the binary-extent rule per index layer (operator and value), recorded before the observation is opened; who records approvals and whether access control suffices as proof; whether one formal FAIL bars a product permanently."
+source = "20 §2.6 items 2 – 5; 20 §1.7.1 item 9"
+work_package = "Core"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "No threshold and no rule is approved: flood_validation_approval and dev/flood/owner-approvals.json are empty, so every real comparison is EXPLORATORY / NOT VERIFIED; the provisional 0.5 is named and not applied; any verified formal FAIL bars elevation."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (0.5 is provisional, 05 §6.7; no binary-extent rule is proposed)"
+
+[[criteria]]
+id = "M8-EXT-COASTAL"
+statement = "Coastal inundation, Mombasa."
+source = "07 §2 M8 row (prerequisites: Mombasa SFRA licence DS-FLD-001; key outputs); 20 §1.6, §1.9"
+work_package = "Core"
+class = "external"
+gate = "release_gate"
+safe_default = "Not produced: flood_coastal_inundation is not_acquired for Mombasa and unavailable (inland: does not apply) for Nairobi and Nakuru; DS-FLD-001 / DS-FLD-013 are not acquired and their licence is NOT VERIFIED; no coastal model exists in-house and none is derived."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION — 07 §2 names the output, no acceptance measure; depends on licence verification and acquisition of DS-FLD-001 / DS-FLD-013 and on tide / surge / sea-level scenario definitions"
+
+[[criteria]]
+id = "M8-RD-EVENT-OBS"
+statement = "Event observations: independently mapped, authorised flood-event extents."
+source = "07 §2 M8 row (key outputs); 20 §1.6 (flood_event_observed_extent), §1.7.1"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Not produced: flood_event_observed_extent is not_acquired in all three counties; nothing was downloaded or derived in its place, and absence of an observation is never shown as absence of flooding."
+[criteria.check]
+type = "evidence"
+threshold = "an observation meeting 20 §1.7.1 items 1 – 8 (independent, documented event, method, date, CRS, footprint, licence and the Owner's authorisation, checksum, limitations)"
+
+[[criteria]]
+id = "M8-EXT-SCENARIO-HAZARD"
+statement = "Scenario hazard layers with return periods for the three counties (the Nairobi / Nakuru data gap, R-02)."
+source = "07 §2 M8 row (prerequisites: R-02; key outputs); 07 §2 M8 status note; 20 §1.6, §1.9"
+work_package = "Core"
+class = "external"
+gate = "release_gate"
+safe_default = "R-02 stays open: no county flood GIS for Nairobi or Nakuru was found or acquired and the Mombasa SFRA is not acquired. Delivered instead: the labelled regional screening (30 m terrain indices and one TAMSAT rainfall-input product per county), unvalidated and not a substitute for a scenario hazard map; flood_hazard_scenario_depth is unavailable / not_acquired; return period \"not established\"."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION — depends on county flood GIS (R-02) or a calibrated hydraulic model with drainage data (DS-FLD-014, partner-dependent)"
+
+# ---- Hardening completion of 2026-12-07 (21 §B; H5 is M8-FLD-CSI) -------------------------------------------------
+
+[[criteria]]
+id = "H1"
+statement = "Fail-closed M3 QA accounting: render.decision takes uncovered_not_passing keyword-only, with no default, type-checked."
+source = "21 §B H1, §D.1"
+work_package = "Core"
+class = "engineering"
+gate = "informational"
+added = "2026-12-07"
+kind = "hardening"
+paths = ["dev/m3qa/render.py", "dev/m3qa/__main__.py", "dev/m3qa/tests/*.py"]
+[criteria.check]
+type = "command"
+argv = ["env", "PYTHONPATH=dev", "/usr/bin/python3", "-X", "faulthandler", "-m", "unittest", "discover", "-v", "-s", "dev/m3qa/tests", "-t", "dev"]
+cwd = ""
+threshold = "exit 0 (all tests pass)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/21-m8-hardening-completion-2026-12-07.md#b-outcome-matrix"
+tree = "6026fd9 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m8-completion-s6026fd9/h1/"
+note = "2 new tests fail on 6026fd9, pass now; full M3 QA suite 75 / 75, exit 0."
+
+[[criteria]]
+id = "H3"
+statement = "Authenticated governance end to end on the real Weespas + Commerce stack in a browser: sign-in gate, Owner invites, only the invitee accepts, Staff and Manager refused Owner-only operations, another tenant's Owner gets a uniform 404, a removed member refused on the next request while the Weespas session stays valid, activity log."
+source = "21 §B H3, §D.3; 15 §6 items 9, 11 (seller-console screens for staff and roles)"
+work_package = "WP-C8"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-07"
+kind = "hardening"
+limitations = "Not exercised against the real API: approval create / decide / cancel / expiry (no production route is approval-required), a successful decline or withdraw, invitation expiry, a shop-scoped Manager. Chromium only (21 §D.3)."
+paths = ["weespas-frontend/e2e/team-governance.e2e.cjs", "weespas-frontend/e2e/run-auth-e2e.sh", "weespas-frontend/src/api/governance.ts", "commerce/routers/governance.py", "commerce/services/memberships.py"]
+[criteria.check]
+type = "evidence"
+threshold = "exit 0: all journeys pass on desktop and mobile, 0 skipped, 0 flaky. Browser run on the disposable stack (`ci/test-e2e.sh release team-governance.e2e.cjs`); it needs a throwaway RS256 pair, which the audit tool never writes into dev/keys — run it deliberately and record the result with `pe-audit record`"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/21-m8-hardening-completion-2026-12-07.md#b-outcome-matrix"
+tree = "6026fd9 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m8-completion-s6026fd9/h3/"
+note = "team-governance.e2e.cjs: 14 / 14 passed (7 desktop, 7 mobile), 0 skipped, 0 flaky, exit 0. In the same session downstream.e2e.cjs had 1 unrelated failure (21 §D.4, not fixed)."
+
+[[criteria]]
+id = "H8"
+statement = "ShellCheck over the project-owned shell scripts."
+source = "21 §B H8"
+work_package = "Core"
+class = "engineering"
+gate = "informational"
+added = "2026-12-07"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "an actual ShellCheck run exits 0 (21 §B H8 names no rule set; the tool was not installed)"
+[criteria.historical]
+status = "NOT RUN"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/21-m8-hardening-completion-2026-12-07.md#b-outcome-matrix"
+tree = "6026fd9 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m8-completion-s6026fd9/h8/"
+note = "command -v shellcheck exit 1; supplementary only: bash -n / sh -n over 43 project-owned scripts, 43 ok."
+
+[[criteria]]
+id = "H10"
+statement = "Bandit suppression safety: one accepted suppression form (# nosec B###[, B###]  # reason), a pinned rule list, and a gate step that refuses anything else."
+source = "21 §B H10, §C"
+work_package = "Core"
+class = "engineering"
+gate = "informational"
+added = "2026-12-07"
+kind = "hardening"
+paths = ["ci/scripts/nosec_gate.py", "ci/security/bandit-rules.json", "ci/tests/test_nosec_gate.py", "ci/tests/test_nosec_bandit_integration.py"]
+[criteria.check]
+type = "command"
+argv = ["python3", "-m", "unittest", "-v", "ci.tests.test_nosec_gate", "ci.tests.test_nosec_bandit_integration"]
+cwd = ""
+threshold = "exit 0 (all tests pass; 21 §D row 1)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-07"
+record = "docs/insar-city-digital-twin/21-m8-hardening-completion-2026-12-07.md#b-outcome-matrix"
+tree = "6026fd9 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m8-completion-s6026fd9/h10/"
+note = "Real-scanner probe and 11 integration tests with the installed bandit; 12 gate tests; ci/security.sh sast exit 0."
+
+# ---- WP-C8 (15 §6 item 10) ---------------------------------------------------------------------------------------
+
+[[criteria]]
+id = "AC-C8-1"
+statement = "Through the API, a member of shop A gets 404 / 403 for every private record of shop B (orders, receipts, customers, staff, conversations, finances): 0 cross-shop reads or writes over the full route inventory (tests/route_inventory.py)."
+source = "15 §6 item 10"
+work_package = "WP-C8"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/core/permissions.py", "commerce/core/shop_context.py", "commerce/core/tenancy.py", "commerce/services/authorisation.py", "commerce/routers/*.py", "commerce/main.py", "commerce/tests/route_inventory.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_tenant_isolation_api.py"]
+threshold = "0 cross-shop reads or writes over the full route inventory; all pass, 0 skipped"
+min_tests = 4
+[criteria.historical]
+status = "PASS"
+date = "2026-12-06"
+record = "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria"
+tree = "7b1ace5 + uncommitted (committed as 6934d44)"
+evidence = "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-1-api-isolation-postgres.log"
+note = "92 routes × Owner, Manager and Staff of A aimed at B. The evidence directory is not present on the machine of 2026-12-15 (record §7.3 no. 5). The WP-C8 criteria were not re-established as a whole afterwards; this file was re-run on 2026-12-15 (WP-C9 record §7.3 runs 05 / 06, §7.4 \"Business and shop isolation at the API\": PASS)."
+
+[[criteria]]
+id = "AC-C8-2"
+statement = "Directly under the runtime database role, with shop A's context, no private row of shop B is readable or writable; with no context, no shop-scoped row is (deny by default) — per the mechanism of OD-27."
+source = "15 §6 item 10"
+work_package = "WP-C8"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/core/rls.py", "commerce/core/rls_governance.py", "commerce/core/tenancy.py", "commerce/models/governance.py", "ops/db/privileges.py", "ops/db/assertions.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_governance_isolation_postgres.py", "commerce/tests/test_tenant_isolation_postgres.py"]
+args = ["-k", "not test_ac_c8_4 and not test_ac_c8_5 and not test_ac_c8_8"]
+threshold = "0 private rows of another shop read or written by direct SQL as commerce_app; 0 shop-scoped rows without a verified context; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-06"
+record = "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria"
+tree = "7b1ace5 + uncommitted (committed as 6934d44)"
+evidence = "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-2-4-5-8-database-and-readiness-realroles.log"
+note = "The evidence directory is not present on the machine of 2026-12-15 (record §7.3 no. 5). The pinned reach matrix changed on 2026-12-15 for OD-30 (record §7.2: 18 cross-boundary writes, 47 forgery statements); the file was re-run that day (WP-C9 record §7.3 run 03: 160 passed)."
+
+[[criteria]]
+id = "AC-C8-3"
+statement = "Public discovery routes return only the published field list (§14.2) and work without shop context."
+source = "15 §6 item 10; 15 §14.2"
+work_package = "WP-C8"
+class = "engineering"
+gate = "blocking"
+limitations = "NOT VERIFIED as written (WP-C8 record §1, §3): the test proves that discovery works without shop context, that no never-public field or private value is in any response and that each route's field set is pinned — but fields that were public before WP-C8 and are not in 15 §14.2's list remain public (pinned as BEYOND_14_2), as do the M9 fields of WP-C9 record §5. Removing them is the Owner's decision: M8-OD-PUBLIC-FIELDS."
+paths = ["commerce/routers/discovery.py", "commerce/schemas/discovery.py", "commerce/schemas/catalog.py", "commerce/schemas/feed.py", "commerce/services/discovery.py", "commerce/core/permissions.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_public_discovery_fields.py"]
+threshold = "0 never-public fields or private values in any discovery response; every route answers without shop context; field sets pinned; all pass, 0 skipped"
+min_tests = 4
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-12-06"
+record = "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria"
+tree = "7b1ace5 + uncommitted (committed as 6934d44)"
+evidence = "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-3-public-discovery-postgres.log"
+note = "Recorded wording: \"NOT VERIFIED as written; PASS for what is tested\" (4 tests, 18 discovery routes). Unchanged on 2026-12-15 (WP-C9 record §7.4, §7.8 no. 6). The evidence directory is not present on the machine of 2026-12-15."
+
+[[criteria]]
+id = "AC-C8-4"
+statement = "Connection pooling: 1 000 interleaved requests for two shops on a shared pool never observe the other shop's context (0 leaks)."
+source = "15 §6 item 10"
+work_package = "WP-C8"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/core/tenancy.py", "commerce/core/rls.py", "commerce/core/database.py", "commerce/core/shop_context.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_governance_isolation_postgres.py::test_ac_c8_4_one_thousand_interleaved_requests_of_two_shops_on_a_shared_pool_leak_nothing"]
+threshold = "≥ 1 000 interleaved requests, 0 leaks, 0 errors; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-06"
+record = "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria"
+tree = "7b1ace5 + uncommitted (committed as 6934d44)"
+evidence = "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/commerce-c8-pool-interleaved.json"
+note = "1 040 API requests, 8 threads, a pool of 2 connections as commerce_app: 0 leaks, 0 errors. Evidence directory not present on the machine of 2026-12-15. A different, transaction-level pool test of M7 (test_no_context_leaks_across_2000_…) is recorded FAIL (environmental) — NOT VERIFIED on 2026-12-16 (register §15 R3-POOL)."
+
+[[criteria]]
+id = "AC-C8-5"
+statement = "A membership revoked or ended mid-session is refused on the next request (≤ 1 request), while the Weespas session stays valid."
+source = "15 §6 item 10"
+work_package = "WP-C8"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/services/memberships.py", "commerce/services/authorisation.py", "commerce/core/shop_context.py", "commerce/core/rls_governance.py", "commerce/models/governance.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = [
+  "commerce/tests/test_revocation_midsession.py",
+  "commerce/tests/test_governance_isolation_postgres.py::test_ac_c8_5_a_revoked_membership_is_refused_on_the_next_statement_of_an_open_transaction",
+  "commerce/tests/test_governance_isolation_postgres.py::test_ac_c8_5_a_membership_past_its_end_is_refused_on_the_next_statement",
+]
+threshold = "refused within ≤ 1 request / the next statement; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-06"
+record = "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria"
+tree = "7b1ace5 + uncommitted (committed as 6934d44)"
+evidence = "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-5-revocation-api-postgres.log"
+note = "Evidence directory not present on the machine of 2026-12-15. test_revocation_midsession.py grew from 3 to 5 tests on 2026-12-15 (OD-30) and was re-run (WP-C9 record §7.3 runs 01 / 02; §7.4 \"Mid-session refusal\": PASS)."
+
+[[criteria]]
+id = "AC-C8-6"
+statement = "Every route has a declared permission; an undeclared route fails a test (like test_authority_coverage)."
+source = "15 §6 item 10"
+work_package = "WP-C8"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/core/permissions.py", "commerce/routers/*.py", "commerce/main.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-sqlite"
+targets = ["commerce/tests/test_permission_coverage.py"]
+threshold = "0 routes without a declared permission; all pass, 0 skipped"
+min_tests = 7
+[criteria.historical]
+status = "PASS"
+date = "2026-12-06"
+record = "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria"
+tree = "7b1ace5 + uncommitted (committed as 6934d44)"
+evidence = "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-6-permission-coverage-sqlite.log"
+note = "Evidence directory not present on the machine of 2026-12-15; the file was re-run that day (WP-C9 record §7.3 runs 01 / 02)."
+
+[[criteria]]
+id = "AC-C8-7"
+statement = "An approval-required action without approval is refused; with approval both persons are recorded."
+source = "15 §6 item 10"
+work_package = "WP-C8"
+class = "engineering"
+gate = "blocking"
+limitations = "Mechanism only: proven on a probe route under a synthetic, test-only grid. No production route is approval-required under the policy in force, so no production operation exercises it; approvals are in-app decisions (no PIN) — WP-C8 record §1, §5."
+paths = ["commerce/core/permissions.py", "commerce/core/shop_context.py", "commerce/services/authorisation.py", "commerce/models/governance.py", "commerce/routers/governance.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_permission_engine.py"]
+args = ["-k", "test_ac_c8_7 or test_the_database_refuses_a_decision_that_claims_an_approval_it_does_not_have"]
+threshold = "0 approval-required actions performed without an approval; requester and approver both recorded; all pass, 0 skipped"
+min_tests = 7
+[criteria.historical]
+status = "PASS"
+date = "2026-12-06"
+record = "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria"
+tree = "7b1ace5 + uncommitted (committed as 6934d44)"
+evidence = "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-7-permission-engine-approvals-postgres.log"
+note = "Recorded wording: \"PASS (mechanism only; no production route is approval-required under the safe minimum, so no production operation exercises it)\". Evidence directory not present on the machine of 2026-12-15."
+
+[[criteria]]
+id = "AC-C8-8"
+statement = "A cross-shop service operation runs only under its own role / identity and records its purpose."
+source = "15 §6 item 10"
+work_package = "WP-C8"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/core/rls.py", "commerce/core/rls_governance.py", "commerce/core/tenancy.py", "ops/db/privileges.py", "commerce/routers/weesstock.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_governance_isolation_postgres.py"]
+args = ["-k", "test_ac_c8_8"]
+threshold = "0 cross-shop operations under the runtime role or another purpose; each records its purpose; all pass, 0 skipped"
+min_tests = 3
+[criteria.historical]
+status = "PASS"
+date = "2026-12-06"
+record = "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria"
+tree = "7b1ace5 + uncommitted (committed as 6934d44)"
+evidence = "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-2-4-5-8-database-and-readiness-realroles.log"
+note = "Evidence directory not present on the machine of 2026-12-15; the file was re-run that day (WP-C9 record §7.3 run 03)."
+
+[[criteria]]
+id = "OD-29"
+statement = "Detailed permission catalogue Owner / Manager / Staff (and profiles): which operation each predefined duty profile holds, which operations need a Manager's approval, whether any Manager operation cell is restricted."
+source = "15 §6 item 12; 15 §16 (reconciliation 2026-12-15); WP-C8 record §7.1; WP-C9 record §7.8 no. 1"
+work_package = "WP-C8"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-29"
+safe_default = "Default deny: every duty-profile bundle is empty, so Staff run no operation; no operation is approval-required; a Manager holds every operation within its scope. The generated grid proposal and the staff duty-profile proposal are marked NOT POLICY / NOT ACTIVATED and are refused by the loader. The owner-decision register records the model (predefined, Owner-approved duty profiles; Staff grant nothing) as decided on 8 December 2026; no Owner-approved record of the per-operation content is in the repository."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-30"
+statement = "Manager appointment / removal / grant rules — the details: how many Managers may hold one scope; removal notice and hand-over; what happens to the grants and approvals of a removed Manager; who accepts a shop-building review."
+source = "15 §6 item 12; 15 §16 (precision 2026-12-07, reconciliation 2026-12-15); WP-C9 record §7.8 nos. 2 – 5, 7"
+work_package = "WP-C8"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-30"
+safe_default = "In force: the Owner alone appoints and removes a Manager; a Manager manages the Staff of its own scope and never a Manager (recorded in the owner-decision register as decided on 8 December 2026 and built on 2026-12-15). On recorded safe minimums meanwhile: one Manager in force per scope; no notice — \"remove, then invite\"; unused approvals voided and unanswered Staff invitations withdrawn on removal, used approvals and accepted memberships stand; a shop-building review is accepted only by an Owner-designated reviewer, and nobody is designated by default."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M8-OD-PUBLIC-FIELDS"
+statement = "Whether the public fields outside the published list of 15 §14.2 stay public (the pre-existing ones of WP-C8 record §3 and the M9 ones of WP-C9 record §5) — the decision AC-C8-3 as written depends on."
+source = "WP-C8 record §0, §3; 15 §6.1 (unresolved); WP-C9 record §5, §7.8 no. 6"
+work_package = "WP-C8"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "Unchanged: the fields listed in WP-C8 record §3 remain public and are pinned per route (BEYOND_14_2 in commerce/tests/test_public_discovery_fields.py); the never-public list of 15 §14.2 is enforced by test; WeesStock figures are published for consenting sellers only (OD-25)."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"

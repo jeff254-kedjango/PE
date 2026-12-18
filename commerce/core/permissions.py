@@ -196,8 +196,17 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("customers.inquiry.mark_read", "Mark a customer inquiry read", OPERATION),
     _p("customers.presence.read", "Read who is viewing the shop now, and the view history", OPERATION,
        sensitive=False),
-    _p("customers.profile.read", "Read customer profile fields", OPERATION, sensitive=False, planned="WP-C12"),
-    _p("customers.conversation.reply", "Reply in a customer conversation", OPERATION, planned="WP-C12"),
+    # M12 / WP-C12 (digital shop floor): the two keys WP-C8 planned for this package are in use, and three were
+    # ADDED — reading a conversation is not replying in one, sending an unsolicited quick prompt is not replying to a
+    # customer who wrote first, and taking a customer's voice call is a distinct duty: the OD-29 grid must be able to
+    # tell them apart. The realtime store is Weespas's (weespas/shopfloor/**); Weespas asks THESE routes
+    # (routers/shop_floor.py) whether the signed-in person holds the permission in the shop, for every action.
+    _p("customers.profile.read", "Read customer profile fields the customer has chosen to show", OPERATION,
+       sensitive=False),
+    _p("customers.conversation.read", "Read the shop's customer conversations", OPERATION, sensitive=False),
+    _p("customers.conversation.reply", "Reply in a customer conversation", OPERATION),
+    _p("customers.prompt.send", "Send a quick prompt to a customer who is in the shop now", OPERATION),
+    _p("customers.call.answer", "Answer a customer's voice call to the shop", OPERATION),
     # --- 8. staff invitations, assignments, permission changes, delegation -------------------------------------------
     # OD-30 (decided 2026-12-08). The routes declare the GENERAL permission (staff_management: the Owner, and a
     # Manager for the Staff of its scope); the SPECIFIC one — by the role granted, removed or deactivated — is checked

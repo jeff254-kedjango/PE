@@ -1,6 +1,6 @@
 // The shop-operations routes (mounted in App.tsx). Navigation only: every page asks the backend who the
 // caller is there and shows its refusal to a person who typed an address they have no authority for.
-export const SHOP_OPS_TABS = ['branch', 'hours', 'catalogue', 'offers', 'stock', 'transfers', 'orders'] as const;
+export const SHOP_OPS_TABS = ['branch', 'hours', 'catalogue', 'offers', 'stock', 'transfers', 'orders', 'money'] as const;
 export type ShopOpsTab = (typeof SHOP_OPS_TABS)[number];
 
 /** Seller console: one branch's operations. */

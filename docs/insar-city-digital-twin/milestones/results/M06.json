@@ -1,0 +1,243 @@
+{
+  "criteria": {
+    "M6-API-01": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/"
+      ],
+      "limitations": "Re-run (33 API tests) + orthometric terrain and a geoid-model mismatch refused at start-up. Evidence as the register words it: '14 §13.5'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification",
+      "seal": "9307dc3cc4deea1debe5bd6074d231dcd51eb3c626075ecb5e2b0ed5096fc96e",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "4a6a926 + uncommitted changes"
+    },
+    "M6-DUR-01": {
+      "date": "2026-12-03",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-rebuild-apKJgr/"
+      ],
+      "limitations": "Stage 1 row (the last one that states a status for M6-DUR-01); §10.1 says 're-run in the twin suite on the changed builder — see 14 §11.8'. M6-TS-01 (§10.1): PASS. Evidence as the register words it: '14 §5.1'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#10-m6--3d-digital-twin-baseline-opened-2026-12-03-implementation-candidate-stage-1",
+      "seal": "54772ed098f0df6259c05f68f5206d61500238faf46173a0c1dfb3de776751f1",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "7d9b91d + the then-uncommitted M6 files"
+    },
+    "M6-E01-E04": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-hardening-2026-12-03/"
+      ],
+      "limitations": "Row 'M6-E01 – E04': preserved unchanged in format /3; backend, client and browser tests re-run. Evidence as the register words it: '14 §12.7'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification",
+      "seal": "53e48ec3d1fb01866317ce0c47cd39c5d71c308f33d3a122699a93f1aa8c4186",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "33784ba + uncommitted changes"
+    },
+    "M6-FE-01": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/"
+      ],
+      "limitations": "Re-run: client 130 / 130; browser 22 / 22 first time (14 identity-workbench + 8 3D). Evidence as the register words it: '14 §13.5'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification",
+      "seal": "3f6951014851c2d41f70c63191c123afc9694fc4a366cac69a31327f8cf67439",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "4a6a926 + uncommitted changes"
+    },
+    "M6-FE-02": {
+      "date": "2026-12-04",
+      "evidence": [
+        "dev/bench/results/twin/m6/hardening-2026-12-03/"
+      ],
+      "limitations": "Full format /3 output, real GPU: 100 / 100 scenes usable and pickable at nine locations. An LC-like DEV machine, not the reference environment. Evidence as the register words it: '14 §12.5'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification",
+      "seal": "7891cfbf275e3de9256ffcdb2796f8ab4fc30df55198132734a5a754232072b1",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "33784ba + uncommitted changes"
+    },
+    "M6-FULL-01": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/full-build/validate-deep-inventory-geoid.json"
+      ],
+      "limitations": "Format /4: 4,563,860 / 4,563,860, 9,831 tiles; deep + inventory + geoid 0 findings. Evidence as the register words it: '14 §13.4' (whose evidence line names V/full-build/).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification",
+      "seal": "704d24ebaff13c29ac1ccae5110c04b317dc63c880a7cf5c2f7e6b6dfee81637",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "4a6a926 + uncommitted changes"
+    },
+    "M6-GEO-01": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-hardening-2026-12-03/"
+      ],
+      "limitations": "'PASS; the cause on the lost original files stays NOT VERIFIED' — 0 in all 9,831 tiles of the format /3 output; regression tests re-run. The section is dated 2026-12-03 / 04. Evidence as the register words it: '14 §12.3, §12.7'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification",
+      "seal": "08ec52d24eaf4154a304f88fee01f844820dbe25344b0374fa8f1a42953fa369",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "33784ba + uncommitted changes"
+    },
+    "M6-ID-01": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-hardening-2026-12-03/"
+      ],
+      "limitations": "'PASS (test identities)' — re-run (twin suite, client, browser). Evidence as the register words it: '14 §12.7'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification",
+      "seal": "857f9ea27d2122a5430e8d81f2a293a4c0b790137e64bd7ff4ab8e436660a5d9",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "33784ba + uncommitted changes"
+    },
+    "M6-ID-02": {
+      "date": "2026-12-04",
+      "limitations": "'BLOCKED — owner decisions D-1, D-2 (not reopened)'. Out of step with 14 §10 (correction of 2026-12-04): D-1 and D-2 are approved, so M6-ID-02 'is no longer blocked on an owner decision' — what is awaited is the post-engineering full-scale registration and a rebuild of the tilesets. The register row was not updated.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification",
+      "seal": "b913406c4cf00dedf78b8e11a0687b938417ad49fde96fc2cd590da51c99d579",
+      "source": "historical-record",
+      "status": "BLOCKED",
+      "tree": "33784ba + uncommitted changes"
+    },
+    "M6-REN-01": {
+      "date": "2026-12-04",
+      "evidence": [
+        "dev/bench/results/twin/m6/hardening-2026-12-03/"
+      ],
+      "limitations": "Original wording: 'NOT DECIDED (not selected, not favoured)' — both read format /3; same workload measured for both; neither meets both targets on the machine measured.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification",
+      "seal": "ca5ab0d1f0cc40e9475e2d8492b699cd9667cdbfe3d72d1f30aa833cc77f4542",
+      "source": "historical-record",
+      "status": "NEEDS OWNER DECISION",
+      "tree": "33784ba + uncommitted changes"
+    },
+    "M6-SEL-01": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-hardening-2026-12-03/"
+      ],
+      "limitations": "'PASS — application VERIFIED WORKING, harness CONFIRMED DEFECT corrected': reproduced 188 / 200; the harness clicked pixels beside buildings; corrected; 200 / 200 twice; browser regression test. Evidence as the register words it: '14 §12.1'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification",
+      "seal": "4d435145a2df37b90a779184be2419d291af7aa05b7af94f7f3d701e215b106e",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "33784ba + uncommitted changes"
+    },
+    "M6-TER-01": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/full-build/terrain-verify.json"
+      ],
+      "limitations": "Source `terrain-v1` verified against the 11 inputs, then converted; the converted output verified (0 findings, 11 / 11 inputs, source tile hashes listed).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification",
+      "seal": "f94cb70ddbb5b1cd00977ff134a30100beb93f63b7349210b260da23faff0c29",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "4a6a926 + uncommitted changes"
+    },
+    "M6-VAL-02": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/full-build/"
+      ],
+      "limitations": "Format /4: 0 errors, 0 warnings. Evidence as the register words it: '14 §13.4'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification",
+      "seal": "987a378c5885f7048f6c8a356e6530b0b197b7bd751413ff8ec1a8ef57b4f5a0",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "4a6a926 + uncommitted changes"
+    },
+    "M6-VD-01": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/"
+      ],
+      "limitations": "Owner approved the correction (2026-12-04, decision M6-VD-1); geoid service = PROJ to 5 × 10⁻⁷ m at 24 337 points; every building's N checked in the full output (0 findings). Evidence as the register words it: '14 §13.2 – §13.4'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification",
+      "seal": "50698363efae3461beda9ce2bb6a579c0a4f68dbfd7d547fe7dd03133d7e2589",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "4a6a926 + uncommitted changes"
+    },
+    "M6-VD-02": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/"
+      ],
+      "limitations": "Real data, 893 buildings: base − terrain unchanged to ≤ 0.004 m; synthetic: within 0.05 m, neighbouring tiles continuous; browser: terrain and base ellipsoidal. Evidence as the register words it: '14 §13.4, §13.5'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification",
+      "seal": "c19ebab8337f45661c1a2bb9f058e5e46d800e6535208e46554befa5c1f118f8",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "4a6a926 + uncommitted changes"
+    },
+    "M6-VD-03": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/"
+      ],
+      "limitations": "'PASS (tests)'. Evidence as the register words it: '14 §13.5'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification",
+      "seal": "db0b13042dee0713f7c7d7d5b8ddbd8902509d2a011afe0a6be09b65c7e32ccd",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "4a6a926 + uncommitted changes"
+    },
+    "M6-WD-1": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-post-checkpoint-2026-12-06/twin-3d-privacy/07-final-e2-e1-focused.log"
+      ],
+      "limitations": "Every row of 14 §16.4 for test_tiles3d_withdrawal.py is PASS (focused files, not the whole twin tier); the browser suite with the stack's new setting: NOT RUN.",
+      "record": "docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md#164-verification",
+      "seal": "b64044909a6f44135f7ccbe069ca6fcbf9136961ab567174fcc4a5fa42af3624",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "85389df + uncommitted changes"
+    },
+    "P-07": {
+      "date": "2026-12-05",
+      "evidence": [
+        "dev/bench/results/twin/m6/m7-engineering-hardening-2026-12-05/lc-format4"
+      ],
+      "limitations": "'FAIL (disturbed rig)': n = 100, P75 10.6 s, P95 15.9 s on a CPU-disturbed LC-like rig. Earlier: register §10.3 (2026-12-04) FAIL as measured on LC, 6.9 / 8.7 s; 14 §14.6 NOT VERIFIED after the delivery-path changes. SC BLOCKED; reference environment NOT VERIFIED. 14 §15.4 also cites P75 5.4 s / P95 6.6 s 'measured on a steadier machine' (m7-hardening-2026-12-05) without a status.",
+      "record": "docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md#154-acceptance-measurement--disturbed-rig",
+      "seal": "e8c604baf4ee483faa3fc7367a41dca35c67b183d7bafae1cdeca5e1e1241b4b",
+      "source": "historical-record",
+      "status": "FAIL",
+      "tree": "f5f7030 + uncommitted changes"
+    },
+    "P-08": {
+      "date": "2026-12-05",
+      "evidence": [
+        "dev/bench/results/twin/m6/m7-engineering-hardening-2026-12-05/lc-format4"
+      ],
+      "limitations": "'FAIL (and not reachable on this rig by any client, §12.5)': 20 runs, 16,358 frames (fewer than 30,000; procedure not changed), 20 FPS, P95 133.3 ms. Earlier: register §10.3 (2026-12-04) FAIL as measured, 15 FPS / 100 ms. Reference environment NOT VERIFIED.",
+      "record": "docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md#154-acceptance-measurement--disturbed-rig",
+      "seal": "48e8bc9301ce66f81ec632fc3a7066c156340e5d83ce1283173e957c8d493c15",
+      "source": "historical-record",
+      "status": "FAIL",
+      "tree": "f5f7030 + uncommitted changes"
+    },
+    "P-09": {
+      "date": "2026-12-05",
+      "evidence": [
+        "dev/bench/results/twin/m6/m7-engineering-hardening-2026-12-05/lc-format4"
+      ],
+      "limitations": "Original wording: 'PASS as measured' — P95 of 20 run peaks, tab 442.9 MB, on the disturbed LC-like DEV rig. Register §10.3 (2026-12-04) words it 'within target as measured; reference NOT VERIFIED' (411 MB). Not a result on the reference environment.",
+      "record": "docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md#154-acceptance-measurement--disturbed-rig",
+      "seal": "7b6f5890fc19a76992f41f633ab7387187205296637019330fe88badb398000a",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "f5f7030 + uncommitted changes"
+    }
+  },
+  "milestone": "M6",
+  "schema": "pe-audit-result/1"
+}

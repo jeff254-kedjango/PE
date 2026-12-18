@@ -33,6 +33,23 @@
 > — the permission-grid proposal for OD-29; **unresolved Owner decisions** — OD-29, the details of OD-30, OD-31 …
 > OD-39. The *direction* of OD-27 / OD-28 is Owner-approved (§16, reconciliation of 2026-12-06) and is not reopened.
 
+> **Note 2026-12-17 (documentation only) — WP-C12 begun; Commerce continues after WP-C13 in M18 – M23.**
+> (1) *WP-C12.* The M12 work package (§10) is being implemented under the Owner's assignment of 2026-12-17
+> ([requirements](m12/assignment-2026-12-17.md)). Its status is **not** restated here: the per-criterion record is
+> [`docs/commerce/wp-c12-acceptance-record.md`](../commerce/wp-c12-acceptance-record.md) and the live gate is
+> [`milestones/STATUS.md`](milestones/STATUS.md). §10 is kept as the plan; AC-C12-1 … 8 are unchanged. The DPIA of
+> AC-C12-8 is drafted, not approved:
+> [`docs/privacy/dpia-m12-building-condition-and-shop-floor.md`](../privacy/dpia-m12-building-condition-and-shop-floor.md).
+> (2) *After WP-C13.* This plan ends at M13 by design and is not extended. At the Owner's instruction of 2026-12-17
+> the product vision is integrated as milestones M13 – M23 in
+> [`docs/product/roadmap-m13-m23.md`](../product/roadmap-m13-m23.md): Commerce continues there — the supplier
+> network and structured stock receiving and WeesStock Intelligence (M19), country-aware invoicing and WeesStock
+> Funding (M20), delivery through Mobility and Relay (M21, M22), supervised assistants (M23), on the Mobile / Desktop
+> experiences and control plane of M18. Those are **new milestones, not new Commerce work packages of M7 – M13**; the
+> allocation, features F-01 … F-55 and acceptance criteria of this plan are unchanged. Which existing Commerce
+> capability has a user surface and which is still backend-only is recorded in the
+> [Product Capability Register](../product/capability-register.md).
+
 Contents: [0](#0-authority-sources-and-how-to-read-this-plan) authority and sources ·
 [1](#1-product-vision-and-principles-agreed) principles · [2](#2-domain-identity-and-relationships) domain identity ·
 [3](#3-what-exists-today-evidence-of-2026-12-04) what exists · [4](#4-the-sequence-m7--m13) the sequence ·
@@ -699,7 +716,7 @@ is SQLite or disposable PostgreSQL with fake providers; no live rail, no externa
 | AC-C10-1 | PASS | seven financial tables; every non-migrator role refused UPDATE / DELETE / TRUNCATE by grant and by trigger, per role |
 | AC-C10-2 | PASS | refund as a new linked record; original and hash chain unchanged; totals reconcile; the database verifies the chain |
 | AC-C10-3 | PASS for the **engine**, under test-only financial authorities | in production no delegation can be granted: the Manager's financial authority is not established (below) |
-| AC-C10-4 | PASS WITH LIMITATIONS | exactly one receipt and one inbox notification under 100 injected failures; the Commerce outbox and the Weespas consumer were tested separately, not against each other as running services |
+| AC-C10-4 | PASS WITH LIMITATIONS | exactly one receipt and one inbox notification under 100 injected failures; the Commerce outbox and the Weespas consumer were tested separately, not against each other as running services *(2026-12-17: the "tested separately" limit was closed by the running-services run of 2026-12-16 — WP-C10 record §10, evidence `~/.local/share/pe-evidence/2026-12-16-r3/c10/xs-netns-2/`; the status stays **PASS WITH LIMITATIONS** on the limits that section states — not the production role split, no browser journey, no real provider. Current result: STATUS.md#M10)* |
 | AC-C10-5 | PASS | every template of every channel |
 | AC-C10-6 | PASS for the consumable field set | the "protected" set is an engineering proposal (OD-32 option b), awaiting the Owner |
 | AC-C10-7 | PASS | every receipt says NOT A TAX INVOICE; with eTIMS disabled no request is made; enabling it refuses the start |
@@ -1062,7 +1079,7 @@ Summary:
 |---|---|---|---|---|
 | OD-27 | Database tenant-isolation mechanism for Commerce (the PRIV-SHOP-06 question, until now parked under OD-22) *(row of 2026-12-04; **direction approved by the Owner and implemented in M7** — reconciliation below)* | WP-C8 | end of M7 | WP-C7; isolation spike |
 | OD-28 | `commerce_app` grants after isolation; cross-shop service identities and purposes *(row of 2026-12-04; **direction approved by the Owner and implemented in M7** — reconciliation below)* | WP-C8 | end of M7 | WP-C7 |
-| OD-29 | Detailed permission catalogue Owner / Manager / Staff (and profiles) — **OPEN**; *2026-12-07:* engineering delivered a proposal (generated, marked NOT POLICY, loaded by nothing); it is not approved | WP-C8 – C12 | start of M8 | engine + minimal catalogue (the safe minimum, in force) |
+| OD-29 | Detailed permission catalogue Owner / Manager / Staff (and profiles) — **OPEN**; *2026-12-07:* engineering delivered a proposal (generated, marked NOT POLICY, loaded by nothing); it is not approved | WP-C8 – C12 | start of M8 | engine + minimal catalogue (the safe minimum, in force) *(row of 2026-12-04 / 07 — **DECIDED by the Project Owner, 8 December 2026**; see the reconciliations of 2026-12-15 and 2026-12-17 below)* |
 | OD-30 | ~~Manager appointment / removal authority~~ *(corrected 2026-12-04: the authority is **established** — the business Owner appoints or replaces the Manager, and reads financial records read-only; it is not open)*. Open: the detailed governance rules, and who may grant which permission | WP-C8 | start of M8 | Owner-only appointment |
 | OD-31 | Delegation caps, transaction limits, shifts, extra approvals | WP-C10 | start of M10 | mechanism without caps beyond scope, time and the Manager's authority |
 | OD-32 | WeeStock protected source records and immutable fields | WP-C10 | start of M10 | receipts + order events stay append-only |
@@ -1071,8 +1088,8 @@ Summary:
 | OD-35 | Prompt expiry details (offline, queue, audit without content); opened-chat retention | WP-C12 | start of M12 | no offline queue; minimal audit |
 | OD-36 | Presence visibility and staff contact permissions | WP-C12 | start of M12 | presence off by default for the customer |
 | OD-37 | Voice-call lifecycle, consent, recording (if any), retention, abuse controls | WP-C12 | start of M12 | no recording |
-| OD-38 | Review eligibility, moderation, verification, rankings, disputes | WP-C13 (cards from WP-C11) | start of M13 | verified reviews only (as today) |
-| OD-39 | Relation of this workstream to M14 "Neighbourhood and Commerce Intelligence" | M11, M14 | before M11 | M14 unchanged |
+| OD-38 | Review eligibility, moderation, verification, rankings, disputes | WP-C13 (cards from WP-C11) | start of M13 | verified reviews only (as today) *(2026-12-17: the M11 scope is decided by Owner direction of 2026-12-16; the M13 part stays open — reconciliation below)* |
+| OD-39 | Relation of this workstream to M14 "Neighbourhood and Commerce Intelligence" | M11, M14 | before M11 | M14 unchanged *(row of 2026-12-04 — **DECIDED, option A (Owner direction, 2026-12-16)**; see the reconciliation of 2026-12-17 below)* |
 
 *Update 2026-12-04.* OD-27 and OD-28 are **still open**. The M7 isolation spike is delivered
 ([`docs/commerce/isolation-options.md`](../commerce/isolation-options.md)); the register entries now carry its findings
@@ -1110,9 +1127,34 @@ approved. Still on their recorded safe minimums, not addressed by the decision: 
 removal notice and hand-over, the fate of a removed Manager's grants, and who accepts a shop-building review.
 **OD-31 … OD-34** remain open (WP-C10, §8.1).
 
+*Reconciliation 2026-12-17 (supersedes, for OD-39 and for the M11 scope of OD-25 and OD-38, the status in the table
+rows above; the rows are kept as the history of 2026-12-04. This paragraph quotes the owner-decision register and
+records nothing the register does not).* From the register's
+[Update — 2026-12-16: M11 Owner directions recorded](m5-2/owner-decision-register.md#update--2026-12-16-m11-owner-directions-recorded-assignment-of-2026-12-16-phase-0c),
+which records them as "Owner directions given in that assignment, dated 2026-12-16" with "no signature, signed Owner
+decision … or earlier approval date":
+
+- **OD-39** — "**Option A adopted.** WP-C11 owns discovery of PE's **own** Commerce businesses and shop locations
+  through the public discovery contract (`pe-commerce-discovery/1`). M14 owns **third-party** place and service
+  discovery under its own source licensing." Status there: "**DECIDED (Owner direction, 2026-12-16)**".
+- **OD-25 / PRIV-SHOP-04 (M11 scope)** — public discovery "never exposes WeeStock credit profiles, credit limits or
+  status, outstanding balances or exposure, private financial figures, or any non-public financial / credit
+  information". Status there: "**DECIDED for M11 / WP-C11 (Owner direction, 2026-12-16)**; the wider OD-25 questions
+  (contact disclosure) remain as recorded".
+- **OD-38 (M11 scope)** — "M11 / WP-C11 shows **existing genuine verified ratings** only". Status there: "**DECIDED
+  for M11 (Owner direction, 2026-12-16)**; unverified content / moderation / ranking / disputes remain **open** for
+  M13".
+- **OD-29 / OD-30** — "Unchanged (decided 2026-12-08)." The per-operation content of each duty profile is still the
+  Owner's (reconciliation of 2026-12-15 above).
+
+Still open in the register on 2026-12-17: OD-31 … OD-34; OD-35, OD-36, OD-37 (WP-C12 — built on their interims, see
+the register's [Update — 2026-12-17](m5-2/owner-decision-register.md#update--2026-12-17-two-data-pathways-m13m23-integration-open-decision-records));
+the contact-disclosure part of OD-25; the M13 part of OD-38; OD-24.
+
 Already open and referenced, not re-decided: OD-21 (ADC in M13), OD-22 (privacy policy status; its Commerce
 scheduling gap is answered for Commerce by this plan), OD-23 (exceptional access), OD-24 (retention), OD-25 (contact
-disclosure, PRIV-SHOP-04 / -07), OD-26 b (other notification channels).
+disclosure, PRIV-SHOP-04 / -07 — *2026-12-17: PRIV-SHOP-04 is decided for the M11 scope, see the reconciliation
+above; contact disclosure, PRIV-SHOP-07, stays open*), OD-26 b (other notification channels).
 
 ---
 
@@ -1125,6 +1167,9 @@ disclosure, PRIV-SHOP-04 / -07), OD-26 b (other notification channels).
   this plan treats WP-C7 as delivering Commerce's **own** shops and M14 as neighbourhood intelligence over
   **third-party** places (DS-COM-001, licence-filtered), consuming WP-C11's public discovery contract. Recorded for
   owner confirmation as **OD-39**; nothing is moved out of M14 meanwhile.
+- **M18 – M23** *(added 2026-12-17)*: the programme continues after M17 with six further milestones in which
+  Commerce capabilities are extended ([product roadmap](../product/roadmap-m13-m23.md)). They add no work package to
+  M7 – M13 and change nothing above.
 - **M16** keeps "gateway wiring (incl. commerce)" and production hardening.
 - The trading layer's locked decisions ([`weespas_trade_architecture.md`](../../weespas_trade_architecture.md) §11)
   remain in force: no wallet / zero float, the 3 % settlement model, the existing feed and boost rules.

@@ -525,10 +525,10 @@ describe("ShopOrdersPanel — open baskets (assisted)", () => {
 });
 
 describe("ShopOrdersPanel — a shop order is not money", () => {
-  it("the panel states that no payment is taken or recorded", async () => {
+  it("the panel states that a fulfilment state says nothing about money", async () => {
     renderPanel();
     expect(screen.getByTestId("shop-orders-money-note")).toHaveTextContent(
-      "No payment is taken or recorded for a shop order on Weespas yet — an order’s state here says nothing about money.");
+      "These are fulfilment records: an order’s state here says nothing about money. Whether a payment has been recorded for an order is shown on the order itself, under “Money”.");
     await screen.findByTestId("shop-orders-table");
   });
 

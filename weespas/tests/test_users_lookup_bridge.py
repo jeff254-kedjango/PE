@@ -2,7 +2,8 @@
 
 Load-bearing properties:
   1. The S2S secret is REQUIRED — missing / mismatched → 401; unset config → 503 (fail-closed).
-  2. A valid call returns display_name + avatar + phone for each existing user; missing users
+  2. A valid call returns display_name + avatar for each existing user — and the phone number ONLY for a
+     person who switched on "share my phone number with shops" (PRIV-SHOP-07, 2026-12-17); missing users
      are simply absent (the caller de-dups against its input).
   3. Duplicate uuids in the request collapse to ONE row in the response.
   4. The uuid list is capped (413/422 above the cap) — a rogue caller can't turn this into
@@ -120,7 +121,27 @@ class TestLookup:
         assert items[0]["uuid"] == u.id
         assert items[0]["display_name"] == "Alice"
         assert items[0]["avatar_url"] == "/uploads/a.png"
-        assert items[0]["phone"] == "+254700000010"
+        # PRIV-SHOP-07 (M12 / WP-C12, 2026-12-17): without the person's explicit setting the phone number does not
+        # leave Weespas — it is withheld at the source, not left to Commerce's followers-only rule.
+        assert items[0]["phone"] is None
+
+    def test_phone_leaves_weespas_only_with_the_explicit_setting(self, env):
+        silent = _user(env, name="Silent", phone_suffix="00000011")
+        sharing = _user(env, name="Sharing", phone_suffix="00000012")
+        sharing.share_phone_with_shops = True
+        env.commit()
+        with TestClient(app) as c:
+            r = c.post(URL, json={"uuids": [silent.id, sharing.id]}, headers=_headers())
+            assert r.status_code == 200, r.text
+            by_id = {i["uuid"]: i for i in r.json()["items"]}
+            assert by_id[silent.id]["phone"] is None
+            assert "+254700000011" not in r.text                 # nowhere in the answer
+            assert by_id[sharing.id]["phone"] == "+254700000012"
+            # switched off again: withheld again, at once
+            sharing.share_phone_with_shops = False
+            env.commit()
+            r = c.post(URL, json={"uuids": [sharing.id]}, headers=_headers())
+            assert r.json()["items"][0]["phone"] is None and "+254700000012" not in r.text
 
     def test_missing_user_is_absent(self, env):
         u = _user(env)

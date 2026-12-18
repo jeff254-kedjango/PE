@@ -278,3 +278,6 @@ class MyFinancialAuthorityOut(BaseModel):
     reasons: dict[str, str]
     delegations: list[DelegationOut]
     limits_enabled: bool
+    # the payment actions the caller may LEND right now (a Manager who may grant, under the authority in force);
+    # empty for everyone else and under default deny. The delegation form offers exactly these.
+    delegable: list[str] = []

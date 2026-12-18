@@ -5,7 +5,17 @@ environment:
 
   PE_DEMO_SEED_WEESPAS_DATABASE_URL   the Weespas runtime role on a DISPOSABLE cluster (loopback, explicit port)
   PE_DEMO_SEED_COMMERCE_DATABASE_URL  the Commerce runtime role (commerce_app) on a disposable cluster
-  PE_DEMO_SEED_TWIN_DATABASE_URL      a twin role (read only: identities / boundaries are only ever READ)
+  PE_DEMO_SEED_TWIN_DATABASE_URL      a twin role (read only: the plan, the probes and the verification only READ)
+  PE_DEMO_SEED_TWIN_WORKER_DATABASE_URL / PE_DEMO_SEED_TWIN_MIGRATION_DATABASE_URL
+                                      the twin's own registrar (twin_worker) and migration credential (twin_migrator):
+                                      phase `identities` hands the plan's candidates to the twin's DEVELOPMENT identity
+                                      pathway (twin/identity/development.py); phase `links` lets the twin resolve the
+                                      shop references. The seeder issues no identity and writes no wsp_id itself
+  PE_DEMO_SEED_COMMERCE_REFERENCES_DATABASE_URL
+                                      optional: the Commerce references purpose credential (commerce_references) for
+                                      building_references export / apply; without it the development fallback is used
+  PE_DEMO_SEED_STANDING_DEVELOPMENT=1 the operator's opt-in for the STANDING development environment (127.0.0.1:5433;
+                                      every target database must also be marked 'pe-demo-seed:development')
   PE_DEMO_SEED_ALLOW=1                the explicit opt-in for --apply / --simulate-browsing
   PE_DEMO_SEED_PASSWORD[_FILE]        the ONE development password of every synthetic account (never logged)
   PE_DEMO_SEED_AUTHORITY_KEY / _KID   the development session-authority key registered in the Commerce database
@@ -24,11 +34,15 @@ Modes (exactly one):
   --dry-run              validate configuration, targets, identity and authority; print the plan. ZERO writes: every
                          database read runs in a READ-ONLY transaction
   --apply                write (gated: safety.py). --phase all runs [locations (twin venv, when configured)],
-                         accounts (Weespas venv), commerce, sales and financial (Commerce venv) as child processes; a
-                         single phase runs in this interpreter
+                         accounts (Weespas venv), identities (twin venv), commerce, links, sales and financial
+                         (Commerce venv) as child processes; a single phase runs in this interpreter. `identities`
+                         and `links` — the development tap — run with the m6-tiles location source only
   --prepare-locations    build the placement plan of the m6-tiles location source (twin venv; read-only on the twin)
   --simulate-browsing    the opt-in heartbeat simulator (browsing.py); never started by anything else
   --simulator-cleanup    the simulator's bounded retention cleanup alone (only simulator rows with provenance)
+  --status               read-only: what the databases hold of the seed (provenance by kind, development identities
+                         and links) and, per phase, the manifest's planned / created / already-present / skipped /
+                         blocked by entity × county with the per-step timing and progress
 
 Exit status: 0 done · 2 usage / configuration error · 3 refused by a safety gate (nothing written) · 4 a phase failed.
 """
@@ -47,7 +61,8 @@ from PE.dev.seed import config as C
 from PE.dev.seed import manifest as M
 from PE.dev.seed.plan import Layout
 
-PHASES = ("accounts", "commerce", "sales", "financial")
+PHASES = ("accounts", "identities", "commerce", "links", "sales", "financial")
+BUILDING_PHASES = ("identities", "links")          # the development tap: only with the m6-tiles location source
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -60,12 +75,19 @@ def _args(argv):
     mode.add_argument("--simulate-browsing", action="store_true")
     mode.add_argument("--prepare-locations", action="store_true")
     mode.add_argument("--simulator-cleanup", action="store_true")
+    mode.add_argument("--status", action="store_true")
     ap.add_argument("--profile", default="test", choices=sorted(C.PROFILES))
     ap.add_argument("--target", action="append", default=[], metavar="ENTITY=N",
                     help=f"override one target ({', '.join(C.ENTITIES)})")
     ap.add_argument("--batch-size", type=int, default=C.DEFAULT_BATCH)
     ap.add_argument("--workers", type=int, default=C.DEFAULT_WORKERS,
                     help=f"commerce phase: worker processes (1..{C.MAX_WORKERS}), each with its own client/session")
+    ap.add_argument("--threads", type=int, default=C.DEFAULT_THREADS,
+                    help=f"commerce phase: API requests in flight per worker (1..{C.MAX_THREADS})")
+    ap.add_argument("--steps", default=None,
+                    help="commerce phase: run only these steps, in the phase's order (comma-separated: "
+                         "account_provenance, businesses, shops, managers, staff, profiles, listings, offers, orders, "
+                         "fulfilment) — e.g. up to `shops`, then --phase links, then the rest")
     ap.add_argument("--force", action="store_true", help="--prepare-locations: rebuild an existing complete plan")
     ap.add_argument("--phase", default="all", choices=("all",) + PHASES)
     ap.add_argument("--county-weights", default=None, help="nairobi=N,mombasa=N,nakuru=N (overrides --county-basis)")
@@ -129,13 +151,14 @@ def _context(a, env, *, for_apply_kinds=()):
     targets = C.Targets.from_profile(a.profile, C.parse_targets(a.target))
     batch = C.check_batch(a.batch_size)
     C.check_workers(a.workers)
+    C.check_threads(a.threads)
     if for_apply_kinds:
         # before ANY connection: an --apply never even opens a session on a standing cluster it would write to
         safety.refuse_production()
         safety.refuse_live_providers()
         specs = safety.parse_targets(env)
         for k in for_apply_kinds:
-            safety.refuse_for_apply(specs[k])
+            safety.refuse_for_apply(specs[k], env)
     assessed = safety.assess(env, for_apply=False, schema_check=not for_apply_kinds,
                              tolerate_unreachable=not for_apply_kinds)
     for k in for_apply_kinds:
@@ -186,9 +209,7 @@ def dry_run(a, env) -> dict:
         "layout": {"businesses": layout.businesses, "shops": layout.shops, "shop_managers": layout.shop_managers,
                    "business_managers": layout.business_managers},
         "financial_authority_in_force": in_force,
-        "buildings": {"building_linked_shops_planned": 0,
-                      "admitted_identities_in_target_twin": assessed["targets"]["twin"].get(
-                          "admitted_building_identities")},
+        "buildings": _buildings_plan(env, assessed, loc),
         "simulator": "off (only --simulate-browsing starts it)",
         "location_source": {"kind": loc["kind"], "plan": loc["path"], "plan_ready": loc["plan"] is not None,
                             "refusal": loc.get("refusal"), "note": loc.get("note"),
@@ -197,6 +218,34 @@ def dry_run(a, env) -> dict:
         "workers": a.workers,
         "tripwire": safety.TRIPWIRE.report(),
     }
+
+
+def _buildings_plan(env, assessed, loc) -> dict:
+    """What the development tap would do (dry run; read-only): identities for the plan's candidates, then the
+    reference round. Nothing is written and no identity is issued by a dry run."""
+    twin = assessed["targets"].get("twin") or {}
+    plan = loc.get("plan")
+    out = {"genuine_admitted_identities_in_target_twin": twin.get("admitted_building_identities"),
+           "development_identities_in_target_twin": twin.get("development_building_identities"),
+           "pathway": "development tap: the twin issues a DEVELOPMENT identity (origin simulated; evidence class "
+                      "artificial_test_fixture; not a real-data admission) for each candidate of the placement plan, "
+                      "and the reference workflow (export → twin → apply) links the seeded shops to them",
+           "candidates_in_plan": len({s["candidate_id"] for s in plan["shops"]}) if plan else None,
+           "building_linked_shops_planned": len(plan["shops"]) if plan else 0,
+           "twin_worker_url": bool(env.twin_worker_url), "twin_migration_url": bool(env.twin_migration_url)}
+    if loc.get("kind") != "m6-tiles":
+        out["note"] = "no m6-tiles location source: no candidate is named, so no development identity is planned"
+    elif env.twin_worker_url:
+        try:
+            from PE.dev.seed import identities
+            spec = identities.worker_spec(env)
+            out["twin_write_target"] = {"target": spec.label, "apply_refusals": safety.apply_refusals(
+                spec, safety.probe(spec), env)}
+        except Exception as exc:                                    # noqa: BLE001 — reported in a dry run
+            out["twin_write_target"] = f"refused / unreachable: {type(exc).__name__}: {str(exc)[:300]}"
+    else:
+        out["twin_write_target"] = "not configured (PE_DEMO_SEED_TWIN_WORKER_DATABASE_URL)"
+    return out
 
 
 def _compact(table: dict) -> dict:
@@ -209,7 +258,7 @@ def _compact(table: dict) -> dict:
 def _python_for(phase: str, env) -> str:
     if phase == "accounts":
         return env.weespas_python or str(REPO / ".ci-work" / "venvs" / "weespas" / "bin" / "python")
-    if phase == "locations":
+    if phase in ("locations", "identities"):
         return env.twin_python or str(REPO / ".ci-work" / "venvs" / "twin" / "bin" / "python")
     return env.commerce_python or str(REPO / ".ci-work" / "venvs" / "commerce" / "bin" / "python")
 
@@ -239,8 +288,16 @@ def apply_all(a, argv, env) -> int:
             print(f"[pe-dev-seed] locations exited {rc}; no phase started", file=sys.stderr)
             return rc
     # every gate first, in THIS process (read-only), so a refused run starts no child at all
-    state = _context(a, env, for_apply_kinds=("weespas", "commerce"))[-2]
+    ctx = _context(a, env, for_apply_kinds=("weespas", "commerce"))
+    state, loc = ctx[-2], ctx[-1]
+    if loc["kind"] == "m6-tiles":
+        from PE.dev.seed import identities
+        identities.check_target(env)                 # the twin write target too, before any child starts
     for phase in PHASES:
+        if phase in BUILDING_PHASES and loc["kind"] != "m6-tiles":
+            print(f"[pe-dev-seed] phase {phase}: skipped (no m6-tiles location source: no building to identify)",
+                  flush=True)
+            continue
         cmd = [_python_for(phase, env), "-m", "PE.dev.seed", *base, "--phase", phase]
         print(f"[pe-dev-seed] phase {phase}: {cmd[0]}", flush=True)
         rc = subprocess.run(cmd, check=False).returncode            # nosec B603 — list argv, own module
@@ -274,7 +331,15 @@ def prepare_locations(a, env, log=print) -> dict:
 
 def apply_phase(a, env, *, log=print) -> dict:
     kinds = {"accounts": ("weespas",), "commerce": ("commerce",), "sales": ("commerce",),
-             "financial": ("commerce",)}[a.phase]
+             "financial": ("commerce",), "identities": ("twin",), "links": ("commerce", "twin")}[a.phase]
+    # An operator's HOLD: <state dir>/HOLD stops new --apply phases without touching a running one (e.g. while a
+    # service's code is being changed). Empty file = every phase; otherwise the phases it names (whitespace-separated).
+    hold = Path(env.state_dir) / "HOLD"
+    if hold.exists():
+        named = hold.read_text(encoding="utf-8").split()
+        if not named or a.phase in named:
+            raise safety.Refused(f"held: {hold} holds phase {a.phase} — remove the file (or the phase from it) to "
+                                 "continue; nothing was written")
     targets, batch, assessed, layout, rid, state, loc = _context(a, env, for_apply_kinds=kinds)
     location = None
     if a.phase != "accounts":
@@ -287,21 +352,40 @@ def apply_phase(a, env, *, log=print) -> dict:
             location = {"kind": "m6-tiles", "path": loc["path"]}
     man = M.Manifest(state / f"manifest-{a.phase}.json", run=rid, phase=a.phase)
     man.note("configuration", {"profile": a.profile, "targets": targets.as_dict(), "batch_size": batch,
-                               "workers": a.workers, "county_basis": layout.county_basis,
+                               "workers": a.workers, "threads": a.threads, "county_basis": layout.county_basis,
                                "county_weights": layout.weights, "namespace": NAMESPACE_VERSION,
                                "location_source": (location or {}).get("kind"),
                                "location_plan": (location or {}).get("path")})
     if a.phase == "accounts":
         from PE.dev.seed import accounts
         return accounts.run(env, layout, man, batch=batch, log=log)
+    if a.phase in BUILDING_PHASES:
+        if (location or {}).get("kind") != "m6-tiles":
+            raise safety.Refused(f"phase {a.phase} needs the m6-tiles location source (the placement plan names the "
+                                 "genuine M4 candidates): development identities are issued for those, never invented")
+        if a.phase == "identities":
+            from PE.dev.seed import identities
+            return identities.execute(env, layout, man, plan_path=location["path"], log=log)
+        from PE.dev.seed import devdata, links
+        dev = devdata.DevData(env, run_id=rid, application_name="pe-dev-seed:links")
+        try:
+            return links.execute(env, layout, man, dev=dev, plan_path=location["path"], run_id=rid, log=log)
+        finally:
+            dev.dispose()
     if a.phase == "sales":
         from PE.dev.seed import sales
         return sales.execute(env, layout, man, run_id=rid, batch=batch, log=log)
     from PE.dev.seed import commerce
     if a.phase == "commerce":
         run = commerce.Run(env, layout, man, batch=batch, facts=assessed, run_id=rid, location=location,
-                           workers=a.workers, log=log)
+                           workers=a.workers, threads=a.threads, log=log)
         run.write_plan(layout.table(authority_in_force=False))
+        if a.steps:
+            want = [x.strip() for x in a.steps.split(",") if x.strip()]
+            unknown = [x for x in want if x not in commerce.STEPS]
+            if unknown:
+                raise C.ConfigError(f"--steps: unknown step(s) {', '.join(unknown)} (one of {', '.join(commerce.STEPS)})")
+            return run.execute(steps=tuple(st for st in commerce.STEPS if st in want))
         return run.execute()
     from PE.dev.seed import financial
     run = commerce.InProcess(env, layout, man, batch=batch, facts=assessed, run_id=rid, location=location, log=log)
@@ -335,13 +419,56 @@ def simulator_cleanup(a, env) -> dict:
             "rule": "simulator prefix AND view_event + browsing_session provenance AND disposable marker"}
 
 
+def status(a, env) -> dict:
+    """Read-only: the seed as the databases and the manifests show it now."""
+    targets, _batch, assessed, layout, rid, state, loc = _context(a, env)
+    out = {"mode": "status", "writes": 0, "run_id": rid, "state_dir": str(state), "targets": targets.as_dict(),
+           "database_access": "read-only transactions only", "database": {}, "phases": {}}
+    facts = assessed["targets"]
+    if "unreachable" not in (facts.get("commerce") or {"unreachable": 1}):
+        spec = safety.parse_target("commerce", env.commerce_url)
+        with safety.ReadOnly(spec) as r:
+            # synthetic_provenance / dev_shop_placements are readable in full by the runtime role (pe_read)
+            from sqlalchemy import text
+            sp = r.conn.begin_nested()
+            try:
+                kinds = dict(r.conn.execute(text("SELECT entity_kind, count(*) FROM synthetic_provenance "
+                                                 "GROUP BY 1 ORDER BY 1")).all())
+                sp.commit()
+            except Exception as exc:                                # noqa: BLE001 — reported
+                sp.rollback()
+                kinds = f"not readable ({type(exc).__name__}): the development-data tables are missing?"
+            out["database"]["commerce"] = {
+                "marker": facts["commerce"].get("marker"), "synthetic_provenance_by_kind": kinds,
+                "dev_shop_placements": r.try_scalar("SELECT count(*) FROM dev_shop_placements"),
+                "note": "simulated sales are rows of dev_simulated_sales (never payments); a 'shop_building_link' is "
+                        "a development link written by the reference workflow"}
+    twin = facts.get("twin") or {}
+    if "unreachable" not in twin:
+        out["database"]["twin"] = {k: twin.get(k) for k in ("marker", "admitted_building_identities",
+                                                            "development_building_identities", "counties_admitted")}
+    for phase, data in summary(state)["phases"].items():
+        cells = {}
+        for entity, by_county in data["counters"].items():
+            cells[entity] = {c: v for c, v in by_county.items() if any(v.values())}
+        out["phases"][phase] = {"status": data["status"], "runs": data["runs"], "started_at": data["started_at"],
+                                "finished_at": data["finished_at"], "counters": cells,
+                                "blocked_reasons": {e: {k: v["count"] for k, v in rs.items()}
+                                                    for e, rs in data["reasons"].items()},
+                                "step_seconds": data["notes"].get("step_seconds"),
+                                "progress": data["notes"].get("progress")}
+    out["location_source"] = {"kind": loc["kind"], "plan": loc["path"], "plan_ready": loc["plan"] is not None}
+    return out
+
+
 def summary(state: Path) -> dict:
     out = {"phases": {}}
     for phase in PHASES + ("browsing",):
         data = M.load(state / f"manifest-{phase}.json")
         if data:
             out["phases"][phase] = {"status": data["status"], "runs": data["runs"], "counters": data["counters"],
-                                    "reasons": data["reasons"], "notes": data["notes"]}
+                                    "reasons": data["reasons"], "notes": data["notes"],
+                                    "started_at": data.get("started_at"), "finished_at": data.get("finished_at")}
     return out
 
 
@@ -353,6 +480,8 @@ def main(argv=None) -> int:
         env = C.Environment.read()
         if a.dry_run:
             out = dry_run(a, env)
+        elif a.status:
+            out = status(a, env)
         elif a.prepare_locations:
             out = prepare_locations(a, env, log=lambda m: print(m, file=sys.stderr, flush=True))
         elif a.simulate_browsing or a.simulator_cleanup:
@@ -367,6 +496,10 @@ def main(argv=None) -> int:
             out = {"mode": "apply", "phase": a.phase, "run_id": data["run_id"], "status": data["status"],
                    "seconds": round(time.monotonic() - t0, 1), "counters": data["counters"],
                    "reasons": data["reasons"], "notes": data["notes"]}
+            if data["status"] not in ("complete", "steps_pending"):
+                print(json.dumps(out, indent=1, sort_keys=True, default=str))
+                print(f"phase {a.phase} ended {data['status']}: rerun the same command to resume", file=sys.stderr)
+                return 4
     except safety.Refused as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return safety.EXIT_REFUSED

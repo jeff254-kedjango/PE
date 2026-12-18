@@ -55,7 +55,12 @@ DEFAULT_BATCH = 200
 MAX_BATCH = 2000
 DEFAULT_WORKERS = 4               # Commerce phase: worker PROCESSES, each with its own application, client and sessions
 MAX_WORKERS = 8
+DEFAULT_THREADS = 1               # API requests in flight per worker process (commerce.Worker._each)
+MAX_THREADS = 8
 STANDING_PORTS = frozenset({5432, 5433})        # the system cluster and the standing development cluster
+# The standing DEVELOPMENT cluster: seedable only by an operator who opts in explicitly (safety.py: the environment
+# flag PE_DEMO_SEED_STANDING_DEVELOPMENT=1 AND the marker 'pe-demo-seed:development' on every target database).
+STANDING_DEVELOPMENT_PORTS = frozenset({5433})
 
 
 class ConfigError(ValueError):
@@ -155,6 +160,12 @@ class Environment:
     # only writer of the development-data tables (models/development.py) and of the simulator's retention cleanup
     commerce_migration_url: str = ""
     commerce_migration_set_role: str = ""
+    # the development identity pathway and the reference workflow (identities.py, links.py)
+    twin_worker_url: str = ""               # twin_worker: registers development identities, resolves references
+    twin_migration_url: str = ""            # twin_migrator: writes the development policy row when it is missing
+    commerce_references_url: str = ""       # commerce_references: building_references export / apply (OD-28)
+    # the STANDING development environment (127.0.0.1:5433): the operator's explicit opt-in (safety.py)
+    standing_development: bool = False
 
     @classmethod
     def read(cls, env: Mapping[str, str] = os.environ) -> Environment:
@@ -175,6 +186,10 @@ class Environment:
             twin_python=g("PE_DEMO_SEED_TWIN_PYTHON"),
             commerce_migration_url=g("PE_DEMO_SEED_COMMERCE_MIGRATION_DATABASE_URL"),
             commerce_migration_set_role=g("PE_DEMO_SEED_COMMERCE_MIGRATION_SET_ROLE") or "commerce_owner",
+            twin_worker_url=g("PE_DEMO_SEED_TWIN_WORKER_DATABASE_URL"),
+            twin_migration_url=g("PE_DEMO_SEED_TWIN_MIGRATION_DATABASE_URL"),
+            commerce_references_url=g("PE_DEMO_SEED_COMMERCE_REFERENCES_DATABASE_URL"),
+            standing_development=g("PE_DEMO_SEED_STANDING_DEVELOPMENT") == "1",
         )
 
     def described(self) -> dict:
@@ -184,7 +199,10 @@ class Environment:
                 "authority_key": bool(self.authority_key_path), "authority_kid": self.authority_kid or None,
                 "jwt_private_key": bool(self.jwt_private_key_path), "redis_url": bool(self.redis_url),
                 "commerce_migration_url": bool(self.commerce_migration_url),
-                "commerce_migration_set_role": self.commerce_migration_set_role or None}
+                "commerce_migration_set_role": self.commerce_migration_set_role or None,
+                "twin_worker_url": bool(self.twin_worker_url), "twin_migration_url": bool(self.twin_migration_url),
+                "commerce_references_url": bool(self.commerce_references_url),
+                "standing_development": self.standing_development}
 
 
 def _password(env: Mapping[str, str]) -> str:
@@ -211,6 +229,12 @@ def check_password(password: str) -> None:
 def check_batch(n: int) -> int:
     if not 1 <= n <= MAX_BATCH:
         raise ConfigError(f"--batch-size must be 1..{MAX_BATCH}")
+    return n
+
+
+def check_threads(n: int) -> int:
+    if not 1 <= n <= MAX_THREADS:
+        raise ConfigError(f"--threads must be 1..{MAX_THREADS}")
     return n
 
 

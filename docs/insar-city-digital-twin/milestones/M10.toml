@@ -1,0 +1,818 @@
+# M10 — definition. Criteria are those of 07 §2 (M10 row), 05 §6.8, 23 §7 / §8 (Core), 15 §8 (AC-C10-1 … 7, OD-31 … OD-34)
+# and the Owner assignment of 2026-12-17 (docs/insar-city-digital-twin/m12/assignment-2026-12-17.md, Part A §A4: H-C10-1 … 15).
+# Status is never written here: see STATUS.md / results/M10.json. [criteria.historical] blocks quote older records only.
+id = "M10"
+title = "Critical Infrastructure Intelligence"
+objective = "Roads, bridges, dams, utilities and facilities with sensitivity classes (05 §6.8; 100 % sensitivity class). Commerce WP-C10: orders to money — append-only financial records (database-enforced), refunds / reversals as linked records, temporary financial delegation, receipts in the Weespas account and notifications through an outbox, the WeeStock versioned contract, the eTIMS distinction and path."
+planning = "active"
+depends_on = ["M5"]
+mentions = ["M10", "WP-C10", "Milestone 10"]
+design_docs = [
+  "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md",
+  "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+  "docs/insar-city-digital-twin/m12/assignment-2026-12-17.md",
+  "docs/commerce/financial-records.md",
+  "docs/commerce/financial-authority.md",
+  "docs/commerce/receipts-and-notifications.md",
+  "docs/commerce/weestock-financial-record-contract.md",
+]
+implementation_records = [
+  "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md",
+  "docs/commerce/wp-c10-acceptance-record.md",
+  "docs/insar-city-digital-twin/engineering-acceptance-register.md",
+]
+generators = ["commerce-permission-docs"]
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M10 row: outputs and verification requirements (05 §6.8; 100 % sensitivity class; AC-C10-1 … 7; financial records classed with the same sensitivity scheme); the dated M10 status note"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/05-performance-and-quality-specification.md"
+anchor = "68-infrastructure-m10"
+note = "§6.8 infrastructure quality thresholds (provisional) and the §6.10 note on infrastructure freshness"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md"
+anchor = "8-acceptance-items--separate-lines-engineering-only-no-owner-acceptance"
+note = "M10 Core record: §7 quality requirements, §8 acceptance items, §11 open decisions OD-M10-1 … 9"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+anchor = "8-wp-c10--m10-orders-to-money--financial-integrity-delegation-receipts-notifications-weestock-etims-path"
+note = "WP-C10 scope, acceptance criteria (item 10), verification (item 11), unresolved decisions (item 12); §8.1 status record"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/m12/assignment-2026-12-17.md"
+anchor = "a4-c10-financial-integrity-and-receipts"
+note = "Owner assignment of 2026-12-17, Part A §A4 (H-C10-1 … 15) and Part E (verification)"
+
+[[work_packages]]
+id = "Core"
+title = "Critical infrastructure register, sensitivity classes, access control, ingestion and quality"
+
+[[work_packages]]
+id = "WP-C10"
+title = "Orders to money — financial integrity, delegation, receipts, notifications, WeeStock, eTIMS path"
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+pattern = 'AC-C10-\d+'
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/m12/assignment-2026-12-17.md"
+pattern = 'H-C10-\d+'
+
+[[criteria]]
+id = "M10-INFRA-1"
+statement = "Sensitivity class assigned: 100 % of infrastructure assets carry a class of the 06 §2 scheme (C0 or C4), never defaulted."
+source = "07 §2 M10 row; 05 §6.8; 23 §7"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic fixtures on disposable PostgreSQL only — software verification; no real infrastructure dataset is acquired or ingested. The 100 % is the database's enforcement of the mechanism, not a measurement on real assets (none is registered)."
+paths = ["twin/infrastructure_*.py", "twin/ingest_infrastructure.py", "twin/api/infrastructure.py", "twin/migrations/0026_m10_infrastructure.sql", "twin/migrations/0027_m10_infrastructure_reconciliation.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_infrastructure_database.py", "twin/tests/test_infrastructure_contract.py"]
+threshold = "sensitivity class assigned = 100 % of registered infrastructure assets (05 §6.8); all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#112-m9-completion-and-m10--rows-added-2026-12-15"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m10-infrastructure/"
+note = "Register row M10-INF-SENS, recorded wording: \"PASS for the mechanism; no real data to measure\" (enforced by constraint for every registered asset; no real asset registered)."
+
+[[criteria]]
+id = "M10-INFRA-2"
+statement = "Positional accuracy: RMSE per class against an independent reference sample (≥ 50 per class per county)."
+source = "05 §6.8; 23 §7; 07 §2 M10 status note of 2026-12-15"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Positional accuracy is stated as NOT VERIFIED in the quality report, the API and the client, and is never reported as PASS without the independent reference sample 05 §6.8 requires; no target or sample rule is invented for bridges, dams or utilities."
+default_status = "NOT VERIFIED"
+[criteria.check]
+type = "evidence"
+threshold = "roads ≤ 5 m; point facilities ≤ 25 m (provisional — 05 §6.8, not an Owner-approved acceptance threshold: OD-M10-5); bridges, dams / reservoirs and utilities have no target: NEEDS OWNER DECISION"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#7-quality-requirements-and-their-honest-status-05-68-610"
+tree = "e2b7e038 + uncommitted"
+note = "23 §7: \"NOT VERIFIED — no reference sample\"; register §11.2 M10-INF-POS likewise."
+
+[[criteria]]
+id = "M10-INFRA-3"
+statement = "Attribute completeness on real data: class, owner / operator and source date."
+source = "05 §6.8; 23 §7"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No completeness figure is claimed for real data (none exists); a figure computed on synthetic records is a number labelled NOT VERIFIED."
+default_status = "NOT RUN"
+[criteria.check]
+type = "evidence"
+threshold = "class, owner / operator, source date ≥ 95 % (provisional — 05 §6.8; OD-M10-5)"
+[criteria.historical]
+status = "NOT RUN"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#7-quality-requirements-and-their-honest-status-05-68-610"
+tree = "e2b7e038 + uncommitted"
+note = "23 §7: \"NOT RUN on real data (none). Synthetic: a number, NOT VERIFIED.\""
+
+[[criteria]]
+id = "M10-INFRA-4"
+statement = "Roads, bridges, dams, utilities and facilities are registered from authorised sources (partner agreements R-01; source licences and agreements of 03 §G.2)."
+source = "07 §2 M10 row (prerequisites, key outputs); 23 §1.1, §11 (OD-M10-7)"
+work_package = "Core"
+class = "external"
+gate = "release_gate"
+safe_default = "Nothing is acquired or ingested: every family × county coverage state is not_acquired or unavailable (15 / 15), never \"no infrastructure\"; ingestion refuses real sources; OSM stays blocked (ADR-0008)."
+default_status = "BLOCKED"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (OD-M10-7: which sources, under which licence or agreement; ADR-0008 for OSM)"
+[criteria.historical]
+status = "BLOCKED"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#112-m9-completion-and-m10--rows-added-2026-12-15"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+note = "Register row M10-INF-DATA: \"BLOCKED — external\" (none acquired; agreements and licences outstanding, R-01). 23 §8: M10 Core acceptance BLOCKED."
+
+[[criteria]]
+id = "M10-INFRA-5"
+statement = "Freshness of the infrastructure layers (05 §6.10 has no row for infrastructure: the target is not defined)."
+source = "05 §6.10 note of 2026-12-15; 23 §7, §11 (OD-M10-4)"
+work_package = "Core"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "No freshness SLA is applied; the M10 quality report states infrastructure freshness as NOT VERIFIED."
+owner_decision = "OD-M10-4"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#7-quality-requirements-and-their-honest-status-05-68-610"
+tree = "e2b7e038 + uncommitted"
+note = "23 §7: \"NOT VERIFIED (OD-M10-4)\" — 05 §6.10 names no SLA."
+
+[[criteria]]
+id = "M10-INFRA-6"
+statement = "Identity, lineage and multi-source reconciliation on the existing asset identity; validated, idempotent ingestion that keeps every source observation."
+source = "23 §8 (item 1), §12.4"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic fixtures on disposable PostgreSQL only — software verification; no real infrastructure dataset is acquired or ingested. Promotion of a newer source observation to the register, retirement of a record missing from a new source version and review workflows for pending_review observations are not built (23 §12.10)."
+paths = ["twin/infrastructure_*.py", "twin/ingest_infrastructure.py", "twin/api/infrastructure.py", "twin/migrations/0026_m10_infrastructure.sql", "twin/migrations/0027_m10_infrastructure_reconciliation.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_ingest_infrastructure.py", "twin/tests/test_infrastructure_reconciliation.py", "twin/tests/test_infrastructure_sources.py"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#8-acceptance-items--separate-lines-engineering-only-no-owner-acceptance"
+tree = "e2b7e038 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m10-infrastructure/r2-02-database-migration-decisions-reconciliation"
+note = "23 §8: \"PASS WITH LIMITATIONS — §12.4; promotion of a newer observation to the register is not built\" (disposable PostgreSQL, synthetic)."
+
+[[criteria]]
+id = "M10-INFRA-7"
+statement = "Dam-internal components are class C4 at every layer and linked to their one dam."
+source = "23 §8 (item 2), §3.1"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic fixtures on disposable PostgreSQL only — software verification; no real infrastructure dataset is acquired or ingested."
+paths = ["twin/infrastructure_*.py", "twin/ingest_infrastructure.py", "twin/api/infrastructure.py", "twin/migrations/0026_m10_infrastructure.sql", "twin/migrations/0027_m10_infrastructure_reconciliation.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_infrastructure_migration_0027.py", "twin/tests/test_infrastructure_reconciliation.py::test_a_dam_keeps_one_physical_identity_and_its_internal_components_are_linked_c4"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#8-acceptance-items--separate-lines-engineering-only-no-owner-acceptance"
+tree = "e2b7e038 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m10-infrastructure/r2-02-database-migration-decisions-reconciliation"
+note = "23 §8: \"PASS (software) — §3.1\" (disposable PostgreSQL, synthetic)."
+
+[[criteria]]
+id = "M10-INFRA-8"
+statement = "Every C4 opening (grant, generalisation, disclosure policy) rests on a database-verified Owner decision; a text approval or a self-declared document opens nothing."
+source = "23 §8 (item 3), §12.2"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic test Owner key in disposable databases only: no real Owner key is registered and no real decision exists, so every C4 path stays closed in any standing database."
+paths = ["twin/infrastructure_*.py", "twin/ingest_infrastructure.py", "twin/api/infrastructure.py", "twin/migrations/0026_m10_infrastructure.sql", "twin/migrations/0027_m10_infrastructure_reconciliation.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_infrastructure_owner_decisions.py"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#8-acceptance-items--separate-lines-engineering-only-no-owner-acceptance"
+tree = "e2b7e038 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m10-infrastructure/r2-02-database-migration-decisions-reconciliation"
+note = "23 §8: \"PASS (software) with a synthetic test key in disposable databases; no real key, no real decision\"."
+
+[[criteria]]
+id = "M10-INFRA-9"
+statement = "Restricted / public access: a reader without a decision-backed grant reads no C4 row, column, geometry or identifier; C4 reads are audited; C4 is never exported (access matrix 23 §5)."
+source = "23 §8 (item 4), §5; 07 §2 M10 status note"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic fixtures on disposable PostgreSQL only — software verification; no real infrastructure dataset is acquired or ingested."
+paths = ["twin/infrastructure_*.py", "twin/ingest_infrastructure.py", "twin/api/infrastructure.py", "twin/migrations/0026_m10_infrastructure.sql", "twin/migrations/0027_m10_infrastructure_reconciliation.sql", "twin/schema_check.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_infrastructure_database.py", "twin/tests/test_twin_api_infrastructure.py"]
+threshold = "0 restricted rows, columns, geometries or identifiers readable without authority, by direct SQL as each role and over the six routes; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#8-acceptance-items--separate-lines-engineering-only-no-owner-acceptance"
+tree = "e2b7e038 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m10-infrastructure/r2-02-database-migration-decisions-reconciliation"
+note = "23 §8: \"PASS (software)\" (disposable PostgreSQL, synthetic)."
+
+[[criteria]]
+id = "M10-INFRA-10"
+statement = "Coverage: every family × county has an explicit, explained state (15 / 15), never \"no infrastructure\"."
+source = "23 §8 (item 6), §12.6"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/infrastructure_*.py", "twin/ingest_infrastructure.py", "twin/api/infrastructure.py", "twin/migrations/0026_m10_infrastructure.sql", "twin/migrations/0027_m10_infrastructure_reconciliation.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_twin_api_infrastructure.py::test_the_coverage_answer_has_fifteen_explained_states_with_sources_and_the_additive_fields", "twin/tests/test_twin_api_infrastructure.py::test_without_any_record_every_family_has_an_explicit_state_never_no_infrastructure", "twin/tests/test_twin_api_infrastructure.py::test_synthetic_records_never_change_a_coverage_state_and_are_labelled_everywhere"]
+threshold = "15 / 15 explicit states; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#8-acceptance-items--separate-lines-engineering-only-no-owner-acceptance"
+tree = "e2b7e038 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m10-infrastructure/r2-03-api"
+note = "23 §8: \"PASS — 15 / 15 not_acquired or unavailable with sources and explanation (§12.6)\"."
+
+[[criteria]]
+id = "M10-INFRA-11"
+statement = "Bounded spatial reads on a synthetic workload (30,000 assets)."
+source = "23 §8 (item 7), §12.8; register §11.2 M10-INF-PERF, §14 R2-M10-PERF"
+work_package = "Core"
+class = "engineering"
+gate = "informational"
+limitations = "Synthetic workload on a shared development host; a comparison, never acceptance against a target."
+paths = ["twin/infrastructure_*.py", "twin/ingest_infrastructure.py", "twin/api/infrastructure.py", "twin/migrations/0026_m10_infrastructure.sql", "twin/migrations/0027_m10_infrastructure_reconciliation.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_infrastructure_performance.py"]
+threshold = "NEEDS OWNER DECISION — no performance target is specified for M10 (synthetic-workload comparison only)"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification"
+tree = "e2b7e038 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m10-infrastructure/r2-be-performance-30000.json"
+note = "Register row R2-M10-PERF: \"NOT VERIFIED — host not comparable; generalised-cell regression real (Owner-key check twice per query)\" (medians −7 % … +14 %; generalised cells +138 %; ingest +77 %)."
+
+[[criteria]]
+id = "M10-INFRA-12"
+statement = "Twin migrations 0026 + 0027 are applied to the standing twin database (the Owner's step; runbook 23 §10)."
+source = "23 §8 (item 8), §10, §11 (OD-M10-1)"
+work_package = "Core"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "Prepared, not applied: the standing twin database stays at schema version 25 and the twin API of this code refuses it (readiness is fail-closed)."
+owner_decision = "OD-M10-1"
+[criteria.check]
+type = "evidence"
+threshold = "the Owner's recorded approval and the post-upgrade pre-flight verdict \"OK: 0027 applied\" (23 §10)"
+[criteria.historical]
+status = "NOT RUN"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#8-acceptance-items--separate-lines-engineering-only-no-owner-acceptance"
+tree = "e2b7e038 + uncommitted"
+note = "23 §8: \"NOT RUN — not applied (§10)\"; register §11.2 M10-SCHEMA likewise."
+
+[[criteria]]
+id = "M10-INFRA-13"
+statement = "Frontend: infrastructure layers in the Twin workspace draw only records that state class C0; C4, unclassified and utilities are withheld; the 15-cell coverage is shown."
+source = "23 Frontend presentation (2026-12-15); register §11.2 M10-INF-UI, §14 R2-M10-FE"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Component tests on synthetic fixtures (jsdom) — not a browser run against a live twin API."
+paths = ["InSAR-Final-main/frontend/src/lib/workspace/infrastructure.ts", "InSAR-Final-main/frontend/src/components/workspace/Infrastructure.tsx", "InSAR-Final-main/frontend/src/components/workspace/useInfrastructure.ts"]
+[criteria.check]
+type = "vitest"
+app = "InSAR-Final-main/frontend"
+targets = ["InSAR-Final-main/frontend/src/lib/workspace/infrastructure.test.ts"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification"
+tree = "e2b7e038 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m10-infrastructure/r2-frontend-10"
+note = "Register row R2-M10-FE: \"PASS WITH LIMITATIONS (not against a live twin API)\" — tsc 0; vitest 436 / 436; headless Chromium 2 / 2 (intercepted synthetic API)."
+
+[[criteria]]
+id = "AC-C10-1"
+statement = "As commerce_app (and every non-migrator role), UPDATE / DELETE / TRUNCATE of a financial record fails at the database (trigger and grant), tested per role."
+source = "15 §8 item 10"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/core/rls_financial.py", "commerce/models/finance.py", "ops/db/privileges.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_financial_records_append_only_postgres.py"]
+threshold = "0 prohibited operations succeed over the financial tables × every non-migrator role × UPDATE / DELETE / TRUNCATE; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c10-acceptance-record.md#1-acceptance-criteria"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c10/"
+note = "Record §1: PASS (disposable PostgreSQL, a database provisioned and installed as production). The financial suites were re-run on 2026-12-16 (record §9: 280 / 280 and 88 / 88; §10: 110 / 110 on SQLite and on PostgreSQL) without restating the per-criterion table."
+
+[[criteria]]
+id = "AC-C10-2"
+statement = "A refund of a settled sale creates a new linked record; the original and its hash chain are unchanged; totals reconcile (original − refund)."
+source = "15 §8 item 10"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_refunds_linked.py", "commerce/tests/test_financial_records_append_only_postgres.py::test_the_database_refuses_a_forged_chain_link_hash_total_or_writer"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c10-acceptance-record.md#1-acceptance-criteria"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c10/"
+note = "Record §1: PASS (SQLite and disposable PostgreSQL; the database's own verification of the chain). The financial suites were re-run on 2026-12-16 (record §9: 280 / 280 and 88 / 88; §10: 110 / 110 on SQLite and on PostgreSQL) without restating the per-criterion table."
+
+[[criteria]]
+id = "AC-C10-3"
+statement = "A delegation used 1 s after its expiry, or after revocation, is refused while the staff session is live; every use within the window links to its record; a grant wider than the granting Manager's authority, or an onward grant, is refused."
+source = "15 §8 item 10"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Proven under TEST-ONLY synthetic financial authorities: in production no delegation can be granted at all (default deny — no financial authority is approved)."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_financial_delegation.py", "commerce/tests/test_financial_records_append_only_postgres.py::test_ac_c10_3_the_database_refuses_a_staff_record_without_a_delegation_in_force", "commerce/tests/test_financial_records_append_only_postgres.py::test_the_database_holds_grants_and_revocations_to_their_rules"]
+threshold = "refused 1 s after expiry and after revocation (15 §8 AC-C10-3); all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c10-acceptance-record.md#1-acceptance-criteria"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c10/"
+note = "Record §1 wording: \"PASS for the engine, under TEST-ONLY financial authorities; in production no delegation can be granted at all (default deny)\"; 15 §8.1 likewise. The financial suites were re-run on 2026-12-16 (record §9: 280 / 280 and 88 / 88; §10: 110 / 110 on SQLite and on PostgreSQL) without restating the per-criterion table."
+
+[[criteria]]
+id = "AC-C10-4"
+statement = "Exactly one receipt and one inbox notification per completed sale under 100 injected delivery failures and retries (idempotency); every channel attempt has a status."
+source = "15 §8 item 10"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Development pathway: disposable databases, a test-only synthetic Owner decision as the financial authority, external channels off, no real provider; Weespas runs as the disposable superuser (not its production role split); the flow is driven over HTTP, not through the browser."
+paths = ["commerce/services/receipt_outbox.py", "commerce/services/shop_receipts.py", "weespas/services/receipt_channels.py", "weespas/routers/internal_commerce.py", "commerce/tests/test_receipt_cross_service_processes.py", "commerce/tests/receipt_cross_service_proxy.py", "ci/test-receipt-cross-service.sh"]
+[criteria.check]
+type = "command"
+argv = ["ci/test-receipt-cross-service.sh"]
+cwd = ""
+threshold = "exactly 1 receipt and ≤ 1 inbox notification per sale under ≥ 100 injected failures; every attempt has a per-channel status; exit 0, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-16"
+record = "docs/commerce/wp-c10-acceptance-record.md#10-2026-12-16-round-3-baseline-8199009--running-services-receipt-verification-engineering-record-not-owner-acceptance"
+tree = "8199009 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-16-r3/c10/xs-netns-2/receipt-cross-service.json"
+note = "Record §10 (statement of 2026-12-17, aligned with §1 and 15 §8.1): PASS WITH LIMITATIONS — the count is met by the running-services run xs-netns-2 (5 / 5, 118 injected failures, 48 sales → 48 receipts, never > 1 notification per sale). Limitations: Weespas ran as the disposable superuser, Commerce in development, no browser journey, no real provider. Not an unqualified PASS."
+
+[[criteria]]
+id = "AC-C10-5"
+statement = "No message preview carries amount, items or payment details (test on every template)."
+source = "15 §8 item 10"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+paths = ["weespas/services/receipt_channels.py", "weespas/routers/internal_commerce.py"]
+[criteria.check]
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_preview_disclosure.py"]
+threshold = "0 amounts, items or payment details in any template of any channel; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c10-acceptance-record.md#1-acceptance-criteria"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c10/"
+note = "Record §1: PASS (SQLite, Weespas; every template of every channel rendered against a hostile event). The financial suites were re-run on 2026-12-16 (record §9: 280 / 280 and 88 / 88; §10: 110 / 110 on SQLite and on PostgreSQL) without restating the per-criterion table."
+
+[[criteria]]
+id = "AC-C10-6"
+statement = "WeeStock consumes only contract-listed fields; a contract change without a version change fails a test."
+source = "15 §8 item 10"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Holds for the consumable field set taken from WeeStock's own readers; the \"protected\" field set is an engineering proposal (OD-32 option b) awaiting the Owner."
+paths = ["commerce/core/financial_contract.py", "commerce/routers/weesstock.py", "commerce/services/credit_score.py", "docs/commerce/weestock-financial-record-contract.md"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_weesstock_contract.py", "commerce/tests/test_financial_records_append_only_postgres.py::test_each_principal_and_each_role_reaches_exactly_its_rows"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c10-acceptance-record.md#1-acceptance-criteria"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c10/"
+note = "Record §1 wording: \"PASS for the consumable set; the 'protected' set is an engineering proposal awaiting the Owner (OD-32)\"; 15 §8.1 likewise. The financial suites were re-run on 2026-12-16 (record §9: 280 / 280 and 88 / 88; §10: 110 / 110 on SQLite and on PostgreSQL) without restating the per-criterion table."
+
+[[criteria]]
+id = "AC-C10-7"
+statement = "A receipt states that it is not a tax invoice; with eTIMS disabled no eTIMS call is made."
+source = "15 §8 item 10"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/services/etims.py", "commerce/services/shop_receipts.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-sqlite"
+targets = ["commerce/tests/test_etims_disabled.py"]
+threshold = "0 eTIMS requests; every receipt labelled NOT A TAX INVOICE; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c10-acceptance-record.md#1-acceptance-criteria"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c10/"
+note = "Record §1: PASS (SQLite and disposable PostgreSQL; a transport that fails if called). The financial suites were re-run on 2026-12-16 (record §9: 280 / 280 and 88 / 88; §10: 110 / 110 on SQLite and on PostgreSQL) without restating the per-criterion table."
+
+[[criteria]]
+id = "M10-C10-CLASS"
+statement = "Financial records and delegation grants are classed with the same sensitivity scheme (confidential), recorded on the row and secured."
+source = "07 §2 M10 row (verification requirements); 15 §8 item 7"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/models/finance.py", "commerce/core/rls_financial.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_financial_records_append_only_postgres.py::test_the_financial_tables_are_classified_secured_guarded_and_the_role_model_is_clean"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M10-OD-FIN-AUTHORITY"
+statement = "Which financial writes a Manager holds, and which it may lend (the Owner-signed financial authority; registration of the Owner's signing key)."
+source = "15 §8.1 (policy and decisions); wp-c10-acceptance-record.md §4, §8.4; financial-authority.md §5"
+work_package = "WP-C10"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "Default deny: no financial authority is approved, so no financial write is possible in production (application and PostgreSQL), no delegation can be granted and no payment can be recorded until the Owner approves a financial authority; the Owner is read-only on finances."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-31"
+statement = "Delegation caps, transaction limits, shifts, extra approvals."
+source = "15 §8 item 12, §16; wp-c10-acceptance-record.md §5"
+work_package = "WP-C10"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "The limits mechanism is off (FINANCIAL_DELEGATION_LIMITS_ENABLED=false): a grant that carries a limit is refused and no value exists anywhere; delegation is bounded only by shop, exact actions, time window and the granting Manager's own authority."
+owner_decision = "OD-31"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-32"
+statement = "WeeStock protected source records and immutable fields."
+source = "15 §8 item 12, §16; wp-c10-acceptance-record.md §5"
+work_package = "WP-C10"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "Receipts and order events stay append-only as before; WeeStock reads exactly what it read and reaches no M10 row; the \"protected\" set of pe-commerce-financial-record/1 is a proposal, not approved."
+owner_decision = "OD-32"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-33"
+statement = "Receipt channel precedence, retry and fallback."
+source = "15 §8 item 12, §16; wp-c10-acceptance-record.md §5"
+work_package = "WP-C10"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "In-app only: push, SMS and WhatsApp are disabled; with several channels enabled and no mode chosen none is attempted; no unconsented fallback; the in-app retry values (8 attempts, 30 s doubling to 1 h) are engineering defaults, not a channel policy."
+owner_decision = "OD-33"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-34"
+statement = "eTIMS applicability, onboarding and invoice-reference integration (legal and tax advice)."
+source = "15 §8 item 12, §16; wp-c10-acceptance-record.md §5"
+work_package = "WP-C10"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "eTIMS adapter disabled (the only configuration; ETIMS_ENABLED=true refuses the start); every receipt is labelled NOT A TAX INVOICE; no request is made and no legal or tax rule is encoded."
+owner_decision = "OD-34"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "H-C10-1"
+statement = "An identical replay with the same idempotency key gives one operation and a safe replay."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_c10_defects_postgres.py::test_1a_a_reused_key_replays_only_the_identical_payment", "commerce/tests/test_c10_defects_postgres.py::test_1a_a_reused_key_replays_only_the_identical_correction"]
+threshold = "1 operation performed, every identical replay answered as a replay; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-2"
+statement = "Key reuse with a different amount, order, currency, method or other material payload is rejected."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_c10_defects_postgres.py::test_1a_a_reused_key_replays_only_the_identical_payment", "commerce/tests/test_c10_defects_postgres.py::test_1a_a_reused_key_replays_only_the_identical_correction", "commerce/tests/test_c10_regression_postgres.py::test_1a_a_conflicting_reuse_refused_on_the_unique_violation_rolls_the_whole_sale_back"]
+threshold = "0 mismatched reuses accepted (409 idempotency-key-reused); all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-3"
+statement = "The same key text under a different operation type is a separate scope."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_c10_hardening_postgres.py::test_3_the_same_key_text_under_another_operation_type_is_a_separate_scope", "commerce/tests/test_c10_defects_postgres.py::test_1a_a_key_is_scoped_to_its_actor_and_shop"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-4"
+statement = "A legacy key without a verifiable request fingerprint cannot be replayed as safe."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_c10_defects_postgres.py::test_1a_a_financial_key_written_before_fingerprints_is_never_replayed"]
+threshold = "0 replays of a key without a fingerprint (409 idempotency-key-unverifiable), nothing written; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-5"
+statement = "Concurrent identical and conflicting operations give the correct single write / rejection."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_c10_defects_postgres.py::test_1a_concurrent_identical_requests_make_one_payment_and_replay", "commerce/tests/test_c10_defects_postgres.py::test_1a_concurrent_mismatched_reuse_is_refused", "commerce/tests/test_c10_regression_postgres.py::test_1a_a_conflicting_reuse_refused_on_the_unique_violation_rolls_the_whole_sale_back"]
+threshold = "exactly 1 write per key under concurrency; conflicting reuse refused; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-6"
+statement = "Approval consumption and financial-record insertion are atomic under rollback and the documented retry conditions."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_c10_hardening_postgres.py::test_6_a_failure_after_the_consumption_rolls_back_the_record_and_the_approval_and_the_same_retry_succeeds", "commerce/tests/test_c10_hardening_postgres.py::test_6_a_concurrent_double_submission_of_an_approved_request_performs_once", "commerce/tests/test_c10_defects_postgres.py::test_1b_a_manager_approval_required_payment_succeeds_and_uses_its_approval_once", "commerce/tests/test_c10_defects_postgres.py::test_1b_the_database_still_refuses_an_approval_required_write_without_a_consumed_approval"]
+threshold = "0 records without a consumed approval and 0 consumed approvals without a record after any rollback; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-7"
+statement = "Fingerprint checks and database triggers are enforced, including by direct SQL."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_c10_defects_postgres.py", "commerce/tests/test_c10_hardening_postgres.py::test_7_8_no_runtime_role_can_rewrite_delete_or_unguard_the_fingerprints_records_or_chain_with_direct_sql"]
+threshold = "0 direct-SQL writes that bypass the fingerprint CHECK or the guard triggers; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-8"
+statement = "Financial records and hash-chain history cannot be rewritten or deleted by ordinary runtime roles."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_c10_hardening_postgres.py::test_7_8_no_runtime_role_can_rewrite_delete_or_unguard_the_fingerprints_records_or_chain_with_direct_sql", "commerce/tests/test_financial_records_append_only_postgres.py::test_ac_c10_1_update_delete_truncate_fail_for_every_role_by_grant_and_by_trigger", "commerce/tests/test_financial_authority_postgres.py::test_13_hash_chain_append_only_and_reconciliation_remain_enforced"]
+threshold = "0 rewrites or deletions by any runtime role; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-9"
+statement = "Settlement attribution matches the linked payment writer and authority."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_c10_defects_postgres.py::test_1c_the_database_requires_the_settlement_writer_to_be_the_payment_writer"]
+threshold = "0 settlements whose actor, role, permission or delegation differs from the linked payment's; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-10"
+statement = "Dispatcher retries and restarts cannot produce duplicate receipts or notifications."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "This check is the Commerce outbox against a FAKE consumer with the real one's contract; restarts of real dispatcher processes (SIGKILL, Weespas down) are exercised by the running-services journey of H-C10-14."
+paths = ["commerce/services/receipt_outbox.py", "commerce/services/shop_receipts.py", "weespas/services/receipt_channels.py", "weespas/routers/internal_commerce.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_receipt_outbox.py"]
+threshold = "0 duplicate receipts or notifications under retries; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-11"
+statement = "A missing financial authority refuses the write."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_financial_authority_postgres.py", "commerce/tests/test_c10_defects_postgres.py::test_the_earlier_c10_protections_still_hold"]
+threshold = "0 financial writes without an authority in force, at the application and by direct SQL; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-12"
+statement = "No runtime application path can create or manufacture an Owner decision."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only."
+paths = ["commerce/core/owner_decisions.py", "commerce/scripts/owner_decision.py", "commerce/models/owner_decisions.py", "commerce/routers/*.py", "commerce/core/rls_financial.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_c10_owner_decision_surface.py", "commerce/tests/test_c10_hardening_postgres.py::test_12_no_runtime_role_can_create_an_owner_decision_with_direct_sql"]
+threshold = "0 Owner decisions created by any route, module or runtime role; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-13"
+statement = "Receipt channels are used only with the required customer consent; a denied or unavailable channel triggers no unauthorised fallback; a fake external adapter verifies attempted delivery without a real message; consent withdrawal prevents later use; no real SMS / push / WhatsApp / payment-rail / eTIMS request."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Fake providers only (none exists in the repository; external channels are disabled as shipped). The fake external-adapter process on loopback is exercised by the running-services journey of H-C10-14 (scenario 6)."
+paths = ["weespas/services/receipt_channels.py", "weespas/routers/internal_commerce.py", "weespas/models/user.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_notification_channels.py"]
+threshold = "0 channel uses without recorded consent; 0 fallbacks; 0 real external requests; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C10-14"
+statement = "Full journey Commerce sale → financial record → receipt → outbox → dispatcher → Weespas notification / inbox with fault injection: one receipt per eligible sale, at most one notification per receipt."
+source = "m12/assignment-2026-12-17.md Part A §A4; Part E (real-process receipt integration)"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Development pathway: separate real processes on loopback in an isolated network namespace, disposable databases, a test-only synthetic Owner decision, fake external adapter; Weespas as the disposable superuser; driven over HTTP, not through the browser."
+paths = ["commerce/services/receipt_outbox.py", "commerce/services/shop_receipts.py", "weespas/services/receipt_channels.py", "weespas/routers/internal_commerce.py", "commerce/services/financial_records.py", "commerce/tests/test_receipt_cross_service_processes.py", "commerce/tests/receipt_cross_service_proxy.py", "commerce/tests/receipt_cross_service_fake_channels.py", "ci/test-receipt-cross-service.sh"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "command"
+argv = ["ci/test-receipt-cross-service.sh"]
+cwd = ""
+threshold = "exactly 1 receipt per eligible sale and ≤ 1 notification per receipt under injected faults, kills and restarts; 0 real external messages; exit 0, 0 skipped"
+
+[[criteria]]
+id = "H-C10-15"
+statement = "Policy preserved: default deny; no production payment authority; no external receipt channel; eTIMS off; no delegation ceilings; no Owner approvals manufactured; test / simulated sales never shown as genuine payments."
+source = "m12/assignment-2026-12-17.md Part A §A4"
+work_package = "WP-C10"
+class = "engineering"
+gate = "blocking"
+limitations = "Commerce-side policy only in this check: \"no external receipt channel\" is verified under H-C10-13 (Weespas) and \"simulated sales never shown as genuine payments\" by the seeder suite (M11 H-SEED-5)."
+paths = ["commerce/services/financial_records.py", "commerce/services/financial_delegation.py", "commerce/services/authorisation.py", "commerce/services/operations.py", "commerce/core/rls_financial.py", "commerce/core/financial_*.py", "commerce/core/owner_decisions.py", "commerce/models/finance.py", "commerce/models/order.py", "commerce/routers/finance.py", "commerce/services/etims.py", "commerce/core/config.py", "commerce/core/permissions.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_etims_disabled.py", "commerce/tests/test_financial_permissions.py", "commerce/tests/test_c10_defects_postgres.py::test_the_earlier_c10_protections_still_hold", "commerce/tests/test_c10_owner_decision_surface.py"]
+threshold = "every listed policy still in force; all pass, 0 skipped"

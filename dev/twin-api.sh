@@ -28,5 +28,9 @@ export TWIN_WEESPAS_URL="${PE_WEESPAS_INTERNAL_URL:-http://127.0.0.1:8000}"
 # sessions under /v1/3d (dev/m6/README.md). Unset: the 3D view says that no tiles are available.
 [ -n "${PE_TWIN_TILES3D_ROOT:-}" ] && export TWIN_TILES3D_ROOT="$PE_TWIN_TILES3D_ROOT"
 [ -n "${PE_TWIN_TERRAIN_ROOT:-}" ] && export TWIN_TERRAIN_ROOT="$PE_TWIN_TERRAIN_ROOT"
+# M12 building condition / BIM (optional): a DEVELOPMENT-ONLY directory OUTSIDE the repository that holds the accepted
+# BIM products (one sub-directory per product). Unset: the BIM routes answer 503. The launcher never creates it.
+[ -n "${PE_TWIN_BIM_ROOT:-}" ] && export TWIN_BIM_ROOT="$PE_TWIN_BIM_ROOT"
+[ -n "${PE_TWIN_CONDITION_OWNER_LINK_S:-}" ] && export TWIN_CONDITION_OWNER_LINK_S="$PE_TWIN_CONDITION_OWNER_LINK_S"
 banner "twin API → http://127.0.0.1:$PORT  (health: /healthz, contract: /docs)"
 "$TWIN_VENV/python" -m PE.twin.api --port "$PORT"

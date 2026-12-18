@@ -156,3 +156,80 @@ def test_every_external_adapter_implements_the_one_interface(channel):
     adapter = channels.ADAPTERS[channel]
     assert adapter.channel == channel and callable(adapter.send)
     assert set(channels.ADAPTERS) == set(channels.CHANNELS) == set(channels.TEMPLATES)
+
+
+# ----------------------------- recorded consent: grant, denial, unavailability, withdrawal (2026-12-17) -------------
+
+def _all_enabled(mode):
+    return _config(receipt_channel_push_enabled=True, receipt_channel_sms_enabled=True,
+                   receipt_channel_whatsapp_enabled=True, receipt_channel_mode=mode,
+                   receipt_channel_order="push,sms,whatsapp")
+
+
+@pytest.mark.parametrize("mode", [channels.MODE_FIRST_SUCCESS, channels.MODE_ALL])
+def test_recorded_consent_governs_each_delivery_grant_unavailable_channel_and_withdrawal(env, mode):
+    """The REAL consent source (RecordedConsent — the customer's recorded ``users.notify_push``), every external
+    channel enabled, a FAKE provider behind each, under both precedence options. A channel is used only while its
+    consent is recorded; an unavailable or refusing consented channel is NOT replaced by a channel the customer did
+    not consent to; withdrawing the preference stops the next use."""
+    db, _client = env
+    fakes = _fakes()
+    config = _all_enabled(mode)
+    no_ext = {"sms": ("no_consent", None), "whatsapp": ("no_consent", None)}
+    buyer = user(db, "synthetic-consent-journey")                          # nothing recorded: notify_push False
+    assert buyer.notify_push is False and buyer.phone and buyer.notify_inquiries_sms is True
+
+    def deliver():
+        return _status(channels.deliver(db, db.get(type(buyer), buyer.id), event(buyer.id), config=config))
+
+    def sent():
+        return {c: len(f.sent) for c, f in fakes.items()}
+
+    # 1. no consent: the inbox only — although a phone number and the inquiry-SMS preference are on file
+    assert deliver() == {"in_app": ("delivered", None), "push": ("no_consent", None), **no_ext}
+    assert sent() == {"push": 0, "sms": 0, "whatsapp": 0}
+    # 2. the customer records the push preference: push, once; SMS / WhatsApp still not
+    buyer.notify_push = True
+    db.commit()
+    assert deliver() == {"in_app": ("delivered", None), "push": ("delivered", None), **no_ext}
+    assert sent() == {"push": 1, "sms": 0, "whatsapp": 0} and fakes["push"].sent[0][0] == buyer.id
+    # 3. the consented channel REFUSES, then is DOWN: a failed attempt — and no fallback to SMS / WhatsApp
+    fakes["push"].ok = False
+    assert deliver() == {"in_app": ("delivered", None), "push": ("failed", "provider-refused"), **no_ext}
+    fakes["push"].raises = True
+    assert deliver() == {"in_app": ("delivered", None), "push": ("failed", "provider-error"), **no_ext}
+    del channels.PROVIDERS["push"]                                         # no provider at all
+    assert deliver() == {"in_app": ("delivered", None), "push": ("failed", "provider-not-configured"), **no_ext}
+    assert sent()["sms"] == 0 and sent()["whatsapp"] == 0
+    # 4. withdrawal: the next receipt is not pushed
+    channels.PROVIDERS["push"] = fakes["push"] = FakeProvider()
+    buyer.notify_push = False
+    db.commit()
+    assert deliver() == {"in_app": ("delivered", None), "push": ("no_consent", None), **no_ext}
+    assert sent() == {"push": 0, "sms": 0, "whatsapp": 0}
+    # every delivery filed its own inbox notice (six events), whatever the external channels did
+    assert db.query(Notification).filter_by(user_id=buyer.id).count() == 6
+
+
+def test_no_other_preference_or_contact_detail_is_receipt_consent_for_sms_or_whatsapp(env):
+    """SMS / WhatsApp receipt consent is recorded nowhere: every other notification preference switched on, a phone
+    number and an e-mail on file, do not amount to it — and one customer's consent is never another's."""
+    db, _client = env
+    fakes = _fakes()
+    everything = user(db, "synthetic-all-preferences", notify_push=True, notify_inquiries_sms=True,
+                      notify_inquiries_email=True, notify_digest_email=True)
+    other = user(db, "synthetic-other-customer")
+    consent = channels.RecordedConsent()
+    assert [consent.allows(everything, c) for c in channels.EXTERNAL] == [True, False, False]
+    assert [consent.allows(other, c) for c in channels.EXTERNAL] == [False, False, False]
+    got = _status(channels.deliver(db, other, event(other.id), config=_all_enabled(channels.MODE_ALL)))
+    assert got == {"in_app": ("delivered", None), "push": ("no_consent", None), "sms": ("no_consent", None),
+                   "whatsapp": ("no_consent", None)}
+    assert all(f.sent == [] for f in fakes.values())
+    # a disabled channel is not used even WITH consent, and nothing replaces it
+    only_sms = _config(receipt_channel_sms_enabled=True, receipt_channel_whatsapp_enabled=True,
+                       receipt_channel_mode=channels.MODE_FIRST_SUCCESS)
+    got = _status(channels.deliver(db, everything, event(everything.id), config=only_sms))
+    assert got == {"in_app": ("delivered", None), "push": ("disabled", None), "sms": ("no_consent", None),
+                   "whatsapp": ("no_consent", None)}
+    assert all(f.sent == [] for f in fakes.values())

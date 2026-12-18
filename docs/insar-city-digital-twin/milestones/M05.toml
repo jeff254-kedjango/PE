@@ -1,0 +1,711 @@
+# M5 — definition. Criteria are those of 07 §2 (M5 row), 05 §6.2 (matching / identity quality — PROVISIONAL), the
+# M5.1 record 11 (§1 capabilities) with its full-scale runbook (m5-1/full-scale-runbook.md §5) and owner decisions
+# (m5-1/owner-decisions.md D-1 … D-12), the M5.2 records 12 (Workstream 1) and 13 (Workstream 2), the owner decision
+# register (m5-2/owner-decision-register.md) and the engineering acceptance register §2, §3, §4, §6, §9 (ids
+# M51-ENG-…, M51C, E2E-01, PRIV-…, CI-02). Status is never written here: see STATUS.md / results/M05.json.
+id = "M5"
+title = "Permanent Asset Identity and Property Hierarchy"
+objective = "Identity registry with permanent `wsp:` identifiers, cross-references (InSAR building records, Weespas listings, Commerce shops), lineage, parts and restricted dwellings, a review queue and reviewer adjudication; persistence of the M4 evidence and controlled admission (M5.1); identity operations, matching, the twin API and the review workbench (M5.2 Workstream 1); application integration (M5.2 Workstream 2)."
+planning = "active"
+depends_on = ["M4"]
+mentions = ["M5", "M5.1", "M5.2", "Milestone 5"]
+design_docs = [
+  "docs/insar-city-digital-twin/04-spatial-asset-data-model.md",
+  "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+  "docs/insar-city-digital-twin/decisions/ADR-0003-permanent-weespas-identity.md",
+  "docs/insar-city-digital-twin/11-m5-1-identity-foundation.md",
+  "docs/insar-city-digital-twin/12-m5-2-identity-operations.md",
+  "docs/insar-city-digital-twin/13-m5-2-ws2-application-integration.md",
+  "docs/insar-city-digital-twin/m5-1/full-scale-runbook.md",
+  "docs/insar-city-digital-twin/m5-1/owner-decisions.md",
+  "docs/insar-city-digital-twin/m5-2/owner-decision-register.md",
+  "twin/identity/README.md",
+]
+# The engineering acceptance register and m5-1/full-scale-verification-report.md are records of M5 too; they are
+# listed under [[sources]], not here, because they carry no pointer line to milestones/STATUS.md (sync rule).
+implementation_records = [
+  "docs/insar-city-digital-twin/11-m5-1-identity-foundation.md",
+  "docs/insar-city-digital-twin/12-m5-2-identity-operations.md",
+  "docs/insar-city-digital-twin/13-m5-2-ws2-application-integration.md",
+]
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M5 row: outputs; verification (05 §6.2; ID stability test across two source releases; DPIA for dwellings)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/05-performance-and-quality-specification.md"
+anchor = "62-building-matching--identity-m5"
+note = "Auto-merge precision, match recall, review-queue rate, ID stability — PROVISIONAL"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/11-m5-1-identity-foundation.md"
+anchor = "1-what-m51-delivers"
+note = "M5.1 capabilities 1 – 5"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/m5-1/full-scale-runbook.md"
+anchor = "5-final-reconciliation-and-the-evidence-that-declares-completion"
+note = "Acceptance conditions 1 – 14 of the full-scale evidence import"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/m5-1/full-scale-verification-report.md"
+anchor = "3-results-against-the-runbook-conditions"
+note = "The full-scale population, verified 2026-12-02"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/m5-1/owner-decisions.md"
+note = "D-1, D-2 (approved 4 December 2026), D-3 (deferred), D-4 … D-12"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/12-m5-2-identity-operations.md"
+anchor = "12-what-is-not-verified"
+note = "Workstream 1: operations §4 – §9, NOT VERIFIED items §12, owner decisions D-1 / D-2 §14, destructive authority §15, dwelling row security §16"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/13-m5-2-ws2-application-integration.md"
+anchor = "9-test-status"
+note = "Workstream 2: design, test status, what the cross-service check exercises"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/m5-2/owner-decision-register.md"
+anchor = "still-the-owners--review-of-each-outstanding-decision"
+note = "OD-1 … OD-26 and their later updates"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/engineering-acceptance-register.md"
+anchor = "2-m51--the-m4-to-twin-importer-and-the-full-scale-population"
+note = "§2 M5.1 importer and full-scale population; §3 M5.1c; §4 suites (E2E-01); §6 privacy; §9 WS2 in CI"
+
+[[work_packages]]
+id = "M5.1"
+title = "Identity foundation: evidence import, permanent identity, controlled admission"
+
+[[work_packages]]
+id = "M5.2-WS1"
+title = "Identity operations: registration, matching, adjudication, lifecycle, hierarchy, twin API, review workbench"
+
+[[work_packages]]
+id = "M5.2-WS2"
+title = "Application integration: Weespas listings, Commerce shops, InSAR records"
+
+[[work_packages]]
+id = "Privacy"
+title = "Dwelling-level privacy and access control"
+
+[[work_packages]]
+id = "Quality"
+title = "Real-world matching quality and performance (05 §6.2; D-3; D-11)"
+
+[[criteria]]
+id = "M51-ENG-01"
+statement = "The importer loads the M4 evidence schema through the production path (provisioning and migration as in production, readiness gate, runtime role); every dataset's rows read = rows stored and the manifest reconciles; every stored row reads back identical to the M4 files."
+source = "engineering-acceptance-register §2.1 M51-ENG-01, -02, -06; 11 §6"
+work_package = "M5.1"
+class = "engineering"
+gate = "blocking"
+limitations = "This check is the fixture-level test of the requirement (artificial M4 runs on disposable clusters); the register's result was produced by dev/m5/import_benchmark.py on the representative 120k real-data sample."
+paths = ["twin/identity/importer.py", "twin/identity/datasets.py", "twin/identity/keys.py", "twin/migrations/0006_m5_identity_evidence.sql", "twin/migrations/0008_m5_identity_hardening.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_evidence.py"]
+args = ["-k", "import_stores_every_dataset_row_and_reconciles or reads_back_identical or run_provenance_is_complete or command_line_import or changed_manifest or fails_validation"]
+threshold = "rows expected = rows stored for every dataset; 0 rows differing on read-back; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase"
+tree = "9703103"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1-importer/import-benchmark-sample-120k-at-9703103.json"
+note = "M51-ENG-01: 3 measured imports, 27 / 27 files, 2 288 771 rows read = rows stored. (M51-ENG-02 reconciliation: PASS, sample scope; M51-ENG-06 deep verification: PASS.) Sample scope — not a full-scale result."
+
+[[criteria]]
+id = "M51-ENG-04"
+statement = "Idempotency of the import: a repeat invocation changes nothing; a replay re-stages every row and stores none; no duplicate logical records."
+source = "engineering-acceptance-register §2.1 M51-ENG-04, -03; 11 §6.1"
+work_package = "M5.1"
+class = "engineering"
+gate = "blocking"
+limitations = "Fixture-level test; the register's result is on the 120k real-data sample."
+paths = ["twin/identity/importer.py", "twin/identity/datasets.py", "twin/migrations/0006_m5_identity_evidence.sql", "twin/migrations/0008_m5_identity_hardening.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_evidence.py"]
+args = ["-k", "three_imports_of_one_run or another_execution_of_the_same_run or second_run_is_a_distinct_run or concurrent_import_of_the_same_run"]
+threshold = "0 rows inserted by a repeat or replay; 0 duplicate keys; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase"
+tree = "9703103"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1-importer/import-benchmark-sample-120k-at-9703103.json"
+note = "M51-ENG-04: 2 repeats `already_complete`, tables changed: none; 3 replays, 2 288 771 rows read, 0 inserted each. (M51-ENG-03: duplicate-key counts 0, the 20 integrity counts 0, staging 0 rows — PASS.)"
+
+[[criteria]]
+id = "M51-ENG-05"
+statement = "Interruption and recovery: a killed importer leaves an incomplete, consistent import; the same command finishes it to the result of an uninterrupted import."
+source = "engineering-acceptance-register §2.1 M51-ENG-05; 11 §6.1"
+work_package = "M5.1"
+class = "engineering"
+gate = "blocking"
+limitations = "Fixture-level test; the register's result is a SIGKILL of the importer on the 120k real-data sample."
+paths = ["twin/identity/importer.py", "twin/identity/datasets.py", "twin/migrations/0006_m5_identity_evidence.sql", "twin/migrations/0008_m5_identity_hardening.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_evidence.py"]
+args = ["-k", "interrupted_import or interruption_between_batches"]
+threshold = "row counts after resume equal an uninterrupted import; staging empty; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase"
+tree = "9703103"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1-importer/import-benchmark-sample-120k-at-9703103.json"
+note = "Killed (exit −9) after 13 committed batches; resume read the remaining 1 421 143 rows; reconciliation PASS; deep verification after resume PASS (27 / 27)."
+
+[[criteria]]
+id = "M51-ENG-07"
+statement = "The evidence import admits nothing: no asset, cross-reference, admission or ledger entry is created as a side effect, and it stores no personal data; the importer runs as `twin_worker` (least privilege)."
+source = "engineering-acceptance-register §2.1 M51-ENG-07; runbook §5 condition 14"
+work_package = "M5.1"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/identity/importer.py", "twin/migrations/0006_m5_identity_evidence.sql", "twin/migrations/0007_m5_identity_admission.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_evidence.py"]
+args = ["-k", "no_asset_inventory_exists_before_any_admission or worker_cannot_rewrite_evidence or api_role_stays_read_only or privilege_model_is_clean"]
+threshold = "0 rows in asset, asset_xref, identity_admission, wsp_identity_ledger after an import; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase"
+tree = "9703103"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1-importer/import-benchmark-sample-120k-at-9703103.json"
+note = "`asset`, `asset_xref`, `identity_admission`, `wsp_identity_ledger`: 0 rows after all imports, repeats and replays."
+
+[[criteria]]
+id = "M51-ENG-09"
+statement = "Migrations and schema compatibility: fresh installation and upgrade give the same schema; an upgrade keeps every object, row and issued identity; a failed or terminated migration leaves no trace."
+source = "engineering-acceptance-register §2.1 M51-ENG-09; §3.2 (C1 – C3); 11 §4; 12 §3"
+work_package = "M5.1"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/migrate.py", "twin/migrations/0006_m5_identity_evidence.sql", "twin/migrations/0007_m5_identity_admission.sql", "twin/migrations/0008_m5_identity_hardening.sql", "twin/migrations/0009_m5_2_identity_operations.sql", "twin/migrations/0010_m5_2_identity_hardening.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_evidence.py", "twin/tests/test_identity_m5_2_migration.py"]
+args = ["-k", "upgrade or fresh_install or migration"]
+threshold = "one final catalogue for fresh install and upgrade; 0 rows or identities lost; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase"
+tree = "82017e2"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1c/stage1/migration/"
+note = "3 fresh installs and 3 upgrades from version 5, 26 / 26 probes each, one final catalogue (register §3.2 C1 – C3: run 1 with the tool as written FAIL, kept; run 2 with the tool corrected at 82017e2 PASS); twin suite 584 / 584."
+
+[[criteria]]
+id = "M51-FULLSCALE"
+statement = "The full-scale evidence population of the three counties (27 datasets, 32 048 704 rows): runbook §5 conditions 1 – 14 are all present and true — every record, footprint, candidate, member and pair loaded; every rejected record accounted for; no missing rows, duplicates or orphans; manifest-to-database reconciliation also against M4's accounting; completion state; repeat and replay change nothing; row-for-row equality; checksums; runtime recorded; no identity created."
+source = "m5-1/full-scale-runbook.md §5 (conditions 1 – 14); engineering-acceptance-register §2.3"
+work_package = "M5.1"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Anything missing or false: the full-scale import stays NOT VERIFIED (runbook §5). The import admits no identity; the registry of permanent identities is still empty on real data until the post-engineering full-scale registration."
+[criteria.check]
+type = "evidence"
+threshold = "conditions 1 – 14 of runbook §5 all true: 32 048 704 rows expected = checkpointed = stored; 20 / 20 integrity counts 0; 0 duplicates; deep verification 27 / 27 datasets; 0 assets / xrefs / admissions / ledger rows"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-02"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#23-the-full-scale-population--its-acceptance-conditions-runbook-5"
+tree = "1a7ef10 + uncommitted working tree"
+evidence = "~/.local/share/pe-m5-identity/full-scale-closure-20261202T101623Z/import-benchmark-full.json"
+note = "Original wording: 'Status: PASS (2026-12-02), awaiting the owner's acceptance' — every condition 1 – 14 PASS. Class DEV; condition 13 is 'recorded; a resumed import is not one continuous measurement'."
+
+[[criteria]]
+id = "M5-ID-1"
+statement = "Permanent identity: `wsp:<kind>:<ULID>` identifiers of the exact format, unique, immutable through every supported lifecycle operation, and never available a second time (ledger) even after physical deletion; a real building identity cannot be created outside an admission."
+source = "11 §1 capability 1; 11 §3; ADR-0003"
+work_package = "M5.1"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/identity/admission.py", "twin/identity/lifecycle.py", "twin/migrations/0007_m5_identity_admission.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_admission.py"]
+args = ["-k", "minted_identifiers or never_available_again or outside_an_admission or identifier_is_unchanged or distinct_candidates"]
+threshold = "0 reused or changed identifiers; all pass, 0 skipped"
+
+[[criteria]]
+id = "M5-ADM-1"
+statement = "Controlled admission of a candidate into `asset` under an approved policy: nothing is admitted without one; policy rules are enforced by the database; admission is idempotent and safe under concurrency (25 concurrent attempts create exactly one identity); a failed or interrupted admission leaves nothing; a status change needs its lineage event and lineage is append-only; no orphans."
+source = "11 §1 capabilities 3 and 4; 11 §7, §8"
+work_package = "M5.1"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/identity/admission.py", "twin/identity/lifecycle.py", "twin/migrations/0007_m5_identity_admission.sql", "twin/migrations/0008_m5_identity_hardening.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_admission.py"]
+args = ["-k", "approved_policy or approved_test_policy or repeating_an_admission or concurrent_attempts or one_key_raced or rejected_and_unresolved or ambiguous_pair_evidence or policy_rules or test_policy or new_run_never_inherits or rolls_back or interrupted_admission or lineage or duplicate_correction or outside_the_registry or no_orphans or without_approved_validation"]
+threshold = "exactly 1 identity from 25 concurrent attempts; 0 admissions without an approved policy; all pass, 0 skipped"
+
+[[criteria]]
+id = "D-1"
+statement = "As approved by the Project Owner (4 December 2026): any qualifying building footprint represented in Google Maps, Microsoft Maps or project-held documents is eligible for permanent `wsp_id` issuance without a second source or D-3 confirmation; incorrect footprints can be removed from active use through the identity lifecycle while identity history and audit records are preserved."
+source = "m5-1/owner-decisions.md D-1 (APPROVED, 4 December 2026); 11 §13; 12 §14.1"
+work_package = "M5.1"
+class = "engineering"
+gate = "blocking"
+limitations = "ARTIFICIAL fixtures only (two M4 runs with Google, Microsoft, OSM and project-held footprints). The full-scale registration under the D-1 policies has not been run (post-engineering data population); D-1 clears no licence (D-4)."
+paths = ["twin/migrations/0015_owner_decisions_d1_d2.sql", "twin/identity/admission.py", "twin/identity/registration.py", "twin/identity/lifecycle.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_owner_decisions.py"]
+args = ["-k", "migration_0015 or test_d1_ or incorrect_footprint or wrong_outline or project_held_footprints or dates_are_the_owners"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "D-2"
+statement = "As approved by the Project Owner (4 December 2026): automatic real-world building matching is authorised across eligible source evidence; matching retains evidence, scores, configuration and version information and supports review, reconciliation, correction and later calibration (label sets kept apart, versioned candidate configurations, promotion with evidence and rollback)."
+source = "m5-1/owner-decisions.md D-2 (APPROVED, 4 December 2026); 12 §14.2 – §14.5, §14.7"
+work_package = "M5.2-WS1"
+class = "engineering"
+gate = "blocking"
+limitations = "ARTIFICIAL fixtures and SYNTHETIC labels only: the authorisation is recorded as an authorisation, not a measured validation (`metrics.measured = false`); real-world matching quality is D-3."
+paths = ["twin/migrations/0015_owner_decisions_d1_d2.sql", "twin/identity/matching.py", "twin/identity/evaluation.py", "twin/identity/adjudication.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_owner_decisions.py", "twin/tests/test_identity_evaluation.py"]
+args = ["-k", "test_d2_ or operating_matcher_configuration or calibration or measurement_counts or promotion_is"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "D-3"
+statement = "Independent real-world matching-quality evaluation using authorised staff / engineer reference data (the reference sample: who labels, where, how many, by when) — scheduled for the post-engineering evaluation phase."
+source = "m5-1/owner-decisions.md D-3 (DEFERRED); 12 §14.5, §14.7; engineering-acceptance-register §7 (Deferred); m5-2 OD-8"
+work_package = "Quality"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "D-3"
+default_status = "NOT VERIFIED"
+safe_default = "Quality is reported as NOT VERIFIED; the match-validation rows record `metrics.measured = false`; production never rests on synthetic labels; no real pair is labelled or fabricated."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION — the recommendation on record is one labelling campaign of ≥ 500 labelled pairs per county (≥ 1 500 in total), a proposal, not an approval"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-12-05"
+record = "docs/insar-city-digital-twin/12-m5-2-identity-operations.md#147-verification"
+note = "'NOT VERIFIED (and not claimed): matching precision or recall on real buildings (D-3, deferred)'. The owner register words D-3 as 'DEFERRED'. The section is dated '2026-12-04 / 05' and names no commit."
+
+[[criteria]]
+id = "M5-Q-PRECISION"
+statement = "Auto-merge precision on labelled real pairs from the review queue and the reference sample (≥ 500 pairs per county)."
+source = "05 §6.2; 07 §2 M5 row ('05 §6.2')"
+work_package = "Quality"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No labelled real pairs exist and none are fabricated; synthetic pairs are not a substitute; the measure is reported NOT VERIFIED without labels."
+[criteria.check]
+type = "evidence"
+threshold = "≥ 0.97 (05 §6.2 — PROVISIONAL, not Owner-approved)"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/12-m5-2-identity-operations.md#12-what-is-not-verified"
+note = "'Auto-merge precision ≥ 0.97, match recall ≥ 0.90 (real data): no labelled real pairs exist'. The table is undated; 2026-12-04 is the date of its latest annotation."
+
+[[criteria]]
+id = "M5-Q-RECALL"
+statement = "Match recall on the same labelled real pairs."
+source = "05 §6.2; 07 §2 M5 row"
+work_package = "Quality"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No labelled real pairs exist and none are fabricated; the measure is reported NOT VERIFIED without labels."
+[criteria.check]
+type = "evidence"
+threshold = "≥ 0.90 (05 §6.2 — PROVISIONAL, not Owner-approved)"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/12-m5-2-identity-operations.md#12-what-is-not-verified"
+note = "'Auto-merge precision ≥ 0.97, match recall ≥ 0.90 (real data): no labelled real pairs exist'. The table is undated; 2026-12-04 is the date of its latest annotation."
+
+[[criteria]]
+id = "M5-Q-QUEUE"
+statement = "Review-queue rate on real data: pairs in the review band ÷ total, reported."
+source = "05 §6.2; 12 §12"
+work_package = "Quality"
+class = "real_data"
+gate = "release_gate"
+safe_default = "The rate is reported with its numerator, denominator and breakdowns; measured on synthetic fixtures only; no real-data rate is claimed."
+[criteria.check]
+type = "evidence"
+threshold = "reported; ≤ 10 % target for operability (05 §6.2 — PROVISIONAL; 12 §12: 'still PROPOSED')"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/12-m5-2-identity-operations.md#12-what-is-not-verified"
+note = "'Review-queue rate ≤ 10 %: measured only on synthetic fixtures … the 10 % target is still PROPOSED and no real-data rate exists' (annotation of 2026-12-04)."
+
+[[criteria]]
+id = "M5-Q-STABILITY"
+statement = "ID stability: the fraction of `wsp:` identifiers unchanged across two consecutive real source releases for unchanged structures."
+source = "05 §6.2; 07 §2 M5 row ('ID stability test across two source releases')"
+work_package = "Quality"
+class = "real_data"
+gate = "release_gate"
+safe_default = "`measure.identity_stability` reports the measurement between two runs and never claims it from a fixture; no stability figure is stated for real data."
+[criteria.check]
+type = "evidence"
+threshold = "≥ 0.99 (05 §6.2 — PROVISIONAL, not Owner-approved)"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/12-m5-2-identity-operations.md#12-what-is-not-verified"
+note = "'Identity stability ≥ 0.99: needs two real consecutive source releases'. The table is undated; 2026-12-04 is the date of its latest annotation."
+
+[[criteria]]
+id = "D-11"
+statement = "Performance targets and the regression budget for evidence import and identity operations (import throughput, memory, WAL; service-performance targets on a reference server)."
+source = "m5-1/owner-decisions.md D-11; m5-2 OD-7; engineering-acceptance-register §2.1 M51-ENG-08, §7"
+work_package = "Quality"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "D-11"
+safe_default = "Performance and resources are recorded, not accepted: every figure is DEV class (05 §1.2) and no Owner-approved target exists."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+[criteria.historical]
+status = "NEEDS OWNER DECISION"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase"
+tree = "9703103"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1-importer/import-benchmark-sample-120k-at-9703103.json"
+note = "M51-ENG-08, original wording: 'MEASURED — TARGET AWAITING OWNER APPROVAL' — 10 114 – 11 359 rows/s, importer peak RSS 431 – 440 MB, WAL 2.17 GB per import (120k sample, DEV)."
+
+[[criteria]]
+id = "M51C-STAGE2"
+statement = "M5.1c Stage II: the representative importer comparison (gates D1 – D8) and the concurrency comparison at 1, 2 and 4 importers (gates E1 – E4) against the baseline."
+source = "engineering-acceptance-register §3.3; m5-1/m5-1c-verification.md §6"
+work_package = "M5.1"
+class = "real_data"
+gate = "release_gate"
+safe_default = "A level that fails the repeatability limit is not an acceptance result and is not presented as one; the limit is not changed; no importer change is made on a suspicion about the host."
+[criteria.check]
+type = "evidence"
+threshold = "candidate median throughput ≥ 90 %, median peak RSS ≤ 110 %, median P95 batch-commit interval ≤ 110 % of the baseline; relative range ≤ 15 % per variant (constants of dev/m5/compare_import.py citing 'the M5.1c contract §5.6' — the contract text is unavailable; D-11 open)"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#33-stage-ii--representative-importer-comparison-and-concurrency-comparison"
+tree = "82017e2"
+evidence = "~/.local/share/pe-s2/out/"
+note = "D1 – D8 NOT VERIFIED (two invocations of the one-importer level failed the 15 % repeatability limit in host slowdown windows; the seven other harness checks passed). E1 – E4 NOT VERIFIED (2 importers: all eight harness checks PASS; 4 importers NOT RUN to a result). Individual lettered gates also need the contract text."
+
+[[criteria]]
+id = "M51C-F"
+statement = "M5.1c final acceptance closure (gates F1, F2) and every individual lettered gate, computed from the Stage II reports against the M5.1c acceptance contract."
+source = "engineering-acceptance-register §3.1, §3.3, §8"
+work_package = "M5.1"
+class = "owner_decision"
+gate = "release_gate"
+default_status = "BLOCKED"
+safe_default = "A check is reported PASS when executed and passed; a lettered gate whose wording is unknown is NOT VERIFIED — no criterion is inferred from the lost contract."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION — the original acceptance contract (a copy from another machine or backup) or a re-issued contract; it belongs in a tracked location"
+[criteria.historical]
+status = "BLOCKED"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#33-stage-ii--representative-importer-comparison-and-concurrency-comparison"
+tree = "82017e2"
+note = "F1, F2: BLOCKED — needs the Stage II reports and the acceptance contract and builder (§3.1: the contract, build_acceptance.py and the Stage I evidence existed only in an ignored directory of an earlier checkout and were not found)."
+
+[[criteria]]
+id = "M5-REG-1"
+statement = "Registration and reconciliation of permanent identities: unique identities and a replay issues none; eligibility comes from the M4 contract and the policy; the same source records in another run resolve to the same identities; a new source release keeps every identity; a retired identity is never reused, reassigned or revived; missing and conflicting provenance are never presented as verified."
+source = "12 §4, §7"
+work_package = "M5.2-WS1"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/identity/registration.py", "twin/identity/lifecycle.py", "twin/migrations/0009_m5_2_identity_operations.sql", "twin/migrations/0010_m5_2_identity_hardening.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_registry_ops.py"]
+threshold = "all pass, 0 skipped (artificial fixtures)"
+
+[[criteria]]
+id = "M5-MATCH-1"
+statement = "Cross-source matching with persistent, version-bound proposals: geometric features as geometry gives them; deterministic evaluation with the configuration recorded and checked; proposals carry their evidence; one-to-many and many-to-one relationships are kept; a proposal cannot be stored as an identity decision or as a probability; quality measures are NOT VERIFIED without labels and identity stability is never claimed from a fixture."
+source = "12 §5, §12"
+work_package = "M5.2-WS1"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/identity/matching.py", "twin/identity/measure.py", "twin/migrations/0009_m5_2_identity_operations.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_matching.py"]
+threshold = "all pass, 0 skipped (artificial fixtures — software verification, never an accuracy result)"
+
+[[criteria]]
+id = "M5-ADJ-1"
+statement = "Reviewer adjudication (same / different / split / merge / not a building) with a complete audit trail: decisions are validated, authorised, idempotent, append-only and bound to the evidence they were made on; conflicting concurrent decisions cannot both apply; a split and a physical merge are refused without a recorded authority (interim, fail-closed), at the application and at the database."
+source = "12 §6, §15"
+work_package = "M5.2-WS1"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/identity/adjudication.py", "twin/identity/lifecycle.py", "twin/migrations/0009_m5_2_identity_operations.sql", "twin/migrations/0017_m7_authority_and_reference_trust.sql", "twin/migrations/0019_identity_operation_authority_withdrawal.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_adjudication.py", "twin/tests/test_identity_destructive_authority.py"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M5-HIER-1"
+statement = "The property hierarchy: parcels are optional; building parts and restricted dwellings; relations checked for kind and never edited; a unit exists only with its provenance; no legal ownership, tenure or personal data is stored (PRIV-07); the read credential cannot write the hierarchy."
+source = "12 §8; engineering-acceptance-register §6 PRIV-07"
+work_package = "M5.2-WS1"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/identity/hierarchy.py", "twin/migrations/0009_m5_2_identity_operations.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_property_hierarchy.py"]
+threshold = "personal attributes refused; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#6-privacy-and-access-control-cross-cutting-policy-docsprivacy"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/reports/test-backend-twin/twin.junit.xml"
+note = "PRIV-07 only (test_no_legal_ownership_tenure_or_personal_data_is_stored): owner, tenant, occupant, phone, email, national-id and similar attributes refused. Evidence as the register words it: 'twin suite report'."
+
+[[criteria]]
+id = "M5-API-1"
+statement = "The twin API: every data path needs a Weespas session and the session authority decides on every request, failing closed; lookup by permanent identity and spatial lookup with validated, bounded input and keyset pagination; review data limited to reviewers; restricted dwellings never leave through lookup; a decision is validated, authorised, idempotent and audited."
+source = "12 §9, §10"
+work_package = "M5.2-WS1"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/api/app.py", "twin/api/auth.py", "twin/api/session_authority.py", "twin/api/queries.py", "twin/api/config.py", "twin/api/limits.py", "twin/api/audit.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_twin_api.py"]
+threshold = "0 data paths served without a session; all pass, 0 skipped"
+
+[[criteria]]
+id = "E2E-01"
+statement = "The twin identity-review workbench in a real browser against a throwaway full stack: the reviewer journeys and all five adjudication outcomes."
+source = "engineering-acceptance-register §4 E2E-01; 12 §12d"
+work_package = "M5.2-WS1"
+class = "engineering"
+gate = "blocking"
+limitations = "A TEST authority stands in for Weespas and the buildings are a SYNTHETIC M4 run (ci/test-twin-e2e.sh). The command also runs the M6 3D browser tests of twin/e2e."
+paths = ["twin/e2e/identity-review.e2e.cjs", "twin/e2e/identity-responsiveness.e2e.cjs", "twin/e2e/stack.py", "twin/e2e/playwright.config.cjs", "InSAR-Final-main/frontend/src/components/identity/*.tsx", "twin/api/app.py"]
+[criteria.check]
+type = "browser"
+argv = ["ci/test-twin-e2e.sh"]
+cwd = ""
+threshold = "exit 0: every test passes first time, 0 skips outside the allow-list, the floor of ci/baselines met (register §4: 14 / 14)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#4-suites-backend-cross-service-frontend-browser-security"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/reports/test-twin-e2e/"
+note = "twin-e2e: 14 · 14 · 0 · 0, 14 passed first time, 0 allow-listed skips, 0 refused; Chrome for Testing 156.0.8078.4. The row names no commit."
+
+[[criteria]]
+id = "PRIV-01"
+statement = "Every actor × operation on a dwelling record has an explicit outcome; zero unauthorised reads or writes through the API (PRIV-02); a granted read is audited and a revoked grant or session is denied (PRIV-03)."
+source = "engineering-acceptance-register §6 PRIV-01, PRIV-02, PRIV-03"
+work_package = "Privacy"
+class = "engineering"
+gate = "blocking"
+limitations = "All dwelling records in these tests are synthetic; no real dwelling record exists or can be created."
+paths = ["twin/api/app.py", "twin/api/audit.py", "twin/api/auth.py", "twin/migrations/0012_dwelling_admission_gate.sql", "twin/migrations/0018_dwelling_row_security.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_dwelling_access_matrix.py::test_every_actor_and_operation_on_a_dwelling_record_has_an_explicit_outcome"]
+threshold = "100 % of cells an asserted allow or deny; 0 unauthorised reads or writes; 1 audit row per granted read; 0 reads after revocation"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#6-privacy-and-access-control-cross-cutting-policy-docsprivacy"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/privacy/dwelling-access-matrix.json"
+note = "13 actors, 100 asserted cells; PRIV-02 and PRIV-03 PASS in the same test. The row names no commit (the checkpoint run of §4 is at 8c7058f)."
+
+[[criteria]]
+id = "PRIV-04"
+statement = "A real dwelling record cannot be admitted, at the database: 0 real dwelling rows creatable by any runtime credential, whatever the application passes, until the Owner decides (D-6)."
+source = "engineering-acceptance-register §6 PRIV-04; 12 §16"
+work_package = "Privacy"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/migrations/0012_dwelling_admission_gate.sql", "twin/schema_check.py", "ops/db/privileges.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_database_privilege_boundary.py::test_the_database_refuses_a_real_dwelling_record_whatever_the_application_passes", "twin/tests/test_database_privilege_boundary.py::test_a_real_dwelling_record_is_refused_until_the_owner_decides"]
+threshold = "0 real dwelling rows creatable by any runtime credential; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#6-privacy-and-access-control-cross-cutting-policy-docsprivacy"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/reports/test-backend-twin/twin.junit.xml"
+note = "Refused for `twin_worker` by INSERT, INSERT … SELECT, multi-row and COPY, for every real origin. Evidence as the register words it: 'twin suite report'."
+
+[[criteria]]
+id = "PRIV-05"
+statement = "Dwelling rows are protected against direct database reads (PRIV-DWL-03; OD-12): `twin_api` reads 0 dwelling rows on every measured path; a reviewer reads a dwelling only through the audited function; a twin database without the row security is reported not ready."
+source = "engineering-acceptance-register §6 PRIV-05, §9.4; 12 §16; m5-2/owner-decision-register.md update of 2026-12-05"
+work_package = "Privacy"
+class = "engineering"
+gate = "blocking"
+limitations = "Recorded known limit (owner register, 2026-12-05): a holder of the `twin_reviewer` credential who calls the function directly and rolls back keeps the data while the audit row disappears (a server-log line remains). The sub-decisions of OD-12 (b) are still the Owner's to confirm."
+paths = ["twin/migrations/0018_dwelling_row_security.sql", "twin/schema_check.py", "ops/db/privileges.py", "twin/api/app.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_dwelling_row_security.py", "twin/tests/test_database_privilege_boundary.py::test_the_database_hides_a_dwelling_from_every_service_credential_but_the_worker", "twin/tests/test_database_privilege_boundary.py::test_a_reviewer_reads_a_dwelling_only_through_the_audited_function_and_the_api_agrees"]
+threshold = "`twin_api` reads 0 dwelling rows on all 11 paths (register §6 PRIV-05); all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-06"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#13-m7-engineering-hardening-completion-and-verification-2026-12-05--06-tree-f5f7030--uncommitted-changes"
+tree = "f5f7030 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m7-engineering-hardening-2026-12-05"
+note = "Register §13 row M7E-PRIV-05: PASS — twin_api, twin_reviewer, twin_contributor read 0 dwelling rows on every path (twin migration 0018); supersedes the FAIL of §6 (2026-12-01) and §9.4 (2026-12-02), which measured the schema before 0018. The evidence directory of §13 is no longer on disk: a historical PASS, NOT VERIFIED on the current tree until `pe-audit run M5 --criterion PRIV-05`. The Owner's sub-decisions of OD-12 remain open (17 §3)."
+
+[[criteria]]
+id = "D-6"
+statement = "Dwelling privacy and the DPIA: a data protection impact assessment before any real dwelling record (07: 'DPIA for dwellings'; 06 §1: DPIA required before M5 dwellings)."
+source = "07 §2 M5 row; 06 §1; m5-1/owner-decisions.md D-6 (with D-5); m5-2 OD-12"
+work_package = "Privacy"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "D-6"
+safe_default = "No real dwelling data: real dwelling records are refused by the database (migration 0012); synthetic units only; parcels and dwellings have no real source."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (the DPIA reviewed and recorded by the Project Owner and counsel)"
+
+[[criteria]]
+id = "OD-12"
+statement = "Dwelling-level privacy controls: confirmation of the sub-decisions of option (b) as implemented by migration 0018 — who reads a restricted row, second-person approval of a restricted read, who reads the audit trail, retention of audit rows, whether the existence of a dwelling record is restricted; and the LEAKPROOF marking of the PostGIS bounding-box operator."
+source = "m5-2/owner-decision-register.md OD-12 and its update of 2026-12-05; 12 §16"
+work_package = "Privacy"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-12"
+safe_default = "Option (b) is in force as the packet recommended: readers are `twin_worker` and a granted reviewer through the audited function; no second-person approval; the audit trail is readable by `twin_worker` and `twin_backup` only; existence is not disclosed; real dwelling records stay refused."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-16"
+statement = "Second-person authorisation and audit policy for destructive identity operations (with OD-6: who authorises physical merges and splits)."
+source = "m5-2/owner-decision-register.md OD-6, OD-16; 12 §15"
+work_package = "M5.2-WS1"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-16"
+safe_default = "Interim, fail-closed: a split and a physical merge are refused for one reviewer's request unless an authority is on record, and only a migration can record one (migration 0017); ordinary review, correction and D-1 retirement are not obstructed."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (recommendation on record: a two-person rule)"
+
+[[criteria]]
+id = "D-4"
+statement = "Licensing and use of the three footprint sources: the legal review before anything is shown or exported outside internal engineering (and before wider twin API exposure, OD-1)."
+source = "m5-1/owner-decisions.md D-4; m5-2/owner-decision-register.md (outstanding review: D-4, OD-1 / OD-2 / OD-14)"
+work_package = "M5.2-WS1"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "D-4"
+safe_default = "The twin API stays internal only; D-1 clears no licence and authorises no redistribution; all internal engineering continues."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (legal review)"
+
+[[criteria]]
+id = "M5-WS2-TWIN"
+statement = "Native references in the twin: a listing, a shop and an InSAR record name an existing building and create none; a retry changes nothing; a point outside every footprint is unresolved and a neighbour is never returned; a point in two footprints is ambiguous and not linked; the database enforces the rules for any writer; bundles are applied reference by reference, idempotently; where a listing is is shown to identity reviewers only; InSAR observations reach a building only through a reference of the same generation."
+source = "13 §2, §3, §6, §8"
+work_package = "M5.2-WS2"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/identity/references.py", "twin/migrations/0013_native_references.sql", "twin/migrations/0014_native_reference_source_status.sql", "twin/api/app.py", "twin/api/queries.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_references.py"]
+threshold = "0 assets, admissions or ledger rows created by linking; all pass, 0 skipped"
+
+[[criteria]]
+id = "M5-WS2-WEESPAS"
+statement = "Weespas side of the integration: export and apply of building references; service lookup by canonical identity (shops in one building by `wsp_id`, by the owner's listing or by a shop) returns shops only for an established building and an explicit resolution otherwise, with no fallback by proximity and no oracle for another agent's listing."
+source = "13 §4, §7, §8"
+work_package = "M5.2-WS2"
+class = "engineering"
+gate = "blocking"
+paths = ["weespas/services/building_reference_service.py", "weespas/scripts/building_references.py", "weespas/routers/insar.py", "weespas/services/commerce_read_client.py"]
+[criteria.check]
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_building_references_export.py", "weespas/tests/test_building_references_apply.py", "weespas/tests/test_shops_by_building.py", "weespas/tests/test_building_identity_privacy.py"]
+threshold = "0 shops returned for an unresolved, ambiguous or unknown reference; all pass, 0 skipped"
+
+[[criteria]]
+id = "CI-02"
+statement = "The WS2 cross-service check executes every check over real processes (Weespas, Commerce, the twin API with the real Weespas session authority, the twin worker's link-references, Redis, PostgreSQL + PostGIS), none skipped; the release-tier command exits 0 (CI-01)."
+source = "engineering-acceptance-register §9.3 CI-01, CI-02, CI-03; 13 §9.1"
+work_package = "M5.2-WS2"
+class = "engineering"
+gate = "blocking"
+limitations = "The synthetic buildings come from the M4 pipeline fixture and are admitted under test_fixture policies; no real listing, shop or InSAR record has been linked (13 §10)."
+paths = ["dev/e2e/ws2_identity_e2e.py", "ci/test-cross-service.sh", "twin/identity/references.py", "weespas/services/building_reference_service.py", "commerce/tests/test_building_identity.py"]
+[criteria.check]
+type = "command"
+argv = ["ci/test-cross-service.sh", "release"]
+cwd = ""
+threshold = "exit 0; 92 checks made, 92 passed, 0 failed, 0 skipped — the script fails below 92 (register §9.3)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-02"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#93-ws2-in-ci-ci"
+tree = "1a7ef10 + uncommitted working tree"
+evidence = "~/.local/share/pe-evidence/final-2026-12-02/reports/test-cross-service-release/ws2-identity-e2e/ws2-identity-e2e.json"
+note = "92 made, 92 passed, 0 failed, 0 skipped; CI-01: 7 steps, all pass. 13 states the workstream as 'IMPLEMENTED — NOT ACCEPTED'."
+
+[[criteria]]
+id = "M5-WS2-RESOLVER"
+statement = "The Weespas resolver is re-pointed from the InSAR DuckDB file to an API (key output of the M5 row; risk R-14: cross-process DuckDB file coupling, 'replace with API in M5')."
+source = "07 §2 M5 row (key outputs); 07 §4 R-14; 13 §2, §7 (interpretation 'for the owner's confirmation'), §9.1 ('no Twin HTTP client inside Weespas or Commerce, by design')"
+work_package = "M5.2-WS2"
+class = "engineering"
+gate = "informational"
+[criteria.check]
+type = "unspecified"
+threshold = "NEEDS OWNER DECISION — 13 implements export → link-references → apply and a local lookup instead, and puts that interpretation to the Owner; weespas/services/insar_resolver.py still reads the InSAR DuckDB file"

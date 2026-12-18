@@ -43,7 +43,9 @@ PROFILE_COLUMNS = ("notify_inquiries_sms", "notify_inquiries_email", "notify_dig
                    "default_radius_km", "preferred_listing_type", "language")
 PENDING_COLUMNS = ("pending_phone", "pending_email", "pending_contact_otp_hash",
                    "pending_contact_expires_at", "pending_contact_kind")
-MIGRATION_ADDED = {"users": ("phone_verified_at", "auth_epoch"),
+MIGRATION_ADDED = {"users": ("phone_verified_at", "auth_epoch",
+                             # e3f4a5b6c7d8 (WP-C12): a pre-Alembic database cannot carry these either
+                             "shop_presence_visibility", "share_phone_with_shops"),
                    "properties": ("verification_status", "verified_at")}
 
 # Users holding a legacy plaintext login code (c9d0e1f2a3b4 must clear exactly these).

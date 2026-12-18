@@ -1,0 +1,167 @@
+# M23 — PROPOSED EXTENSION, integrated at the Owner's instruction of 2026-12-17; not started.
+# Criteria are the roadmap's PROPOSED acceptance ids (docs/product/roadmap-m13-m23.md#m23); they require Owner approval. While `planning` is
+# "proposed" the gate answers BLOCKED. Classes / gates / checks are confirmed when the Owner approves the criteria.
+id = "M23"
+title = "Controlled Agentic Services and Integrations"
+objective = "Proposed extension — scope, work packages and design decisions: docs/product/roadmap-m13-m23.md#m23. Not started."
+planning = "proposed"
+depends_on = ["M18", "M19", "M20", "M21", "M22"]
+mentions = ["M23"]
+design_docs = ["docs/product/roadmap-m13-m23.md"]
+implementation_records = []
+criteria_spec = "docs/product/roadmap-m13-m23.md#m23 — Acceptance approach (PROPOSED, requires Owner approval)"
+
+[[sources]]
+doc = "docs/product/roadmap-m13-m23.md"
+anchor = "m23"
+note = "M23 section: objective, work packages, design decisions, proposed acceptance"
+
+[[sources]]
+doc = "docs/product/source/03-mobile-desktop-agentic-integrations.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[sources]]
+doc = "docs/product/source/06-m13-m22-programme-proposal.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[work_packages]]
+id = "M23-A"
+title = "Agent Control Layer"
+
+[[work_packages]]
+id = "M23-B"
+title = "Provider-independent model interface"
+
+[[work_packages]]
+id = "M23-C"
+title = "Business-scoped agent identity and approved tools"
+
+[[work_packages]]
+id = "M23-D"
+title = "Autonomy levels and human approval"
+
+[[work_packages]]
+id = "M23-E"
+title = "Activation, suspension, revocation, limits and audit"
+
+[[work_packages]]
+id = "M23-F"
+title = "First supervised assistants"
+
+[[work_packages]]
+id = "M23-G"
+title = "Integration and connector framework"
+
+[[spec_ids]]
+doc = "docs/product/roadmap-m13-m23.md"
+pattern = 'AC-23-\d+'
+
+[[criteria]]
+id = "AC-23-1"
+statement = "Agent scope (integrations §4): An agent reads and acts only within its business scope and granted permissions; cross-business access denied at application and database layers"
+source = "roadmap-m13-m23.md#m23 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-23-2"
+statement = "No direct access (integrations §4): The model holds no credential and no database access; every effect is a specific controlled operation"
+source = "roadmap-m13-m23.md#m23 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-23-3"
+statement = "Approval-controlled operations (integrations §5): Financial commitments, payments, refunds, supplier purchases, significant price changes and permission changes never execute without an authorised person's approval, at any autonomy level"
+source = "roadmap-m13-m23.md#m23 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-23-4"
+statement = "AI and authority (integrations §5): No agent path can approve a permission or a financial action"
+source = "roadmap-m13-m23.md#m23 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-23-5"
+statement = "Autonomy levels: Each level permits exactly its behaviour; the first release ships levels 1 – 2 for the four assistants (level 3 – 4 behaviour is refused unless separately activated)"
+source = "roadmap-m13-m23.md#m23 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-23-6"
+statement = "Owner control: Pause, revoke and boundary changes take effect immediately; activity is fully inspectable"
+source = "roadmap-m13-m23.md#m23 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-23-7"
+statement = "Limits: Usage and cost limits hold"
+source = "roadmap-m13-m23.md#m23 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-23-8"
+statement = "Provider independence: A provider can be replaced by configuration; an unavailable provider degrades without loss of records; data classes barred from external processing are not sent"
+source = "roadmap-m13-m23.md#m23 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-23-9"
+statement = "Truthfulness to records (integrations §3): An assistant's output cites the Weespas records it used; unverified information is not presented as fact"
+source = "roadmap-m13-m23.md#m23 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-23-10"
+statement = "Suspension (M18-D): A suspended agent service performs no new action"
+source = "roadmap-m13-m23.md#m23 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-23-11"
+statement = "Journeys (integrations §9): Activation → configuration → draft → human approval → result → audit completes on Desktop and Mobile"
+source = "roadmap-m13-m23.md#m23 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"

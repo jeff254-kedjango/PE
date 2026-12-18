@@ -37,5 +37,7 @@ Status vocabulary:
 | [ADR-0013](ADR-0013-rainfall-providers-tamsat-imerg.md) | Rainfall providers: TAMSAT 3.1 and NASA GPM IMERG V07B (CHIRPS kept for M3 history only) | Agreed (owner, 2026-11-30) |
 | [ADR-0014](ADR-0014-adaptive-data-contribution.md) | Weespas as an adaptive, multi-purpose geospatial data-contribution platform | Agreed (owner, 2026-11-30) as a principle — not implemented |
 | [ADR-0015](ADR-0015-commerce-workstream-m7-m13.md) | Commerce as a first-class workstream distributed across M7 – M13 | Agreed (owner, 2026-12-04) as a milestone allocation — not implemented; detailed rules open (OD-27 … OD-39) |
+| [ADR-0016](ADR-0016-programme-extension-m18-m23.md) | Programme extension: the product vision integrated as milestones M13 – M23 | Recorded at the Owner's instruction (2026-12-17) as the planning integration — M18 – M23 as governing scope **OPEN** (OD-46); not implemented |
+| [ADR-0017](ADR-0017-two-data-pathways.md) | Two data pathways: development and production share one code path, switched by the environment setting | Owner direction (2026-12-17), implemented as engineering design; no signed Owner decision implied |
 
 The **agreed** baseline from the Milestone 1 brief, §15, is that M1 is documentation-only and existing services, pipelines and frontends are retained. It is recorded here and is not a separate ADR.

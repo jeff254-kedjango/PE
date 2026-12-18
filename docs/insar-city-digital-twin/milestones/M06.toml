@@ -1,0 +1,543 @@
+# M6 — definition. Criteria are those of 07 §2 (M6 row: 05 P-07 – P-10 on LC and SC; height labelling rules 02
+# §7.2), 05 §3.2 (P-07, P-08, P-09 approved by the Project Owner on 2026-12-03 as the initial M6 acceptance targets;
+# P-10 exploratory) and §6.3, the M6 record 14 and the engineering acceptance register §10 – §10.3, whose requirement
+# ids (M6-TER-01 …) are used as they stand. Status is never written here: see STATUS.md / results/M06.json.
+id = "M6"
+title = "3D Digital Twin Baseline"
+objective = "LoD1 3D Tiles county-wide (OGC 3D Tiles 1.1 from the M4 inventory), terrain, authenticated delivery, the 3D view with selection by `wsp_id` / candidate, and the deck.gl versus CesiumJS benchmark."
+planning = "active"
+depends_on = ["M3", "M5"]
+mentions = ["M6", "Milestone 6"]
+design_docs = [
+  "docs/insar-city-digital-twin/02-target-architecture.md",
+  "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+  "docs/insar-city-digital-twin/decisions/ADR-0011-3d-tiles-citymodel.md",
+  "docs/insar-city-digital-twin/decisions/ADR-0007-frontend-maplibre-deckgl-extend.md",
+  "docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md",
+  "twin/tiles3d/README.md",
+]
+# The engineering acceptance register (§10 – §10.3) is a record of M6 too; it is listed under [[sources]], not here,
+# because it carries no pointer line to milestones/STATUS.md (sync rule).
+implementation_records = [
+  "docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md",
+]
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M6 row: outputs; verification (05 P-07 – P-10 on LC and SC; height labelling rules 02 §7.2)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/05-performance-and-quality-specification.md"
+anchor = "32-client"
+note = "P-07, P-08, P-09 (APPROVED 2026-12-03 as initial M6 acceptance targets), P-10 (exploratory); §4 representative 3D workload; §6.3 heights (PROVISIONAL)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/02-target-architecture.md"
+anchor = "72-3d"
+note = "3D specification: terrain, LoD1 prisms, height and floor labelling rules, selection"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md"
+anchor = "13-vertical-datum-corrected-2026-12-04--format-4-terrain-2"
+note = "The M6 record: §13 current vertical reference, §12 hardening, §14 – §15 P-07 / P-08 carry-forward, §16 withdrawal"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/engineering-acceptance-register.md"
+anchor = "10-m6--3d-digital-twin-baseline-opened-2026-12-03-implementation-candidate-stage-1"
+note = "§10 Stage 1, §10.1 continuation, §10.2 hardening, §10.3 vertical datum: the M6 requirement rows"
+
+[[work_packages]]
+id = "Tiles"
+title = "LoD1 building tiles, terrain, validation (twin/tiles3d)"
+
+[[work_packages]]
+id = "Delivery"
+title = "Authenticated delivery (twin API) and the 3D view in the web client"
+
+[[work_packages]]
+id = "Performance"
+title = "Performance targets P-07 – P-10 and the renderer evaluation"
+
+[[criteria]]
+id = "M6-FULL-01"
+statement = "The full three-county LoD1 output (4,563,860 candidates) is built and validated; every candidate is accounted for (deep validation and reconciliation with the M4 run)."
+source = "engineering-acceptance-register §10 M6-FULL-01 (and M6-VAL-01), §10.3; 14 §13.4"
+work_package = "Tiles"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No zero-byte or incomplete tileset is reported as built (M6-TS-01); every tileset and the manifest say `internal_engineering_only`; the real output carries no identity map (no real building has a `wsp_id`)."
+[criteria.check]
+type = "evidence"
+threshold = "0 findings; every candidate drawn exactly once or reported (register §10)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification"
+tree = "4a6a926 + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/full-build/validate-deep-inventory-geoid.json"
+note = "Format /4: 4,563,860 / 4,563,860, 9,831 tiles; deep + inventory + geoid 0 findings. Evidence as the register words it: '14 §13.4' (whose evidence line names V/full-build/)."
+
+[[criteria]]
+id = "M6-VAL-02"
+statement = "OGC 3D Tiles 1.1 / glTF 2.0 conformance of the full output by an independent validator (CesiumGS 3d-tiles-validator) — ADR-0011, approved by the Project Owner as the 3D data-delivery architecture."
+source = "engineering-acceptance-register §10 M6-VAL-02, §10.1 M6-ADR-01, §10.3; 14 §13.4"
+work_package = "Tiles"
+class = "real_data"
+gate = "release_gate"
+safe_default = "A tile that fails its own validation is never published by the builder; the project validator is run on every build."
+[criteria.check]
+type = "evidence"
+threshold = "0 errors (register §10 M6-VAL-02)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification"
+tree = "4a6a926 + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/full-build/"
+note = "Format /4: 0 errors, 0 warnings. Evidence as the register words it: '14 §13.4'."
+
+[[criteria]]
+id = "M6-TER-01"
+statement = "The terrain output is intact and traceable to the M3 GLO-30 inputs: every input, tile and grid equals its recorded hash; the county extents are covered."
+source = "engineering-acceptance-register §10 M6-TER-01, §10.3; 14 §13.4"
+work_package = "Tiles"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Terrain is converted from the verified `terrain-v1` output (the terrain generator is confirmed lost — 14 §13.6); orthometric terrain or terrain of another geoid model is not served."
+[criteria.check]
+type = "evidence"
+threshold = "0 findings; 11 / 11 inputs, every tile and grid equal to its recorded hash (register §10 M6-TER-01)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification"
+tree = "4a6a926 + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/full-build/terrain-verify.json"
+note = "Source `terrain-v1` verified against the 11 inputs, then converted; the converted output verified (0 findings, 11 / 11 inputs, source tile hashes listed)."
+
+[[criteria]]
+id = "M6-GEO-01"
+statement = "No triangle winds against its face (the 2026-12-03 finding): the validator reports one; the float32 rounding mechanism is reproduced and closed in regression tests; prisms face outwards whatever the ring orientation."
+source = "engineering-acceptance-register §10 M6-GEO-01, §10.2; 14 §3, §12.3"
+work_package = "Tiles"
+class = "engineering"
+gate = "blocking"
+limitations = "The cause on the original (lost) files stays NOT VERIFIED — the original 24 triangles cannot be re-examined (register §10.2)."
+paths = ["twin/tiles3d/mesh.py", "twin/tiles3d/earcut.py", "twin/tiles3d/glb.py", "twin/tiles3d/validate.py", "twin/tiles3d/builder.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_tiles3d.py"]
+args = ["-k", "winding or winds_against or faces_outwards or hole_walls or face_turned_over or awkward_footprints or triangulation"]
+threshold = "0 triangles winding against their face on every tile; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification"
+tree = "33784ba + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-hardening-2026-12-03/"
+note = "'PASS; the cause on the lost original files stays NOT VERIFIED' — 0 in all 9,831 tiles of the format /3 output; regression tests re-run. The section is dated 2026-12-03 / 04. Evidence as the register words it: '14 §12.3, §12.7'."
+
+[[criteria]]
+id = "M6-E01-E04"
+statement = "Elevation semantics (findings M6-E01 – E04): a missing / NoData elevation sample has no value and is not zero; a building without a sampled surface elevation is drawn, marked unknown and counted, any visual fallback identified as one; missing elevation and a genuine 0 m stay distinguishable from grid to panel; the base elevation is applied exactly once, with and without terrain."
+source = "engineering-acceptance-register §10.1 M6-E01 … M6-E04, §10.2; 14 §11.2"
+work_package = "Tiles"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/tiles3d/elevation.py", "twin/tiles3d/builder.py", "twin/tiles3d/heights.py", "twin/tiles3d/validate.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_tiles3d.py"]
+args = ["-k", "test_e01_ or test_e02_ or test_e03_ or test_e04_ or elevation_grid"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification"
+tree = "33784ba + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-hardening-2026-12-03/"
+note = "Row 'M6-E01 – E04': preserved unchanged in format /3; backend, client and browser tests re-run. Evidence as the register words it: '14 §12.7'."
+
+[[criteria]]
+id = "M6-DUR-01"
+statement = "Interrupted builds resume to the clean result; a journal line is never trusted without its file; publication is atomic and verified; an existing output is never overwritten without resume; no zero-byte or incomplete tileset is reported as built (M6-TS-01)."
+source = "engineering-acceptance-register §10 M6-DUR-01, §10.1 M6-TS-01; 14 §5.1, §11.8"
+work_package = "Tiles"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/tiles3d/durable.py", "twin/tiles3d/builder.py", "twin/tiles3d/tileset.py", "twin/tiles3d/validate.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_tiles3d.py"]
+args = ["-k", "resume or interruption or test_publish_ or journal or never_overwritten or belongs_to_no_planned_tile or fails_its_own_validation or damage_that_happened_after"]
+threshold = "byte-identical manifest after resume; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-03"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#10-m6--3d-digital-twin-baseline-opened-2026-12-03-implementation-candidate-stage-1"
+tree = "7d9b91d + the then-uncommitted M6 files"
+evidence = "~/.local/share/pe-evidence/m6-rebuild-apKJgr/"
+note = "Stage 1 row (the last one that states a status for M6-DUR-01); §10.1 says 're-run in the twin suite on the changed builder — see 14 §11.8'. M6-TS-01 (§10.1): PASS. Evidence as the register words it: '14 §5.1'."
+
+[[criteria]]
+id = "M6-ID-01"
+statement = "Candidate and permanent identity are never confused and nothing is minted: every building is a candidate and none has a `wsp_id` without an identity map; the identity map gives admitted buildings their `wsp_id` and leaves the rest candidates; identity resolution never invents an identifier; a picked building resolves through the existing lookup and a candidate never does."
+source = "engineering-acceptance-register §10 M6-ID-01, §10.2; 14 §2"
+work_package = "Tiles"
+class = "engineering"
+gate = "blocking"
+limitations = "Test identities only: no real building has a `wsp_id` (M6-ID-02)."
+paths = ["twin/tiles3d/identity.py", "twin/tiles3d/builder.py", "twin/api/tiles3d.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_tiles3d.py", "twin/tests/test_twin_api_3d.py"]
+args = ["-k", "every_building_is_a_candidate or identity_map or identity_resolution or single_source_candidates or evidence_status_wording or picked_building"]
+threshold = "0 identifiers minted or invented; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification"
+tree = "33784ba + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-hardening-2026-12-03/"
+note = "'PASS (test identities)' — re-run (twin suite, client, browser). Evidence as the register words it: '14 §12.7'."
+
+[[criteria]]
+id = "M6-ID-02"
+statement = "Real buildings are selectable by `wsp_id`: admitted identities in the tiles (07: 'selection by `wsp_id`')."
+source = "engineering-acceptance-register §10 M6-ID-02, §10.2; 14 §9, §10; 07 §2 M6 row"
+work_package = "Tiles"
+class = "real_data"
+gate = "release_gate"
+default_status = "BLOCKED"
+safe_default = "Every candidate is drawn and selectable as a candidate; a `wsp_id` that several candidates resolve to is not exported to the identity map; the admitted path is proven with test identities only."
+[criteria.check]
+type = "evidence"
+threshold = "the tilesets rebuilt with a `registry` identity map after the full-scale registration; real buildings picked by `wsp_id` (14 §9)"
+[criteria.historical]
+status = "BLOCKED"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification"
+tree = "33784ba + uncommitted changes"
+note = "'BLOCKED — owner decisions D-1, D-2 (not reopened)'. Out of step with 14 §10 (correction of 2026-12-04): D-1 and D-2 are approved, so M6-ID-02 'is no longer blocked on an owner decision' — what is awaited is the post-engineering full-scale registration and a rebuild of the tilesets. The register row was not updated."
+
+[[criteria]]
+id = "M6-API-01"
+statement = "3D content is served only to authenticated sessions, only manifest-listed files, only current formats; production refuses uncleared content; orthometric terrain or a geoid-model mismatch is refused at start-up."
+source = "engineering-acceptance-register §10 M6-API-01, §10.3; 14 §13.5"
+work_package = "Delivery"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/api/tiles3d.py", "twin/api/app.py", "twin/api/config.py", "twin/tiles3d/wire.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_twin_api_3d.py"]
+threshold = "0 files served without a session or outside the manifest; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification"
+tree = "4a6a926 + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/"
+note = "Re-run (33 API tests) + orthometric terrain and a geoid-model mismatch refused at start-up. Evidence as the register words it: '14 §13.5'."
+
+[[criteria]]
+id = "M6-FE-01"
+statement = "The 3D view is integrated in the existing web client and 2D is preserved: the client's 3D unit tests (tile and scene stream, wire decoder, tileset, mesh, terrain mesh, geodesy, identity, building panel) pass."
+source = "engineering-acceptance-register §10 M6-FE-01, §10.3; 14 §13.5"
+work_package = "Delivery"
+class = "engineering"
+gate = "blocking"
+limitations = "This check runs the 3D unit tests of the client only; the browser part of the register row is M6-SEL-01, and the production build is not part of this check."
+paths = ["InSAR-Final-main/frontend/src/lib/twin3d/*.ts", "InSAR-Final-main/frontend/src/components/twin3d/*.tsx", "InSAR-Final-main/frontend/src/lib/view3d.test.ts"]
+[criteria.check]
+type = "vitest"
+app = "InSAR-Final-main/frontend"
+targets = ["InSAR-Final-main/frontend/src/lib/twin3d", "InSAR-Final-main/frontend/src/components/twin3d/BuildingPanel.test.tsx", "InSAR-Final-main/frontend/src/lib/view3d.test.ts"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification"
+tree = "4a6a926 + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/"
+note = "Re-run: client 130 / 130; browser 22 / 22 first time (14 identity-workbench + 8 3D). Evidence as the register words it: '14 §13.5'."
+
+[[criteria]]
+id = "M6-SEL-01"
+statement = "The 3D view in a real browser against the real twin API and a database: the scene streams, draws and is pickable; scripted selection of a building is reliable (the browser regression test of the 12-of-200 finding)."
+source = "engineering-acceptance-register §10.2 M6-SEL-01, M6-FE-01; 14 §12.1, §14.6"
+work_package = "Delivery"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic fixture output with test identities, headless browser; the 200 / 200 scripted selections on the real output are M6-FE-02 / P-10 evidence, not this check."
+paths = ["twin/e2e/twin3d.e2e.cjs", "twin/e2e/stack.py", "twin/e2e/playwright.config.cjs", "InSAR-Final-main/frontend/src/lib/twin3d/*.ts", "InSAR-Final-main/frontend/src/components/twin3d/*.tsx", "twin/api/tiles3d.py"]
+[criteria.check]
+type = "browser"
+argv = ["ci/test-twin-e2e.sh", "twin3d.e2e.cjs"]
+cwd = ""
+threshold = "exit 0: every 3D browser test passes, 0 skips outside the allow-list"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification"
+tree = "33784ba + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-hardening-2026-12-03/"
+note = "'PASS — application VERIFIED WORKING, harness CONFIRMED DEFECT corrected': reproduced 188 / 200; the harness clicked pixels beside buildings; corrected; 200 / 200 twice; browser regression test. Evidence as the register words it: '14 §12.1'."
+
+[[criteria]]
+id = "M6-FE-02"
+statement = "The 3D view on the real full output over real terrain: streams, draws and picks in all three counties."
+source = "engineering-acceptance-register §10 M6-FE-02, §10.2; 14 §12.5"
+work_package = "Delivery"
+class = "real_data"
+gate = "release_gate"
+safe_default = "The client shows 'No 3D building tiles are available here' where no output is served; nothing is drawn from an output the API refuses."
+[criteria.check]
+type = "evidence"
+threshold = "every scene of the campaign usable and pickable at the nine locations (3 per county) — register §10.2: 100 / 100"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification"
+tree = "33784ba + uncommitted changes"
+evidence = "dev/bench/results/twin/m6/hardening-2026-12-03/"
+note = "Full format /3 output, real GPU: 100 / 100 scenes usable and pickable at nine locations. An LC-like DEV machine, not the reference environment. Evidence as the register words it: '14 §12.5'."
+
+[[criteria]]
+id = "M6-VD-01"
+statement = "Vertical references are compatible: scene heights are WGS 84 ellipsoidal (h = H + N), the EGM2008 orthometric source values are preserved, N is location-dependent; the geoid service equals PROJ on the real EGM2008 nodes."
+source = "engineering-acceptance-register §10.3 M6-VD-01; 14 §13.2 – §13.4"
+work_package = "Tiles"
+class = "engineering"
+gate = "blocking"
+limitations = "The check uses the EGM2008 excerpt fixture and synthetic builds; the check of every building's N against the model in the full real output (0 findings) is M6-FULL-01 evidence."
+paths = ["twin/tiles3d/geoid.py", "twin/tiles3d/geodesy.py", "twin/tiles3d/builder.py", "twin/tiles3d/terrain_datum.py", "twin/tests/fixtures/egm2008-excerpt.json"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_tiles3d.py"]
+args = ["-k", "geoid_service or h_is_H_plus_N or geoid_interpolation or geoid_model_files or ellipsoidal"]
+threshold = "geoid service = PROJ to 5 × 10⁻⁷ m (register §10.3); all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification"
+tree = "4a6a926 + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/"
+note = "Owner approved the correction (2026-12-04, decision M6-VD-1); geoid service = PROJ to 5 × 10⁻⁷ m at 24 337 points; every building's N checked in the full output (0 findings). Evidence as the register words it: '14 §13.2 – §13.4'."
+
+[[criteria]]
+id = "M6-VD-02"
+statement = "Buildings and terrain are aligned after the correction, with no seam between terrain tiles: terrain is converted per pixel once and its source kept; buildings stand on the converted terrain."
+source = "engineering-acceptance-register §10.3 M6-VD-02; 14 §13.4, §13.5"
+work_package = "Tiles"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic part only (buildings on converted terrain within 0.05 m, neighbouring tiles continuous); the real-data comparison on 893 buildings (≤ 0.004 m) is recorded evidence, not re-run here."
+paths = ["twin/tiles3d/terrain_datum.py", "twin/tiles3d/terrain.py", "twin/tiles3d/builder.py", "twin/tiles3d/geoid.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_tiles3d.py"]
+args = ["-k", "terrain_is_converted or buildings_stand_on_the_converted_terrain or prisms_stand_on_the_surface_grid"]
+threshold = "buildings on converted terrain within 0.05 m (register §10.3); all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification"
+tree = "4a6a926 + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/"
+note = "Real data, 893 buildings: base − terrain unchanged to ≤ 0.004 m; synthetic: within 0.05 m, neighbouring tiles continuous; browser: terrain and base ellipsoidal. Evidence as the register words it: '14 §13.4, §13.5'."
+
+[[criteria]]
+id = "M6-VD-03"
+statement = "No double conversion and no silent N = 0: the builder refuses non-orthometric grids and a build without a geoid; the service refuses out-of-window, non-finite and missing nodes; the validator names a missing, a doubled and a wrong geoid undulation; orthometric terrain is not served."
+source = "engineering-acceptance-register §10.3 M6-VD-03; 14 §13.5"
+work_package = "Tiles"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/tiles3d/geoid.py", "twin/tiles3d/builder.py", "twin/tiles3d/validate.py", "twin/tiles3d/terrain_datum.py", "twin/api/tiles3d.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_tiles3d.py", "twin/tests/test_twin_api_3d.py"]
+args = ["-k", "geoid_refuses or needs_a_geoid or validator_names_a_missing or orthometric_terrain or scene_heights_are_ellipsoidal"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#103-m6-vertical-datum-corrected-2026-12-04-tree-4a6a926--uncommitted-changes--current-verification"
+tree = "4a6a926 + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m6-vertical-datum-2026-12-04-s804e651c/"
+note = "'PASS (tests)'. Evidence as the register words it: '14 §13.5'."
+
+[[criteria]]
+id = "M6-HGT-1"
+statement = "Height labelling rules: each prism uses a stated source height with its kind, or a fixed nominal prism labelled 'height unknown' — a measured value is never implied or invented; floors are never derived from a height and displayed as fact."
+source = "07 §2 M6 row ('height labelling rules (02 §7.2)'); 02 §7.2 (Height, Floors); 07 §4 R-07"
+work_package = "Tiles"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/tiles3d/heights.py", "twin/tiles3d/builder.py", "InSAR-Final-main/frontend/src/components/twin3d/BuildingPanel.tsx"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_tiles3d.py"]
+args = ["-k", "height_rule or floors_are_never_derived or heights_source_statement_or_nominal"]
+threshold = "0 invented heights or derived floors; all pass, 0 skipped"
+
+[[criteria]]
+id = "M6-LOD-1"
+statement = "LoD1 tiles hold a bounded number of buildings: the quadtree puts every building in exactly one leaf within the limit; no tile exceeds it and parents keep the largest."
+source = "02 §7.2 (LoD switching: 'LoD1 tiles of ≤ 5,000 buildings each (provisional)'); 14 §12.4"
+work_package = "Tiles"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/tiles3d/quadtree.py", "twin/tiles3d/tileset.py", "twin/tiles3d/builder.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_tiles3d.py"]
+args = ["-k", "quadtree or no_tile_exceeds_the_limit or test_tileset_ or subtree_tilesets or root_tileset"]
+threshold = "≤ 5,000 buildings per tile (02 §7.2 — provisional; the builder's own limit is lower); all pass, 0 skipped"
+
+[[criteria]]
+id = "M6-WD-1"
+statement = "A footprint withdrawn through the identity lifecycle (Owner decision D-1) leaves the static 3D tiles: the registry export pairs only active identities; a rebuilt output draws no ended identity; an output built before the withdrawal is recognised as stale and is not served as current; when the registry cannot be read no building content is served; history stays intact and the identifier is never issued again."
+source = "14 §16 (§16.2 – §16.4)"
+work_package = "Delivery"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic fixtures in disposable databases; no tileset was rebuilt; the per-response registry read under the P-07 / P-08 procedure and `registry_currency` on a full-scale registry are NOT VERIFIED (14 §16.4). The rules chosen are 'for the Owner's review' (14 §16.3)."
+paths = ["twin/tiles3d/identity.py", "twin/tiles3d/builder.py", "twin/tiles3d/validate.py", "twin/api/tiles3d.py", "twin/identity/lifecycle.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_tiles3d_withdrawal.py"]
+threshold = "0 served tiles drawing an ended identity's footprint; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-06"
+record = "docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md#164-verification"
+tree = "85389df + uncommitted changes"
+evidence = "~/.local/share/pe-evidence/m7-post-checkpoint-2026-12-06/twin-3d-privacy/07-final-e2-e1-focused.log"
+note = "Every row of 14 §16.4 for test_tiles3d_withdrawal.py is PASS (focused files, not the whole twin tier); the browser suite with the stack's new setting: NOT RUN."
+
+[[criteria]]
+id = "P-07"
+statement = "Initial useful 3D scene: navigation → terrain + LoD1 buildings in view visible and pickable (`twin:3d-usable`), representative 3D viewport, LC and SC profiles."
+source = "05 §3.2 P-07 (APPROVED by the Project Owner 2026-12-03 as an initial M6 acceptance target); 07 §2 M6 row; engineering-acceptance-register §10.3 M6-P07; 14 §15.4"
+work_package = "Performance"
+class = "real_data"
+gate = "release_gate"
+safe_default = "M6 is not accepted while P-07 is open (14 §13.6); results from the LC-like developer machine are labelled DEV and are never acceptance on the reference environment, which does not exist here (SC: BLOCKED; SRV-REF: NOT VERIFIED)."
+[criteria.check]
+type = "evidence"
+threshold = "P75 ≤ 5 s and P95 ≤ 8 s, n ≥ 100 per profile, both LC and SC, every repetition (05 §3.2 — Owner-approved 2026-12-03)"
+[criteria.historical]
+status = "FAIL"
+date = "2026-12-05"
+record = "docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md#154-acceptance-measurement--disturbed-rig"
+tree = "f5f7030 + uncommitted changes"
+evidence = "dev/bench/results/twin/m6/m7-engineering-hardening-2026-12-05/lc-format4"
+note = "'FAIL (disturbed rig)': n = 100, P75 10.6 s, P95 15.9 s on a CPU-disturbed LC-like rig. Earlier: register §10.3 (2026-12-04) FAIL as measured on LC, 6.9 / 8.7 s; 14 §14.6 NOT VERIFIED after the delivery-path changes. SC BLOCKED; reference environment NOT VERIFIED. 14 §15.4 also cites P75 5.4 s / P95 6.6 s 'measured on a steadier machine' (m7-hardening-2026-12-05) without a status."
+
+[[criteria]]
+id = "P-08"
+statement = "3D rendering: frame time during a scripted 60 s camera path (orbit + 2 fly-tos + zoom), representative 3D viewport."
+source = "05 §3.2 P-08 (APPROVED by the Project Owner 2026-12-03 as an initial M6 acceptance target); 07 §2 M6 row; engineering-acceptance-register §10.3 M6-P08; 14 §15.4"
+work_package = "Performance"
+class = "real_data"
+gate = "release_gate"
+safe_default = "M6 is not accepted while P-08 is open (14 §13.6); the measuring rig's ceiling is 30 FPS / 66.7 ms for an empty map, so P-08 cannot be verified on it for any client (14 §12.5); no reference environment exists here."
+[criteria.check]
+type = "evidence"
+threshold = "median ≥ 30 FPS and P95 frame time ≤ 33.3 ms, ≥ 20 runs per profile (≥ 30,000 frames), both conditions on LC (05 §3.2 — Owner-approved 2026-12-03)"
+[criteria.historical]
+status = "FAIL"
+date = "2026-12-05"
+record = "docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md#154-acceptance-measurement--disturbed-rig"
+tree = "f5f7030 + uncommitted changes"
+evidence = "dev/bench/results/twin/m6/m7-engineering-hardening-2026-12-05/lc-format4"
+note = "'FAIL (and not reachable on this rig by any client, §12.5)': 20 runs, 16,358 frames (fewer than 30,000; procedure not changed), 20 FPS, P95 133.3 ms. Earlier: register §10.3 (2026-12-04) FAIL as measured, 15 FPS / 100 ms. Reference environment NOT VERIFIED."
+
+[[criteria]]
+id = "P-09"
+statement = "Browser memory: peak tab memory during the P-08 path + 5 selections."
+source = "05 §3.2 P-09 (APPROVED by the Project Owner 2026-12-03 as an initial M6 acceptance target); 07 §2 M6 row; engineering-acceptance-register §10.3 M6-P09; 14 §15.4"
+work_package = "Performance"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Measured on the LC-like developer machine only; a DEV result is not acceptance on the reference environment (05 §1.2)."
+[criteria.check]
+type = "evidence"
+threshold = "P95 of run peaks ≤ 1.5 GB, ≥ 20 runs, LC (05 §3.2 — Owner-approved 2026-12-03)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-05"
+record = "docs/insar-city-digital-twin/14-m6-3d-twin-baseline.md#154-acceptance-measurement--disturbed-rig"
+tree = "f5f7030 + uncommitted changes"
+evidence = "dev/bench/results/twin/m6/m7-engineering-hardening-2026-12-05/lc-format4"
+note = "Original wording: 'PASS as measured' — P95 of 20 run peaks, tab 442.9 MB, on the disturbed LC-like DEV rig. Register §10.3 (2026-12-04) words it 'within target as measured; reference NOT VERIFIED' (411 MB). Not a result on the reference environment."
+
+[[criteria]]
+id = "P-10"
+statement = "Selection response: click → highlight + detail panel populated."
+source = "05 §3.2 P-10 (PROPOSED — exploratory, not an M6 acceptance gate; owner, 2026-12-03); 07 §2 M6 row ('05 P-07 – P-10')"
+work_package = "Performance"
+class = "real_data"
+gate = "informational"
+safe_default = "Exploratory measurements only (register §10.3: 200 / 200 clicks, P95 132 ms on the LC-like DEV machine); not an acceptance gate."
+[criteria.check]
+type = "evidence"
+threshold = "P95 ≤ 500 ms, ≥ 200 clicks, LC (05 §3.2 — PROPOSED, exploratory, not Owner-approved)"
+
+[[criteria]]
+id = "M6-REN-01"
+statement = "Renderer evaluation deck.gl versus CesiumJS on the LC profile (key output of the M6 row: the benchmark; ADR-0007 awaits its validation by it)."
+source = "07 §2 M6 row (key outputs); ADR-0007; engineering-acceptance-register §10 M6-REN-01, §10.2; 14 §11.7, §12.5"
+work_package = "Performance"
+class = "owner_decision"
+gate = "informational"
+safe_default = "Both renderer paths are kept and read the same tiles; no renderer is selected or favoured; the shipped client is the existing MapLibre GL + deck.gl one (ADR-0007)."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (a technical evaluation; 'owner-level if a change is proposed' — register §10.1)"
+[criteria.historical]
+status = "NEEDS OWNER DECISION"
+date = "2026-12-04"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#102-m6-hardening-of-2026-12-03--04-tree-33784ba--uncommitted-changes--current-verification"
+tree = "33784ba + uncommitted changes"
+evidence = "dev/bench/results/twin/m6/hardening-2026-12-03/"
+note = "Original wording: 'NOT DECIDED (not selected, not favoured)' — both read format /3; same workload measured for both; neither meets both targets on the machine measured."
+
+[[criteria]]
+id = "M6-HGT-2"
+statement = "Height quality against a surveyed or photogrammetric reference (≥ 100 buildings per county, stratified by height class): height MAE / RMSE and σ calibration."
+source = "05 §6.3 (Heights and floors, M4 / M6); 07 §4 R-07, R-03"
+work_package = "Tiles"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No measured building heights exist: a fixed nominal prism is drawn and labelled 'height unknown'; no height is labelled 'estimated' and ML-derived floors are not displayed (02 §7.2; R-07)."
+[criteria.check]
+type = "evidence"
+threshold = "MAE ≤ 3 m for heights to be labelled 'estimated', otherwise 'indicative'; fraction of reference within ±1σ 0.60 – 0.75 (05 §6.3 — PROVISIONAL, not Owner-approved)"
+
+[[criteria]]
+id = "D-4"
+statement = "Licensing and distribution of the 3D output derived from the footprint sources: clearance for any use beyond internal engineering."
+source = "14 §10 (D-4 row); m5-1/owner-decisions.md D-4; ADR-0008"
+work_package = "Delivery"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "D-4"
+safe_default = "Every tileset and the manifest say `internal_engineering_only`; delivery is authenticated only; a production API refuses to start with such an output; no bulk export and no public route."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (legal review; licence alternative for Google, the Microsoft release licence, ODbL obligations of a combined product — 14 §10)"

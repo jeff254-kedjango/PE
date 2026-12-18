@@ -69,7 +69,11 @@ MANAGED_TABLES = {"building_link", "building_link_candidate",
                   "auth_sessions", "auth_revocation_events",
                   "listing_building_identity",
                   "property_documents", "property_document_events",
-                  "property_document_access_log"}
+                  "property_document_access_log",
+                  # M12 / WP-C12 (e3f4a5b6c7d8): the digital shop floor — models in PE.weespas.shopfloor.models,
+                  # registered for this walk by PE.weespas.models.shop_floor
+                  "sf_member_grants", "sf_conversations", "sf_prompts", "sf_messages", "sf_attachments",
+                  "sf_calls", "sf_blocks", "sf_reports", "sf_erased_files"}
 # auth_store_state / auth_revocation_workers (pre-M3 propagation) are retired: no longer mapped,
 # kept in the database (and fenced) by d7e8f9a0b1c2, and outside this set so autogenerate never
 # proposes dropping them before the contract migration does it deliberately.
@@ -149,6 +153,32 @@ def _assume_owner(connection) -> None:
         connection.commit()
 
 
+def _refuse_uninstalled(connection) -> None:
+    """`alembic upgrade head` run by hand on a database that is NOT under Alembic and has no `users` table (an empty
+    database) dies inside the first revision that touches a legacy table, with a page of SQL. The baseline revision
+    is empty by design: the schema is INSTALLED by scripts/db_migrate.py (create_all + stamp), never by this chain.
+    Say so instead. (A database under Alembic, or one holding the legacy tables, is not affected.)"""
+    if connection.dialect.name != "postgresql":
+        return
+    from sqlalchemy import text
+    # Read from the catalog, not through to_regclass(): this runs BEFORE the role switch, and the migrator itself has
+    # no USAGE on the schema (a name lookup there would be refused).
+    row = connection.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "               WHERE n.nspname = 'public' AND c.relname = 'alembic_version' AND c.relkind = 'r'), "
+        "       EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "               WHERE n.nspname = 'public' AND c.relname = 'users' AND c.relkind IN ('r', 'p'))")).one()
+    if connection.in_transaction():
+        connection.rollback()
+    if not row[0] and not row[1]:
+        raise SystemExit(
+            "this database is not under Alembic and holds no Weespas schema: the Alembic chain cannot install it "
+            "(its baseline assumes the tables the installer creates). Nothing was changed.\n"
+            "  an EMPTY, provisioned database:   python -m PE.weespas.scripts.db_migrate install\n"
+            "  a pre-Alembic legacy database:    python -m PE.weespas.scripts.db_migrate adopt-legacy --database NAME\n"
+            "  the whole local development environment in one command:  PE/dev/env/upgrade.sh")
+
+
 def run_migrations_offline() -> None:
     context.configure(
         url=_db_url(),
@@ -187,6 +217,7 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        _refuse_uninstalled(connection)
         _assume_owner(connection)
         if connection.dialect.name == "postgresql":
             connection.exec_driver_sql(f"SET lock_timeout = '{_lock_timeout()}'")

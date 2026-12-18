@@ -1,0 +1,243 @@
+{
+  "criteria": {
+    "AC-C8-1": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-1-api-isolation-postgres.log"
+      ],
+      "limitations": "92 routes × Owner, Manager and Staff of A aimed at B. The evidence directory is not present on the machine of 2026-12-15 (record §7.3 no. 5). The WP-C8 criteria were not re-established as a whole afterwards; this file was re-run on 2026-12-15 (WP-C9 record §7.3 runs 05 / 06, §7.4 \"Business and shop isolation at the API\": PASS).",
+      "record": "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria",
+      "seal": "23a3e68e4b5880aee1064226b10eae1232cfcfa925cf4f44ca4e09cde5c2601c",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "7b1ace5 + uncommitted (committed as 6934d44)"
+    },
+    "AC-C8-2": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-2-4-5-8-database-and-readiness-realroles.log"
+      ],
+      "limitations": "The evidence directory is not present on the machine of 2026-12-15 (record §7.3 no. 5). The pinned reach matrix changed on 2026-12-15 for OD-30 (record §7.2: 18 cross-boundary writes, 47 forgery statements); the file was re-run that day (WP-C9 record §7.3 run 03: 160 passed).",
+      "record": "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria",
+      "seal": "d3d6b93c1714e3f8c1680ee4034bd8c2ccaa37c698f74dbe10d665f87505f48b",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "7b1ace5 + uncommitted (committed as 6934d44)"
+    },
+    "AC-C8-3": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-3-public-discovery-postgres.log"
+      ],
+      "limitations": "Recorded wording: \"NOT VERIFIED as written; PASS for what is tested\" (4 tests, 18 discovery routes). Unchanged on 2026-12-15 (WP-C9 record §7.4, §7.8 no. 6). The evidence directory is not present on the machine of 2026-12-15.",
+      "record": "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria",
+      "seal": "0224822efb1e1579563830b95be6034ef257f2841a92b012ac33ae89f7ce2d47",
+      "source": "historical-record",
+      "status": "NOT VERIFIED",
+      "tree": "7b1ace5 + uncommitted (committed as 6934d44)"
+    },
+    "AC-C8-4": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/commerce-c8-pool-interleaved.json"
+      ],
+      "limitations": "1 040 API requests, 8 threads, a pool of 2 connections as commerce_app: 0 leaks, 0 errors. Evidence directory not present on the machine of 2026-12-15. A different, transaction-level pool test of M7 (test_no_context_leaks_across_2000_…) is recorded FAIL (environmental) — NOT VERIFIED on 2026-12-16 (register §15 R3-POOL).",
+      "record": "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria",
+      "seal": "d08f2fd531fd5e3958c1cdd87c28d203c8c9395f2209ce62eec4fc6c123644ab",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "7b1ace5 + uncommitted (committed as 6934d44)"
+    },
+    "AC-C8-5": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-5-revocation-api-postgres.log"
+      ],
+      "limitations": "Evidence directory not present on the machine of 2026-12-15. test_revocation_midsession.py grew from 3 to 5 tests on 2026-12-15 (OD-30) and was re-run (WP-C9 record §7.3 runs 01 / 02; §7.4 \"Mid-session refusal\": PASS).",
+      "record": "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria",
+      "seal": "9f4857e9d52e447cfaecc319d0a0b27153cd495dce1e06c9129951af3e98c435",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "7b1ace5 + uncommitted (committed as 6934d44)"
+    },
+    "AC-C8-6": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-6-permission-coverage-sqlite.log"
+      ],
+      "limitations": "Evidence directory not present on the machine of 2026-12-15; the file was re-run that day (WP-C9 record §7.3 runs 01 / 02).",
+      "record": "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria",
+      "seal": "f9544e1aaf8c64aca07923153ed4eb8cec583f7adbdddb8eae66cc5638032492",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "7b1ace5 + uncommitted (committed as 6934d44)"
+    },
+    "AC-C8-7": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-7-permission-engine-approvals-postgres.log"
+      ],
+      "limitations": "Recorded wording: \"PASS (mechanism only; no production route is approval-required under the safe minimum, so no production operation exercises it)\". Evidence directory not present on the machine of 2026-12-15.",
+      "record": "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria",
+      "seal": "158644858433166d99ec25666d129b82a4d122370476c4b748f37afa93fb1e94",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "7b1ace5 + uncommitted (committed as 6934d44)"
+    },
+    "AC-C8-8": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-s7b1ace5/commerce/ac-c8-2-4-5-8-database-and-readiness-realroles.log"
+      ],
+      "limitations": "Evidence directory not present on the machine of 2026-12-15; the file was re-run that day (WP-C9 record §7.3 run 03).",
+      "record": "docs/commerce/wp-c8-acceptance-record.md#1-acceptance-criteria",
+      "seal": "361096f772f2703fd716c194f16713c4d8c4c1f48c413d6885997485934c9291",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "7b1ace5 + uncommitted (committed as 6934d44)"
+    },
+    "H1": {
+      "date": "2026-12-07",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-completion-s6026fd9/h1/"
+      ],
+      "limitations": "2 new tests fail on 6026fd9, pass now; full M3 QA suite 75 / 75, exit 0.",
+      "record": "docs/insar-city-digital-twin/21-m8-hardening-completion-2026-12-07.md#b-outcome-matrix",
+      "seal": "4791d4ff69ceaaae15bf26ca7d3113e7aa9665b1a6046148c0dd6f01363924c9",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "6026fd9 + uncommitted"
+    },
+    "H10": {
+      "date": "2026-12-07",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-completion-s6026fd9/h10/"
+      ],
+      "limitations": "Real-scanner probe and 11 integration tests with the installed bandit; 12 gate tests; ci/security.sh sast exit 0.",
+      "record": "docs/insar-city-digital-twin/21-m8-hardening-completion-2026-12-07.md#b-outcome-matrix",
+      "seal": "d5ea670cfcdf23fc3f84a280f6bd022af1c509ae1e6c02aa3974f69932f5fac2",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "6026fd9 + uncommitted"
+    },
+    "H3": {
+      "date": "2026-12-07",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-completion-s6026fd9/h3/"
+      ],
+      "limitations": "team-governance.e2e.cjs: 14 / 14 passed (7 desktop, 7 mobile), 0 skipped, 0 flaky, exit 0. In the same session downstream.e2e.cjs had 1 unrelated failure (21 §D.4, not fixed).",
+      "record": "docs/insar-city-digital-twin/21-m8-hardening-completion-2026-12-07.md#b-outcome-matrix",
+      "seal": "1612e2a0c862d6677f0bf758df418aaa76228d4b85eae7c5c53eb734858f40ee",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "6026fd9 + uncommitted"
+    },
+    "H8": {
+      "date": "2026-12-07",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-completion-s6026fd9/h8/"
+      ],
+      "limitations": "command -v shellcheck exit 1; supplementary only: bash -n / sh -n over 43 project-owned scripts, 43 ok.",
+      "record": "docs/insar-city-digital-twin/21-m8-hardening-completion-2026-12-07.md#b-outcome-matrix",
+      "seal": "80198337da8b800e98201d647c41fc7d9fbc16240526898d4e8a3940c998b3f1",
+      "source": "historical-record",
+      "status": "NOT RUN",
+      "tree": "6026fd9 + uncommitted"
+    },
+    "M8-FLD-CSI": {
+      "date": "2026-12-07",
+      "limitations": "Recorded wording: \"NOT VERIFIED — DATA-BLOCKED\" (unchanged: no observation, no approved threshold, no approved rule). Same wording in 21 §B H5, register §11.1 M8-FLD-CSI and the 07 §2 M8 status note.",
+      "record": "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07",
+      "seal": "66534e0582728aac75bd1db1a64bc5971bc51fa6ba0d908e38e758fa0c7ccf27",
+      "source": "historical-record",
+      "status": "NOT VERIFIED",
+      "tree": "fa1fc89 + uncommitted"
+    },
+    "M8-FLD-SW": {
+      "date": "2026-12-07",
+      "evidence": [
+        "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+      ],
+      "limitations": "20 §2.7: \"hardened software contract — PASS (focused suites above)\"; dev/flood/tests 39 executed, 39 passed. Earlier: register §11.1 M8-FLD-SW PASS (run of 2026-12-06 on 7b1ace5: 33 / 33; twin flood tests 77 / 77; real run).",
+      "record": "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07",
+      "seal": "feaac1a9af0d6f7e8b5c59245ac74131310c1740bb3b35a88ce1cd849f97ad0e",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "fa1fc89 + uncommitted"
+    },
+    "M8-FLD-SYN": {
+      "date": "2026-12-07",
+      "evidence": [
+        "~/.local/share/pe-evidence/m8-s7b1ace5/flood/dev-flood-unittest.log"
+      ],
+      "limitations": "MAPPED. The record's own wording is not one of the seven statuses: \"Software verification only — not accuracy; no synthetic score is evidence of flood-extent skill\" (row M8-FLD-SYN; the 9 CsiTests inside the 33 that passed on 2026-12-06).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#111-m8--rows-added-2026-12-07-commerce-wp-c8-flood-hazard-screening",
+      "seal": "b6499fd0f690c01d561dcd1b15269236705ed686a22776eae53c67cff74f03e8",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS",
+      "tree": "7b1ace5 + uncommitted (committed as 6934d44)"
+    },
+    "M8-FLOOD-1": {
+      "date": "2026-12-07",
+      "evidence": [
+        "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+      ],
+      "limitations": "20 §2.7: test_ingest_flood.py (71) inside 101 executed, 101 passed — \"hardened software contract — PASS (focused suites)\"; the full twin tier was not run by that work item.",
+      "record": "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07",
+      "seal": "0f3b6cc1fc9351a0747266d14f649df25b0abefcb8e41e008136b0252b5b5906",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "fa1fc89 + uncommitted"
+    },
+    "M8-FLOOD-2": {
+      "date": "2026-12-07",
+      "evidence": [
+        "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+      ],
+      "limitations": "As M8-FLOOD-1 (the same file, in the 101 executed / 101 passed of 20 §2.7).",
+      "record": "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07",
+      "seal": "d575639edb2887c438d04f3c0cbf893caeb63ec41a168e8cd750b7c2e25f60ec",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "fa1fc89 + uncommitted"
+    },
+    "M8-FLOOD-3": {
+      "date": "2026-12-07",
+      "evidence": [
+        "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+      ],
+      "limitations": "As M8-FLOOD-1. 07 §2 M8 status note (2026-12-07): coverage states are recorded for every layer without a model.",
+      "record": "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07",
+      "seal": "1ba296841aec70807e5c7081f2208a63b52f5a7198044e847e559db37409a6f8",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "fa1fc89 + uncommitted"
+    },
+    "M8-FLOOD-4": {
+      "date": "2026-12-07",
+      "evidence": [
+        "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+      ],
+      "limitations": "20 §2.7: test_twin_api_flood.py (9) inside 101 executed, 101 passed.",
+      "record": "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07",
+      "seal": "18c30d355f50102adc5bbaf117d6cde5dfe6b141448aaeb6b9a610a618bdfc76",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "fa1fc89 + uncommitted"
+    },
+    "M8-FLOOD-5": {
+      "date": "2026-12-07",
+      "evidence": [
+        "~/.local/share/pe-evidence/m9-sfa1fc89/m8-flood/"
+      ],
+      "limitations": "20 §2.7: test_flood_formal_validation.py (19) and test_flood_forged_validation.py (2; 2 of 2 FAILED on fa1fc89 before the fix) inside 101 executed, 101 passed.",
+      "record": "docs/insar-city-digital-twin/20-m8-flood-hazard-screening.md#27-tests-and-evidence-2026-12-07",
+      "seal": "cd12ea32591469b5ead4abd6412bd676533e5cae7637d7fc4c7f497fccb00c31",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "fa1fc89 + uncommitted"
+    }
+  },
+  "milestone": "M8",
+  "schema": "pe-audit-result/1"
+}

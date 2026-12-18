@@ -306,6 +306,11 @@ is labelled accordingly.
 
 - **Security:** see [06](06-security-privacy-governance.md). The twin API trusts Weespas tokens
   through the existing RS256 + introspection pattern (`SECURITY.md` §1, §11.12).
+  *Pointer, 2026-12-17:* the platform control plane and feature states, the data and action classification
+  matrix, sensitive-action reauthentication and the encryption / key-management architecture are planned as M18
+  ([product roadmap](../product/roadmap-m13-m23.md#m18)); the rule for which data an environment may hold is
+  [the two data pathways](../product/two-tap-data-pathways.md) (ADR-0017). Neither exists in this architecture's
+  container view yet.
 - **Operations:** extend `ops/backup` to object storage and analytical stores, which have no DuckDB
   backup today. Extend `ops/monitoring/probe.py` with pipeline and tile probes.
 - **CI:** add Markdown, link and Mermaid checks in M2 as a documented tooling addition. None exist

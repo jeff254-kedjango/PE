@@ -1,0 +1,168 @@
+{
+  "criteria": {
+    "AC-C7-1": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+      ],
+      "limitations": "Later complete Commerce runs that include WP-C7 are suite-level rows: register §12 M7H-C7-ID (2026-12-05) and §13 M7E-COM (2026-12-05 / 06), both PASS.",
+      "record": "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria",
+      "seal": "729a439b1305213929718f2e9c40051ea1c7ea1d4f44624d47cf6f6c24e14ce0",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "5310772 + uncommitted"
+    },
+    "AC-C7-2": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+      ],
+      "record": "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria",
+      "seal": "66df91eb9328b22f6283a31600183ed417c1005f1f8c456f9601a191d0a85260",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "5310772 + uncommitted"
+    },
+    "AC-C7-3": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+      ],
+      "limitations": "The record also names weespas/tests/test_shops_by_building.py::test_m7_every_shop_is_a_separate_item_with_its_own_business_and_nothing_private (evidence weespas-shops-by-building-tests.log) and the WS2 e2e.",
+      "record": "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria",
+      "seal": "da87b6485a97ebc96619492eab2bc03c8b92145dfd30835557e3e0b743a0ffbc",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "5310772 + uncommitted"
+    },
+    "AC-C7-4": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+      ],
+      "record": "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria",
+      "seal": "66df91eb9328b22f6283a31600183ed417c1005f1f8c456f9601a191d0a85260",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "5310772 + uncommitted"
+    },
+    "AC-C7-5": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+      ],
+      "record": "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria",
+      "seal": "66df91eb9328b22f6283a31600183ed417c1005f1f8c456f9601a191d0a85260",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "5310772 + uncommitted"
+    },
+    "AC-C7-6": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/ws2-e2e/ws2-identity-e2e.json"
+      ],
+      "limitations": "WS2 cross-service check 124 / 124 (a real merge and a real retirement; a split is not driven in the e2e). Later: register §13 M7E-XS (2026-12-05 / 06) WS2 identity 127 / 127, PASS.",
+      "record": "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria",
+      "seal": "8a092db986295cc38ebdb9e692723f46a6de970be2839734b9b0dd08b3767973",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "5310772 + uncommitted"
+    },
+    "AC-C7-7": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+      ],
+      "limitations": "Complete suite that day: 1 192 (SQLite) and 1 189 (PostgreSQL) passed, floors 1 121 / 1 118.",
+      "record": "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria",
+      "seal": "c9643c4cdb710b32c47bf0225e34bea51a5460afec2ea87282f421873c028008",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "5310772 + uncommitted"
+    },
+    "AC-C7-8": {
+      "date": "2026-12-04",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/spike/isolation-spike.json"
+      ],
+      "limitations": "AC-C7-8 as corrected in 15 §5: dev/bench/commerce_isolation_spike.py 31 of 31 expectations, exit 0.",
+      "record": "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria",
+      "seal": "a361aa368ec15439ec4f67c1ec548a3996f2e5a92bc6a85dc9e6ba622d85740f",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "5310772 + uncommitted"
+    },
+    "M7-CSV-1": {
+      "date": "2026-12-05",
+      "limitations": "Row M7H-CSV (CSV original, checksum, quarantine, versioning): test_contribution_contract.py, test_contributions.py, inside the complete twin run (945 passed). 16 §11a (2026-12-06) added test_contribution_contract_rules.py and names no status word. §12 names no evidence path.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#12-m7-integrated-hardening-2026-12-05-tree-3a43f04--uncommitted-changes--current-verification",
+      "seal": "415114b3f2af654bb0ad3ee66174f5cf567aed598672c0424d5cb31aa120e35d",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "3a43f04 + uncommitted"
+    },
+    "M7-CSV-4": {
+      "date": "2026-12-05",
+      "limitations": "Row M7H-REF: test_contribution_reference_trust.py (5 passed; 0 on 3a43f04): \"PASS; a verification process for contributed labels does not exist (D-3)\". Register §13 M7E-TWIN (958 / 958, incl. reference trust 0020) is the later suite-level PASS. §12 names no evidence path.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#12-m7-integrated-hardening-2026-12-05-tree-3a43f04--uncommitted-changes--current-verification",
+      "seal": "e2086361171582f2c9197e8e2a8002a7e009c2006286e9a020ba4deaf47c00f1",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "3a43f04 + uncommitted"
+    },
+    "M7-HARD-1": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-engineering-hardening-2026-12-05/"
+      ],
+      "limitations": "Row M7E-INS (ci/test-backend.sh insar, 696 / 696, 0 skipped; incl. route gates 18) — a complete-suite PASS that names this file.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#13-m7-engineering-hardening-completion-and-verification-2026-12-05--06-tree-f5f7030--uncommitted-changes",
+      "seal": "7af59c6039997ba927e5bcc114665f833631eac86fbfe37186fea668a6664338",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "f5f7030 + uncommitted"
+    },
+    "M7-HARD-2": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-engineering-hardening-2026-12-05/"
+      ],
+      "limitations": "Row M7E-INS (696 / 696; incl. real-GDAL mosaic 9, currentness 4). The I1 – I7 hardening of 2026-12-06 (test_mosaic_hardening_gdal.py) has no recorded result: 18 §4 – §8 are the placeholder line RESULTS-PLACEHOLDER.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#13-m7-engineering-hardening-completion-and-verification-2026-12-05--06-tree-f5f7030--uncommitted-changes",
+      "seal": "9011ca38f2aa1b8a2c62b7fda37ee2f3aee1ffe2ec6c2a8b568f57ffaee8f9ed",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "f5f7030 + uncommitted"
+    },
+    "M7-INSAR-8": {
+      "date": "2026-12-05",
+      "limitations": "Row M7H-IN-SUM: Weespas read an unmeasured building's stored tier 0 as monitored / \"Stable\" (reproduced on 3a43f04); corrected in weespas/services/insar_resolver.py (test_insar_unmeasured_buildings.py, 8 tests). §12 names no evidence path.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#12-m7-integrated-hardening-2026-12-05-tree-3a43f04--uncommitted-changes--current-verification",
+      "seal": "0f738ca4fe72eb6ed2b0ed31a4f6fb367f926e1d2e2cbc0cae6551c29c769dc3",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "3a43f04 + uncommitted"
+    },
+    "M7-INSAR-9": {
+      "date": "2026-12-05",
+      "limitations": "Row M7H-IN-SUM (InSAR building summaries: wsp_id, quality, freshness): InSAR suite; twin/tests/test_insar_m7_quality.py, test_insar_publication.py. The later complete twin run (register §13 M7E-TWIN, 958 / 958) is a suite-level PASS. §12 names no evidence path.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#12-m7-integrated-hardening-2026-12-05-tree-3a43f04--uncommitted-changes--current-verification",
+      "seal": "0db3ed63413ec39e186bda52ba5e953a3b832237b7ff8010de056f26d9b2fb75",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "3a43f04 + uncommitted"
+    },
+    "M7-RD-GENERATIONS": {
+      "date": "2026-12-06",
+      "limitations": "Row M7E-REAL (real HyP3 / Sentinel-1 checks, D-3, phones): deliberately sequenced after engineering (InSAR-Final-main/docs/REAL_DATA_CHECKS.md). 05 §6.6 status note: NOT RUN — DEFERRED BY OWNER.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#13-m7-engineering-hardening-completion-and-verification-2026-12-05--06-tree-f5f7030--uncommitted-changes",
+      "seal": "124fcac2c12b8ea94e5428a1cd1d32a44838e2b3dd54423be09773c76fd73ac7",
+      "source": "historical-record",
+      "status": "NOT RUN",
+      "tree": "f5f7030 + uncommitted"
+    }
+  },
+  "milestone": "M7",
+  "schema": "pe-audit-result/1"
+}

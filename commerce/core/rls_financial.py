@@ -206,7 +206,8 @@ OWNER_DECISION_GUARDS: tuple[tuple[str, str, str, int], ...] = (
     ("owner_decisions", "trg_owner_decisions_guard", "owner_decisions_guard", 1 | 2 | 4),
 )
 
-FINANCIAL_VIEWS: tuple[str, ...] = ("commerce_financial_delegations_in_force", AUTHORITY_VIEW)
+ORDER_STATE_VIEW = "commerce_shop_order_financial_states"
+FINANCIAL_VIEWS: tuple[str, ...] = ("commerce_financial_delegations_in_force", AUTHORITY_VIEW, ORDER_STATE_VIEW)
 FINANCIAL_FUNCTIONS: tuple[str, ...] = ("financial_records_guard", "financial_delegations_guard",
                                         "financial_delegation_revocations_guard", "shop_receipts_guard",
                                         "owner_decisions_guard", "idempotency_keys_financial_guard")
@@ -391,6 +392,24 @@ SELECT l.id AS decision_id, m.key AS action, m.value AS manager_outcome,
                 WHERE k.kid = l.owner_kid AND k.issuer = 'pe-project-owner' AND 'owner_decision' = ANY (k.purposes)
                   AND k.in_force)
 """.replace("@MANAGER_KEYS@", _SQL_MANAGER_KEYS).replace("@PAYMENT_KEYS@", _SQL_PAYMENT_KEYS),
+)
+
+# 2026-12-17: the FINANCIAL STATE WORD of a shop order (none | paid | settled | partially_refunded | refunded |
+# reversed) for exactly the people who can already read that order — its customer and the shop's Owner / members in
+# force (the predicate of shop_orders.pe_party_select, core/rls_operations.py). Until this view the order payload
+# said "none" for ever (a constant), so a paid order looked unpaid and the customer's receipt was never requested.
+# Only the one word leaves the view: no amount, actor, record or receipt. A Staff member without a delegation cannot
+# read financial_records (and still cannot); it learns "paid" for an order it serves, nothing more.
+from PE.commerce.core.rls_operations import OPERATED_SHOPS as _OPERATED_SHOPS  # noqa: E402
+
+ORDER_STATE_DDL: tuple[str, ...] = (
+    r"""
+CREATE OR REPLACE VIEW commerce_shop_order_financial_states WITH (security_barrier = true) AS
+SELECT o.id AS shop_order_id,
+       coalesce((SELECT r.state_after FROM financial_records r
+                  WHERE r.shop_order_id = o.id ORDER BY r.seq DESC LIMIT 1), 'none') AS financial_state
+  FROM shop_orders o
+ WHERE o.buyer_uuid = (SELECT commerce_principal()) OR o.shop_id IN """ + _OPERATED_SHOPS,
 )
 
 FINANCIAL_GUARD_DDL: tuple[str, ...] = IDEMPOTENCY_GUARD_DDL + OWNER_DECISION_DDL + (
@@ -682,6 +701,8 @@ END $fn$
     + _append_only_trigger("owner_decisions") + _row_trigger("owner_decisions", "owner_decisions_guard")
     + "\nEND $$",
 )
+FINANCIAL_GUARD_DDL = FINANCIAL_GUARD_DDL + ORDER_STATE_DDL
+
 
 
 def findings(conn) -> list[str]:

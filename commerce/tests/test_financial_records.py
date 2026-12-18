@@ -338,3 +338,30 @@ def test_a_shop_order_sale_does_not_inherit_the_unapproved_legacy_commission(cli
     assert (legacy.gross_cents, legacy.commission_cents, legacy.net_to_seller_cents) == (
         10000, legacy_commission, 10000 - legacy_commission)
     db_session.rollback()
+
+
+# ----------------------------- the order shows its financial state (2026-12-17) -----------------------------
+
+def test_a_paid_order_says_so_to_its_customer_and_to_the_shops_people(client, w, db_session):
+    """The order payload used to say financial_state "none" for ever (a constant), so a paid order looked unpaid and
+    the customer's receipt was never requested. It is now the state word of the order's WP-C10 chain — the word
+    only: no amount, actor or record leaves through the order."""
+    order, other = place(client, w), place(client, w, customer=w["customer2"])
+
+    def state(who, route):
+        return ok(client.get(route, headers=auth(who)))["financial_state"]
+
+    mine = f"{API}/me/shop-orders/{order['id']}"
+    shop = f"{API}/shops/{w['a']}/shop-orders/{order['id']}"
+    assert state(w["customer"], mine) == "none" and state(w["manager_a"], shop) == "none"
+    with authority():
+        pay(client, w["manager_a"], w["a"], order["id"], order["total_cents"])
+        assert state(w["customer"], mine) == "settled"
+        for member in (w["owner"], w["manager_a"]):
+            assert state(member, shop) == "settled", member
+        correct(client, w["manager_a"], w["a"], order["id"], "refunds", {"amount_cents": 100, "reason": "synthetic"})
+        assert state(w["customer"], mine) == "partially_refunded"
+    # another order is untouched, and the word is all the order carries
+    assert state(w["customer2"], f"{API}/me/shop-orders/{other['id']}") == "none"
+    body = ok(client.get(mine, headers=auth(w["customer"])))
+    assert not {"commission_cents", "net_to_shop_cents", "actor_user_uuid", "records", "row_hash"} & set(body)

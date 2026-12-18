@@ -29,14 +29,16 @@ import OffersPanel from '../components/trade/seller/ops/OffersPanel';
 import InventoryPanel from '../components/trade/seller/ops/InventoryPanel';
 import TransfersPanel from '../components/trade/seller/ops/TransfersPanel';
 import ShopOrdersPanel from '../components/trade/seller/ops/ShopOrdersPanel';
+import ShopMoneyPanel from '../components/trade/seller/finance/ShopMoneyPanel';
 import { OpsRefusal, ProvisionalNotice } from '../components/trade/ops/OpsRefusal';
 import { SHOP_OPS_TABS, shopBasketPath, shopOpsPath, suppliersPath, type ShopOpsTab } from '../components/trade/ops/opsPaths';
 import { permits } from '../components/trade/ops/opsText';
 import '../components/trade/ops/ops.css';
 import RadarLoader from '../components/ui/RadarLoader';
+import { shopFloorPath } from '../components/shopfloor/paths';
 
 const TAB_LABELS: Record<ShopOpsTab, string> = {
-  branch: 'Branch', hours: 'Hours', catalogue: 'Catalogue', offers: 'Offers', stock: 'Stock', transfers: 'Transfers', orders: 'Orders',
+  branch: 'Branch', hours: 'Hours', catalogue: 'Catalogue', offers: 'Offers', stock: 'Stock', transfers: 'Transfers', orders: 'Orders', money: 'Money',
 };
 
 interface TabProps {
@@ -83,6 +85,7 @@ const ShopOperations: React.FC<{ session: CommerceSession; shopId: string; tab: 
       <nav className="team-nav" aria-label="Related pages">
         <Link to={shopBasketPath(shopId)} className="seller-btn seller-btn--tertiary team__btn" data-testid="shop-ops-public">What customers see</Link>
         <Link to={shopTeamPath(shopId)} className="seller-btn seller-btn--tertiary team__btn">Permissions and approvals</Link>
+        <Link to={shopFloorPath(shopId)} className="seller-btn seller-btn--tertiary team__btn" data-testid="shop-ops-floor">Shop floor</Link>
         {businessWide && <Link to={suppliersPath(permitted.business_id)} className="seller-btn seller-btn--tertiary team__btn" data-testid="shop-ops-suppliers">Suppliers</Link>}
       </nav>
       <ProvisionalNotice mine={permitted} />
@@ -104,6 +107,7 @@ const ShopOperations: React.FC<{ session: CommerceSession; shopId: string; tab: 
         {tab === 'stock' && <StockTab {...props} businessWide={businessWide} />}
         {tab === 'transfers' && <TransfersPanel {...props} shops={shops} />}
         {tab === 'orders' && <ShopOrdersPanel {...props} />}
+        {tab === 'money' && <ShopMoneyPanel {...props} />}
       </div>
     </>
   );

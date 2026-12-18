@@ -1,0 +1,63 @@
+# M16 — definition. Not started: criteria are the specification's own, every check is `unspecified` until the
+# milestone starts (classes and gates are then confirmed against the specification). Status: STATUS.md.
+id = "M16"
+title = "Complete UX, Production Hardening and County-Wide Release"
+objective = "Containerised deployment, gateway wiring (incl. commerce), HA, SLO monitoring, security review, removal of dev seed credentials."
+planning = "defined"
+depends_on = ["M11", "M14", "M15"]
+mentions = ["M16", "Milestone 16"]
+design_docs = [
+  "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md",
+  "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+]
+implementation_records = []
+
+
+[[sources]]
+doc = "docs/product/roadmap-m13-m23.md"
+anchor = "m16"
+note = "M16 in the integrated roadmap M13 – M23 (scope unchanged)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M16 row"
+
+[[work_packages]]
+id = "Core"
+title = "UX, production hardening and release"
+
+[[criteria]]
+id = "M16-REQ-1"
+statement = "05 P-01 – P-13 all measured and passing."
+source = "07 §2 M16 row; 05"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "P-07 / P-08 and the other reference-environment targets are NOT RUN without the reference hardware; thresholds are unchanged and no development-machine measurement is presented as acceptance."
+[criteria.check]
+type = "evidence"
+threshold = "every P-01 … P-13 threshold of 05, measured on the reference environment"
+
+[[criteria]]
+id = "M16-REQ-2"
+statement = "Disaster-recovery drill performed."
+source = "07 §2 M16 row"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (07 §2 M16 row); the check is not designed yet — wire it when the milestone starts"
+
+[[criteria]]
+id = "M16-REQ-3"
+statement = "Penetration test performed."
+source = "07 §2 M16 row"
+work_package = "Core"
+class = "external"
+gate = "release_gate"
+safe_default = "No production release; no claim of an independent security test is made."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (the scope and pass rule of the penetration test are not specified)"

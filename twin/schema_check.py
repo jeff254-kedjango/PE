@@ -65,6 +65,9 @@ TABLES_BY_VERSION = {
     # 27 (M10 reconciliation, 2026-12-15): the verified Project-Owner decisions, the restricted disclosure policies, the
     # dam-internal component links and every source observation of an infrastructure asset.
     27: ("twin_owner_decision", "infrastructure_disclosure_policy", "infrastructure_component", "infrastructure_observation"),
+    # 28 (M12 building condition, 2026-12-17): the controlled vocabulary of condition attributes, the expiring ownership
+    # links, the owner submissions with their evidence references, and the register of IFC submissions / BIM products.
+    28: P.TWIN_CONDITION_TABLES,
 }
 # The spatial indexes queries depend on: (version, index, table, access method).
 SPATIAL_INDEXES = (
@@ -153,6 +156,8 @@ def findings(conn: Connection, model: P.RoleModel = P.TWIN, *, expected_version:
         out += infrastructure_row_security_findings(conn, model)
     if want >= P.TWIN_INFRASTRUCTURE_RECONCILIATION_VERSION:
         out += infrastructure_reconciliation_findings(conn, model)
+    if want >= P.TWIN_CONDITION_VERSION:
+        out += condition_findings(conn, model)
     # A transformation round trip proves the PROJ grids and pipelines the schema relies on work.
     try:
         err = _scalar(conn, """SELECT ST_Distance(p, ST_Transform(ST_Transform(p, 32737), 4326))
@@ -198,6 +203,10 @@ def row_security_findings(conn: Connection, model: P.RoleModel = P.TWIN, *, vers
             want_all = want | {infra}
         else:
             want_all = want
+        # 0028 (M12): ONE additional policy on attribute_assertion — RESTRICTIVE as well (condition_findings checks it)
+        cond = P.TWIN_CONDITION_RESTRICTIVE_POLICIES.get(t)
+        if cond and (version is None or version >= P.TWIN_CONDITION_VERSION):
+            want_all = want_all | {cond}
         for extra in sorted(set(have) - want_all):
             out.append(f"unexpected row-security policy {extra} on {t}")
         for missing in sorted(want - set(have)):
@@ -399,6 +408,40 @@ def infrastructure_reconciliation_findings(conn: Connection, model: P.RoleModel 
     src = _scalar(conn, "SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure(:f)", f=f"{s}.twin_owner_decision_verify()")
     if not src or "pe_auth.claims('pe-db:twin')" not in src or "pe-project-owner" not in src:
         out.append("twin_owner_decision_verify() does not verify the Project Owner's assertion (pe_auth.claims)")
+    return out
+
+
+def condition_findings(conn: Connection, model: P.RoleModel = P.TWIN) -> list[str]:
+    """Migration 0028 (M12 building condition; 06 §2–§3: owner-controlled C2 / C3 records). A twin database where an
+    assertion with non-public provenance is readable by the API's credentials (the RESTRICTIVE policy on
+    attribute_assertion is missing, permissive, or does not read the provenance access class), where the audited owner
+    path is missing or not a pinned SECURITY DEFINER function of the owner, or where the vocabulary is empty, is not
+    ready. Catalogs and the reference table only."""
+    out: list[str] = []
+    s, owner = model.schema, model.owner
+    for table, name in P.TWIN_CONDITION_RESTRICTIVE_POLICIES.items():
+        row = conn.execute(text("""
+            SELECT p.polcmd::text, p.polpermissive, coalesce(pg_get_expr(p.polqual, p.polrelid), '')
+              FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = :s AND c.relname = :t AND p.polname = :p"""), {"s": s, "t": table, "p": name}).first()
+        if row is None:
+            out.append(f"row-security policy {name} on {table} is missing (owner-controlled condition assertions would be readable)")
+            continue
+        cmd, permissive, qual = row
+        if permissive or cmd != "r":
+            out.append(f"row-security policy {name} on {table} is not a RESTRICTIVE SELECT policy")
+        if "access_class" not in qual or "provenance" not in qual or "twin_restricted_record_reader()" not in qual:
+            out.append(f"row-security policy {name} on {table} does not bind a row to the access class of its provenance")
+    for signature in P.TWIN_CONDITION_DEFINER_FUNCTIONS:
+        fn = conn.execute(text("""SELECT p.prosecdef, pg_get_userbyid(p.proowner),
+                                         coalesce(array_to_string(p.proconfig, ',') LIKE '%search_path=%', false)
+                                    FROM pg_proc p WHERE p.oid = to_regprocedure(:f)"""), {"f": f"{s}.{signature}"}).first()
+        if fn is None:
+            out.append(f"the audited owner function {signature} is missing")
+        elif tuple(fn) != (True, owner, True):
+            out.append(f"{signature.split('(')[0]} is not a SECURITY DEFINER function of {owner} with a pinned search_path")
+    if not conn.execute(text("SELECT to_regprocedure(:f)"), {"f": f"{s}.twin_professional_verification_available()"}).scalar():
+        out.append("twin_professional_verification_available() is missing: a condition assertion could be recorded as professionally verified")
     return out
 
 

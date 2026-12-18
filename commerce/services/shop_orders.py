@@ -43,7 +43,7 @@ from PE.commerce.services import baskets, branches, inventory, operations
 from PE.commerce.services.operations import OperationError
 
 ROLE_CUSTOMER, ROLE_SHOP = "customer", "shop"
-FINANCIAL_STATE_NONE = "none"          # M9: a shop order is not money (WP-C10 owns payment and financial records)
+FINANCIAL_STATE_NONE = "none"          # no financial record yet (WP-C10 owns payment and financial records)
 
 
 def transitions_from(status: str, method: str) -> tuple[str, ...]:
@@ -65,6 +65,23 @@ def transitions_from(status: str, method: str) -> tuple[str, ...]:
 
 def _events(db: Session, order_id: str) -> list[ShopOrderEvent]:
     return db.query(ShopOrderEvent).filter(ShopOrderEvent.order_id == order_id).order_by(ShopOrderEvent.seq).all()
+
+
+def financial_state_of(db: Session, shop_order_id: str) -> str:
+    """The financial state WORD of a shop order as its last financial record left it (``none``: no record) — WP-C10
+    stays the source of truth; nothing here writes or copies a financial record. PostgreSQL: through the
+    owner-owned view ``commerce_shop_order_financial_states`` (core/rls_financial.py), which answers only for the
+    order's customer and the shop's people — so a member who may not read financial records still sees "paid".
+    SQLite (tests / development): the last record's state."""
+    from sqlalchemy import text
+    if db.get_bind().dialect.name == "postgresql":
+        state = db.execute(text("SELECT financial_state FROM commerce_shop_order_financial_states "
+                                "WHERE shop_order_id = :o"), {"o": str(shop_order_id)}).scalar()
+        return state or FINANCIAL_STATE_NONE
+    from PE.commerce.models.finance import FinancialRecord
+    state = db.query(FinancialRecord.state_after).filter(FinancialRecord.shop_order_id == str(shop_order_id)).order_by(
+        FinancialRecord.seq.desc()).limit(1).scalar()
+    return state or FINANCIAL_STATE_NONE
 
 
 def order_out(db: Session, order: ShopOrder, *, viewer: str, authority=None, full: bool = True) -> dict:
@@ -113,7 +130,7 @@ def order_out(db: Session, order: ShopOrder, *, viewer: str, authority=None, ful
             "subtotal_cents": int(order.subtotal_cents), "discount_cents": int(order.discount_cents),
             "total_cents": int(order.total_cents), "line_count": int(order.line_count),
             "customer_note": order.customer_note, "lines": lines, "allowed_transitions": allowed,
-            "cancellation": cancellation, "history": history, "financial_state": FINANCIAL_STATE_NONE,
+            "cancellation": cancellation, "history": history, "financial_state": financial_state_of(db, order.id),
             "created_at": order.created_at, "updated_at": order.updated_at,
             "buyer_uuid": order.buyer_uuid if member else None, "buyer_name": order.buyer_name if member else None}
 

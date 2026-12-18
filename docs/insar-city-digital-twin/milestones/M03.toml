@@ -1,0 +1,492 @@
+# M3 — definition. Criteria are those of 07 §2 (M3 row), the M3 acceptance record 09 (§F.1: the eleven technical
+# gates of the final remediation of 2026-11-24, on the acquired real inventory; §9 / §F.5: the software tests), the
+# quality framework §5.2 – §5.3 (targets and their authority) and the rainfall rows RAIN-01 … RAIN-12 of the
+# engineering acceptance register §5 (ADR-0013). Status is never written here: see STATUS.md / results/M03.json.
+id = "M3"
+title = "Environmental and Geographic Base Layers"
+objective = "DEM (DSM labelled), hydrology over the full upstream extent, land cover, soils, rainfall (TAMSAT 3.1 and NASA GPM IMERG V07B as separate layers, ADR-0013; CHIRPS kept as the M3 record) and slope derivatives for the three counties, quality-assured and integrated into the twin spatial core."
+planning = "active"
+depends_on = ["M2"]
+mentions = ["M3", "Milestone 3"]
+design_docs = [
+  "docs/insar-city-digital-twin/geospatial-data-quality-framework.md",
+  "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+  "docs/insar-city-digital-twin/decisions/ADR-0013-rainfall-providers-tamsat-imerg.md",
+  "dev/m3qa/README.md",
+  "dev/rainfall/README.md",
+]
+# The engineering acceptance register (RAIN rows) and dev/rainfall/README.md are records of M3 too; they are listed
+# under [[sources]] / design_docs, not here, because they carry no pointer line to milestones/STATUS.md (sync rule).
+implementation_records = [
+  "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md",
+]
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M3 row: outputs; verification requirements (05 §6.5; processing extent ⊇ upstream catchments; nodata reported per county)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md"
+anchor = "f-final-remediation-and-integration-2026-11-24--current-status"
+note = "§F: the current M3 decision, the gate table (§F.1), database (§F.3), tests (§F.5), outstanding (§F.6)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/geospatial-data-quality-framework.md"
+anchor = "52-m3-criteria-and-results-2026-11-24"
+note = "Requirement ids, targets and the authority of each target (provider-defined / owner-approved / Weespas-defined provisional)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/05-performance-and-quality-specification.md"
+anchor = "65-rasters-m3"
+note = "§6.5 raster thresholds (PROVISIONAL)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/engineering-acceptance-register.md"
+anchor = "5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013"
+note = "RAIN-01 … RAIN-12"
+
+[[work_packages]]
+id = "QA"
+title = "M3 quality assurance of the acquired inventory (dev/m3qa) and the technical gates"
+
+[[work_packages]]
+id = "Integration"
+title = "Integration into the twin spatial core (twin/ingest_m3.py, migrations 0003 – 0005)"
+
+[[work_packages]]
+id = "Rainfall"
+title = "Rainfall providers TAMSAT 3.1 and NASA GPM IMERG V07B (ADR-0013)"
+
+[[criteria]]
+id = "M3-QA-1"
+statement = "The M3 QA tool's offline unit suite passes on synthetic fixtures: inventory / provenance / licensing; SoilGrids native grid and provider mask; CHIRPS re-crop; extents and hydrology; slope; end-to-end decision and determinism; a missing source is BLOCKED, never a pass."
+source = "09 §F.5 (m3qa_offline_unittest), §9 (Synthetic, offline)"
+work_package = "QA"
+class = "engineering"
+gate = "blocking"
+paths = ["dev/m3qa/*.py", "dev/m3qa/owner-decisions.json", "dev/m3qa/tests/*.py"]
+[criteria.check]
+type = "command"
+argv = ["env", "PYTHONPATH=dev", "/usr/bin/python3", "-X", "faulthandler", "-m", "unittest", "discover", "-v", "-s", "dev/m3qa/tests", "-t", "dev"]
+cwd = ""
+threshold = "exit 0: all tests pass, 0 failed, 0 errors (09 §F.5 recorded 58 tests, 0 skipped at the final remediation)"
+
+[[criteria]]
+id = "M3-ING-1"
+statement = "Twin ingestion of an M3 bundle: only the records the bundle's gates allow are accepted; an unapproved limitation or a failed gate blocks the layer and everything that depends on it; re-ingestion is a no-op and a new bundle keeps history; ingestion is atomic; tampered or foreign bundles and an unready database are refused; records are append-only and the API role cannot ingest; spatial relationships use GiST."
+source = "09 §9 (twin/tests/test_ingest_m3.py), §F.3, §F.5"
+work_package = "Integration"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/ingest_m3.py", "twin/migrations/0003_environmental_foundation.sql", "twin/migrations/0004_m3_remediation.sql", "twin/migrations/0005_m3_integration.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_ingest_m3.py"]
+threshold = "all pass, 0 skipped (synthetic bundle on disposable clusters)"
+
+[[criteria]]
+id = "M3-ACC-1"
+statement = "Every mandatory technical gate of the M3 validation on the acquired inventory is PASS, or PASS WITH LIMITATIONS backed by a recorded owner decision."
+source = "09 §F.1 (decision)"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "A layer enters the twin only with the status its gate allows; a missing measurement is never PASS (framework §4); M3 layers are for internal engineering use and regional context only (framework §5.3, §5.4)."
+[criteria.check]
+type = "evidence"
+threshold = "all eleven gates PASS or PASS WITH LIMITATIONS with a recorded owner decision (09 §F.1)"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Original wording: 'technical ACCEPTED WITH LIMITATIONS — external distribution NOT CLEARED (legal review pending)'. Check totals of the record: PASS 236, PASS_WITH_LIMITATIONS 7, FAIL 3, INFORMATIONAL 15 (the FAIL / historical.* checks of the superseded WCS SoilGrids 'gate nothing'). The record names no commit of the final code (its baseline is 38915db)."
+
+[[criteria]]
+id = "M3-GATE-inventory_and_integrity"
+statement = "Inventory and integrity: every registered dataset's manifest items, records and files agree; SHA-256 of every file."
+source = "09 §F.1 gate 'inventory_and_integrity'; framework §5.2 `inventory.*`"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "A file whose hash differs from its manifest record is not validated or ingested; the acquired inventory is read-only."
+[criteria.check]
+type = "evidence"
+threshold = "0 missing / mismatched (provider + manifest integrity; framework §5.2)"
+[criteria.historical]
+status = "PASS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Basis: all checks PASS."
+
+[[criteria]]
+id = "M3-GATE-phases_ran"
+statement = "Every phase of the validation ran."
+source = "09 §F.1 gate 'phases_ran'"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "A phase that did not run is BLOCKED / NOT_VERIFIED, never a pass (09 §9: missing source → BLOCKED)."
+[criteria.check]
+type = "evidence"
+threshold = "all checks of the gate PASS (09 §F.1); the specification gives no number"
+[criteria.historical]
+status = "PASS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Basis: all checks PASS."
+
+[[criteria]]
+id = "M3-GATE-boundaries"
+statement = "County boundaries (geoBoundaries operational baseline, OCHA COD-AB cross-check): validity, crosswalk, containment and sibling gaps / overlaps; discrepancy between the sources reported."
+source = "09 §F.1 gate 'boundaries'; 09 §5.1; 05 §6.4"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "geoBoundaries remains the operational baseline, not a legal boundary; both code systems are kept side by side; the boundary-authority decision is unresolved (ADR-0012 OPEN)."
+[criteria.check]
+type = "evidence"
+threshold = "containment ≥ 99.5 % area; gaps / overlaps ≤ 0.1 % of parent area; inter-source discrepancy reported, no threshold (05 §6.4 — PROVISIONAL)"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Basis: boundary_authority_adr0012; internal_engineering_use_authorized."
+
+[[criteria]]
+id = "M3-GATE-processing_extents"
+statement = "Processing extents: the 2,000 m buffer measured as ground distance at every sample; the extent contains the upstream catchments."
+source = "09 §F.1 gate 'processing_extents', §F.2; framework §5.2 `extents.buffer.<county>`; 07 §2 M3 row ('processing extent ⊇ upstream catchments')"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "The corrected extents are versioned artefacts beside the originals; a failed extents gate blocks every layer that depends on it at ingestion."
+[criteria.check]
+type = "evidence"
+threshold = "|d − 2000 m| ≤ 1.0 m at every sample (owner-approved, framework §5.2); processing extent ⊇ upstream catchments (07 §2)"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Basis: own checks all PASS (max |error| 0.057 / 0.055 / 0.111 m); limitations inherited from boundaries, hydrobasins."
+
+[[criteria]]
+id = "M3-GATE-dem_glo30"
+statement = "Copernicus GLO-30 DEM (a DSM, labelled as a surface model): declared vs actual resolution, CRS / grid alignment, NoData inside the processing extent reported per county; vertical accuracy reported where benchmarks are obtainable."
+source = "09 §F.1 gate 'dem_glo30', §F.2; 05 §6.5; framework §5.2 `rasters.copernicus_dem_glo30_public.vertical_accuracy`"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "The DEM is labelled a DSM and slope is surface-model slope; local vertical accuracy is stated as not independently verified (provider specification only: < 4 m LE90)."
+[criteria.check]
+type = "evidence"
+threshold = "resolution exact; NoData ≤ 1 % inside the processing extent; 0 misaligned tiles; vertical accuracy reported vs GNSS / survey benchmarks where obtainable — none in hand, R-03 (05 §6.5 — PROVISIONAL)"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Basis: dem_vertical_accuracy_not_obtainable (owner-approved limitation); internal_engineering_use_authorized. Vertical accuracy was not measured — no benchmarks."
+
+[[criteria]]
+id = "M3-GATE-slope_derivatives"
+statement = "Slope derivatives of the DSM for the three counties: grid, encoding, values, coverage, edges, surface label, catalogue and provenance."
+source = "09 §F.1 gate 'slope_derivatives', §F.2; framework §5.2 `slope.*`"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Slope is labelled as surface-model (DSM) slope; it inherits the DEM, boundary and extent limitations."
+[criteria.check]
+type = "evidence"
+threshold = "EPSG:32737, 30 m; 0 NoData in extent (framework §5.2)"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Basis: own checks all PASS; limitations inherited from boundaries, dem_glo30, hydrobasins."
+
+[[criteria]]
+id = "M3-GATE-worldcover_2021"
+statement = "ESA WorldCover 2021 land cover: declared vs actual resolution, grid alignment, NoData inside the processing extent reported per county."
+source = "09 §F.1 gate 'worldcover_2021'; 05 §6.5"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Internal engineering use only; NoData is reported per county, never hidden."
+[criteria.check]
+type = "evidence"
+threshold = "resolution exact; NoData ≤ 5 % inside the processing extent; 0 misaligned tiles (05 §6.5 — PROVISIONAL)"
+[criteria.historical]
+status = "PASS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Basis: all checks PASS."
+
+[[criteria]]
+id = "M3-GATE-soilgrids_2"
+statement = "SoilGrids 2.0 on its native grid: every output cell-for-cell identical to the provider's source grid; NoData is provider masking only; texture closure; mean vs uncertainty; physical bounds."
+source = "09 §F.1 gate 'soilgrids_2', §F.2; framework §5.2 `rasters.soilgrids_2_native.nodata`, `.texture_closure`"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "The provider mask is the reference (owner-approved policy); zero is never treated as NoData; the superseded WCS-resampled outputs are history only."
+[criteria.check]
+type = "evidence"
+threshold = "0 target NoData where the provider holds a value (owner-approved policy, no threshold); |clay + sand + silt − 1000| ≤ 1 g/kg (provider-defined) — framework §5.2"
+[criteria.historical]
+status = "PASS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Basis: all checks PASS (252 / 252 outputs identical to the provider grid; provider masking 1.71 – 3.93 %)."
+
+[[criteria]]
+id = "M3-GATE-chirps_v3"
+statement = "CHIRPS v3.0 monthly (the M3 rainfall record): every month covers the corrected extents; periods continuous; the re-cut crops are bit-identical to the originals where they overlap."
+source = "09 §F.1 gate 'chirps_v3', §F.2; framework §5.2 `rasters.chirps_v3_monthly_m3_extent.coverage`"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "CHIRPS is kept only as the record of the accepted M3 generation (ADR-0013); no value is interpolated or synthesised."
+[criteria.check]
+type = "evidence"
+threshold = "100 % coverage of each extent within the 99.999 % numerical tolerance (approved full coverage; the tolerance is Weespas-defined, provisional — framework §5.2)"
+[criteria.historical]
+status = "PASS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Basis: all checks PASS (550 months, 1981.01 – 2026.10 continuous; 100 % in all 9 zones)."
+
+[[criteria]]
+id = "M3-GATE-hydrobasins"
+statement = "HydroBASINS L12 catchments: selection and closure over the full upstream extent."
+source = "09 §F.1 gate 'hydrobasins'; 07 §2 M3 row (hydrology over full upstream extent)"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Internal integration only (HydroSHEDS clauses 2.1.1 / 2.1.2: no stand-alone redistribution — 09 §F.6)."
+[criteria.check]
+type = "evidence"
+threshold = "all checks of the gate PASS (09 §F.1); the specification gives no number beyond 'processing extent ⊇ upstream catchments' (07 §2)"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Basis: internal_engineering_use_authorized."
+
+[[criteria]]
+id = "M3-GATE-hydrorivers"
+statement = "HydroRIVERS reaches attributed to the catchments; a catchment without an attributed reach is explained by the provider rule or is a listed, owner-approved limitation."
+source = "09 §F.1 gate 'hydrorivers', §F.2; framework §5.2 `hydrology.hydrorivers.omissions.nakuru`"
+work_package = "QA"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No attribution is changed and no geometry invented; an absent attributed reach is never presented as the absence of a watercourse (09 §F.2)."
+[criteria.check]
+type = "evidence"
+threshold = "every omission explained by the provider rule (UP_AREA < 10 km²) or an owner-approved listed limitation (framework §5.2)"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Basis: hydrorivers_unattributed_catchments (4 Nakuru catchments listed); internal_engineering_use_authorized."
+
+[[criteria]]
+id = "M3-OD-DISTRIBUTION"
+statement = "External distribution clearance of the M3 source data and derivatives: the owner-handled legal review (ADR-0008) for every source."
+source = "09 §F.1 (Distribution), §F.6; framework §5.3; 07 header"
+work_package = "QA"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "ADR-0008"
+safe_default = "Technical acceptance never implies distribution clearance: `data_source.distribution_clearance` and `legal_review` stay pending for every source and derivative; internal engineering use only; the ingest bundle and candidate extents are not committed."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (legal review per source: Copernicus licence identification, HydroSHEDS terms, geoBoundaries licence — 09 §F.6)"
+[criteria.historical]
+status = "NEEDS OWNER DECISION"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Original wording: 'external distribution NOT CLEARED (legal review pending)' — 'the owner-handled legal review (ADR-0008) is PENDING for every source'."
+
+[[criteria]]
+id = "RAIN-01"
+statement = "Unit suite of both rainfall providers on synthetic provider-structured files: HTTPS policy, Earthdata Login flow, resume, size limit, checksum, reader, crop, validation, bundle, reproducibility."
+source = "engineering-acceptance-register §5 RAIN-01"
+work_package = "Rainfall"
+class = "engineering"
+gate = "blocking"
+limitations = "The opt-in real-file reader test (test_real_tamsat_file, RAIN-04) is skipped unless PE_RAINFALL_REAL_TAMSAT names an acquired file: this check exercises synthetic fixtures only."
+paths = ["dev/rainfall/*.py", "dev/rainfall/tests/*.py"]
+[criteria.check]
+type = "command"
+argv = ["env", "PYTHONPATH=dev", "/usr/bin/python3", "-X", "faulthandler", "-m", "unittest", "discover", "-v", "-s", "dev/rainfall/tests", "-t", "dev"]
+cwd = ""
+threshold = "all pass; the only skip is the opt-in real-file test (register §5 RAIN-01)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013"
+tree = "82017e2"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/suites/backend-twin.log"
+note = "45 tests: 44 passed, 1 skipped (test_real_tamsat_file, run separately in RAIN-04), 0 failed. Evidence as the register words it: 'twin suite log, step rainfall-unittest'."
+
+[[criteria]]
+id = "M3-RAIN-ING-1"
+statement = "TAMSAT and IMERG are separate layers with their own source, unit and resolution; nothing merges or substitutes them; a rainfall bundle is validated, then registered in the twin, and a repeat registers nothing."
+source = "engineering-acceptance-register §5 (closing paragraph; RAIN-09 mechanism); ADR-0013"
+work_package = "Rainfall"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/ingest_rainfall.py", "twin/migrations/0011_rainfall_providers.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_ingest_rainfall.py"]
+threshold = "all pass, 0 skipped (synthetic bundles on disposable clusters)"
+
+[[criteria]]
+id = "RAIN-03"
+statement = "TAMSAT real acquisition: every file at exactly its published size, within the limit, SHA-256 recorded."
+source = "engineering-acceptance-register §5 RAIN-03"
+work_package = "Rainfall"
+class = "real_data"
+gate = "release_gate"
+safe_default = "A file that is not at its published size or exceeds the limit is not accepted; acquired data stays outside the repository, for internal engineering use."
+[criteria.check]
+type = "evidence"
+threshold = "12 / 12 files for 2020; 0 failures (register §5 RAIN-03)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013"
+tree = "82017e2"
+evidence = "~/.local/share/pe-rainfall-a41c504f/acquire-tamsat-2020.log"
+note = "Two independent acquisitions, each 12 / 12, 58 198 346 bytes, SHA-256-identical. Kind R (real acquired provider data)."
+
+[[criteria]]
+id = "RAIN-05"
+statement = "Validation of the real TAMSAT crops: months complete, source and crop integrity, one grid, values finite and in range, NoData within limit, unit mm."
+source = "engineering-acceptance-register §5 RAIN-05"
+work_package = "Rainfall"
+class = "real_data"
+gate = "release_gate"
+safe_default = "A bundle is produced only from a validation that passed; the plausibility ceiling and NoData limit it uses are proposals (RAIN-06, RAIN-07)."
+[criteria.check]
+type = "evidence"
+threshold = "7 / 7 checks PASS, 12 / 12 months (register §5 RAIN-05)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013"
+tree = "82017e2"
+evidence = "~/.local/share/pe-rainfall-traj-a41c504f/reports/tamsat_v3_1_monthly/validation-2020-01_2020-12.json"
+note = "The register's evidence cell names the continuation root's report with an elided path ('~/.local/share/pe-rainfall-continuation-92c4be6/reports/…/validation-2020-01_2020-12.json') 'and A's and B's reports'; the path given here is trajectory A's report as spelled out in register §1.1. Kind R."
+
+[[criteria]]
+id = "RAIN-06"
+statement = "Plausible rainfall values: every valid value within the monthly plausibility ceiling."
+source = "engineering-acceptance-register §5 RAIN-06; §7 'Thresholds: proposed versus owner-approved'"
+work_package = "Rainfall"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "The ceiling is an engineering proposal held as a constant of dev/rainfall/providers.py; values are reported as measured (0.0 – 792.3 mm for TAMSAT 2020) and nothing is described as accepted against it."
+[criteria.check]
+type = "evidence"
+threshold = "every valid value in [0, 3000] mm per month for TAMSAT; IMERG 10 mm/hr — PROPOSED, not Owner-approved (register §7): NEEDS OWNER DECISION"
+[criteria.historical]
+status = "NEEDS OWNER DECISION"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013"
+tree = "82017e2"
+evidence = "~/.local/share/pe-rainfall-traj-a41c504f/reports/tamsat_v3_1_monthly/validation-2020-01_2020-12.json"
+note = "Original wording: 'MEASURED — TARGET AWAITING OWNER APPROVAL (passes the proposal)'; measured 0.0 – 792.3 mm. Evidence cell of the register: 'same' as RAIN-05."
+
+[[criteria]]
+id = "RAIN-07"
+statement = "NoData inside the corrected M3 extents, per month, for each rainfall provider."
+source = "engineering-acceptance-register §5 RAIN-07; §7 'Thresholds: proposed versus owner-approved'; 07 §2 M3 row ('nodata reported per county')"
+work_package = "Rainfall"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "The limits are engineering proposals held in dev/rainfall/pipeline.py; NoData is reported per month, never hidden; IMERG is not measured (RAIN-12)."
+[criteria.check]
+type = "evidence"
+threshold = "TAMSAT ≤ 2 % per month, IMERG 0 % — PROPOSED, not Owner-approved (register §7): NEEDS OWNER DECISION"
+[criteria.historical]
+status = "NEEDS OWNER DECISION"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013"
+tree = "82017e2"
+evidence = "~/.local/share/pe-rainfall-traj-a41c504f/reports/tamsat_v3_1_monthly/validation-2020-01_2020-12.json"
+note = "Original wording: 'MEASURED — TARGET AWAITING OWNER APPROVAL (TAMSAT passes the proposal); IMERG BLOCKED'; TAMSAT worst 0.0652 % (2020-12). Evidence cell of the register: 'same' as RAIN-05."
+
+[[criteria]]
+id = "RAIN-08"
+statement = "Reproducibility of processed rainfall outputs: the same provider files give byte-identical crops and the same bundle."
+source = "engineering-acceptance-register §5 RAIN-08"
+work_package = "Rainfall"
+class = "real_data"
+gate = "release_gate"
+safe_default = "A bundle carries no clock value (tool ≥ 1.1.0); the bundle of record is named in the register (§1.1)."
+[criteria.check]
+type = "evidence"
+threshold = "12 / 12 crops byte-identical across independent data roots; same content → same bundle (register §5 RAIN-08)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013"
+tree = "82017e2"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/rainfall/real-tamsat-2020-reprocess-1.2.0.json"
+note = "12 / 12 crops byte-identical across four roots and three tool versions. Kind R."
+
+[[criteria]]
+id = "RAIN-09"
+statement = "Twin ingestion of a real rainfall bundle: ingested as `twin_worker`; the verification counts are 0 as `twin_api`; a repeat registers nothing."
+source = "engineering-acceptance-register §5 RAIN-09"
+work_package = "Rainfall"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No operational twin database holds rainfall: the real bundle was ingested into a disposable database only."
+[criteria.check]
+type = "evidence"
+threshold = "5 / 5 verification counts 0; repeat: already ingested (register §5 RAIN-09)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013"
+tree = "82017e2"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/rainfall/twin-ingest-real-tamsat-2020-tool-1.2.0.json"
+note = "Kind T (disposable database, schema 12): 'no operational twin database exists; nothing was ingested into one'."
+
+[[criteria]]
+id = "RAIN-12"
+statement = "IMERG V07B real acquisition, read, validation and ingestion (as RAIN-03 … RAIN-09 for IMERG)."
+source = "engineering-acceptance-register §5 RAIN-12; §8; ADR-0013"
+work_package = "Rainfall"
+class = "external"
+gate = "release_gate"
+safe_default = "No real IMERG granule is downloaded or read; everything known about IMERG handling is from synthetic fixtures against a local server; the acquisition stops with exit status 3 and sends nothing to the login host."
+default_status = "BLOCKED"
+[criteria.check]
+type = "evidence"
+threshold = "as RAIN-03 … RAIN-09 for IMERG; needs a NASA Earthdata Login account with the GES DISC application approved"
+[criteria.historical]
+status = "BLOCKED"
+date = "2026-12-01"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013"
+tree = "82017e2"
+evidence = "~/.local/share/pe-evidence/engineering-phase-2026-12-01/rainfall/imerg-acquire-blocked.log"
+note = "BLOCKED — a NASA Earthdata Login account with the GES DISC application approved."

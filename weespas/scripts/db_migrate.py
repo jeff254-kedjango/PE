@@ -29,6 +29,13 @@ MIGRATION_LOCK_TIMEOUT, default 30s).
 secret value unchanged (fingerprints), the legacy OTP secrets scrubbed exactly as counted, the schema
 complete against the models — and only then COMMIT; on any failure everything rolls back. Requires
 --database NAME (the database the operator means; checked before anything). --dry-run prints the plan.
+
+Before anything is changed the run is checked (ops/db/migration_preflight.py): a runtime credential, a missing role
+of this release's model or a missing assertion verifier are REFUSED with the exact command that fixes them (exit 2,
+nothing changed); `install` refuses a database that already holds tables (it would stamp a schema it never
+migrated). In development / test, on a database that IS provisioned with the role model, the migrator (or the
+provisioning superuser) acts as weespas_owner even when ALEMBIC_SET_ROLE was left out. Do not run `alembic upgrade`
+by hand: it cannot install an empty database. The whole local environment in one command: PE/dev/env/upgrade.sh.
 """
 from __future__ import annotations
 
@@ -41,6 +48,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
+from PE.ops.db import migration_preflight as MP
 from PE.ops.db import privileges as P
 from PE.weespas.core.config import settings
 
@@ -81,6 +89,20 @@ def _install(conn) -> None:
     from PE.weespas.core.schema_check import _metadata
     if conn.execute(text("SELECT to_regclass('alembic_version')")).scalar():
         _refuse("the schema is already installed (alembic_version exists); use `upgrade`")
+    # `install` = create_all + stamp head. On a database that already holds tables (a pre-Alembic legacy database, a
+    # half-built one) create_all would add only the MISSING tables and the stamp would then claim every migration
+    # ran — the columns, guards and row security those migrations add to the existing tables would never exist.
+    existing = [r[0] for r in conn.execute(text("""
+        SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e'
+                           AND d.classid = 'pg_class'::regclass)
+         ORDER BY 1"""))]
+    if existing:
+        shown = ", ".join(existing[:6]) + (", …" if len(existing) > 6 else "")
+        _refuse(f"`install` is for an EMPTY database, but this one already holds {len(existing)} table(s) ({shown}) "
+                "and is not under Alembic. A pre-Alembic legacy Weespas database: `adopt-legacy --database NAME "
+                "--dry-run`, then `adopt-legacy --database NAME`. Nothing was changed.")
     _metadata()
     conn.exec_driver_sql("SET lock_timeout = '120s'")
     conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _SCHEMA_LOCK_KEY})
@@ -192,13 +214,32 @@ def main(argv=None) -> int:
     model = P.WEESPAS.with_prefix(a.prefix) if a.prefix else P.WEESPAS
     url = _migration_url()
     role = os.environ.get("ALEMBIC_SET_ROLE", "").strip() or ("" if _local_stack() else model.owner)
-    os.environ["ALEMBIC_DATABASE_URL"] = url          # env.py: the same credential, the same role
-    if role:
-        os.environ["ALEMBIC_SET_ROLE"] = role
     if not url.startswith("postgresql"):
         print("error: the migration process needs PostgreSQL", file=sys.stderr)
         return 2
-    from alembic import command
+    # Before any change: which role this run acts as, and what cannot work (refused with the fix; nothing changed).
+    probe = create_engine(url, poolclass=NullPool)
+    try:
+        with probe.connect() as conn:
+            plan = MP.precheck(conn, model, url_env="ALEMBIC_DATABASE_URL", set_role_env="ALEMBIC_SET_ROLE",
+                               set_role=role, local=_local_stack(), url=url,
+                               needs_schema_change=(a.command != "status"))
+            conn.rollback()
+    except MP.PreflightRefused as exc:
+        print(f"error: {a.command} refused: {exc}", file=sys.stderr)
+        return 2
+    except SQLAlchemyError as exc:
+        print(MP.format_refusal(a.command, exc, MP.explain(exc, model, url_env="ALEMBIC_DATABASE_URL", url=url,
+                                                           set_role_env="ALEMBIC_SET_ROLE")), file=sys.stderr)
+        return 2
+    finally:
+        probe.dispose()
+    for note in plan.notes:
+        print(f"note: {note}")
+    role = plan.set_role
+    os.environ["ALEMBIC_DATABASE_URL"] = url          # env.py: the same credential, the same role
+    if role:
+        os.environ["ALEMBIC_SET_ROLE"] = role
     from PE.weespas.core.schema_check import expected_head
 
     engine = create_engine(url, poolclass=NullPool)
@@ -212,7 +253,9 @@ def main(argv=None) -> int:
             with engine.begin() as conn:
                 _set_role(conn, role)
                 _install(conn)
-            command.stamp(_alembic_cfg(), "head")
+                # The stamp joins THIS transaction (as adopt-legacy's does): a failure between create_all and the
+                # stamp used to leave every table in place without an alembic_version — neither installed nor empty.
+                _alembic_on(conn, "stamp", "head")
             print(f"installed the schema and stamped {expected_head()}")
         elif a.command == "upgrade":
             with engine.begin() as conn:
@@ -252,6 +295,8 @@ def main(argv=None) -> int:
         detail = getattr(exc, "orig", None) or exc
         print(f"error: {a.command} failed (rolled back, nothing changed): {type(detail).__name__}: "
               f"{str(detail).strip()}", file=sys.stderr)
+        for line in MP.explain(exc, model, url_env="ALEMBIC_DATABASE_URL", url=url, set_role_env="ALEMBIC_SET_ROLE"):
+            print(line, file=sys.stderr)
         return 2
     finally:
         engine.dispose()

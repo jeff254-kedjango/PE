@@ -26,6 +26,9 @@ const raw = (shop: string, wsp: string | null, extra: Record<string, unknown> = 
   shop_id: shop, business_id: `biz-${shop}`, trading_name: "Synthetic Traders", name: `Shop ${shop}`, shop_category: "butchery",
   description: null, media: { avatar_url: null, banner_url: null }, location: { status: "mapped", lat: -1.29, lng: 36.78, basis: "shop_published_point" },
   building: wsp ? { wsp_id: wsp, floor: "G", unit: "3", shop_number: null, entrance: null, wayfinding: null } : null,
+  // the Weespas door's registry verdict on the named building (a card without it is withheld) and the provenance
+  ...(wsp ? { building_identity: { state: "eligible", development_data: false } } : {}),
+  provenance: { development_data: false, basis: "synthetic_provenance" },
   neighbourhood: { slug: "kilimani", name: "Kilimani" }, rating: { average: 4.5, count: 2, available: true, basis: "verified_purchase", scope: "seller" }, ...extra,
 });
 const card = (shop: string, wsp: string | null) => parseCard(raw(shop, wsp))!;
@@ -33,10 +36,16 @@ const res = (body: unknown, status = 200) => ({ ok: status >= 200 && status < 30
 const asset = (w: string, over: Record<string, unknown> = {}) => ({
   wsp_id: w, kind: "building", status: "active", origin_class: "external_reference",
   admission_record: { present: true, admitted_at: "2026-12-01T00:00:00Z" },
-  identity: { wsp_id: w, status: "active", current: [w], successors: [] }, ...over,
+  identity: { wsp_id: w, status: "active", permanent: true, valid_from: null, valid_to: null, current: [w], successors: [] },
+  // the twin's server-side verdict for its environment (a production twin, a genuine real-data identity)
+  discovery_eligibility: { contract: "pe-twin-discovery-eligibility/1", environment: "production", eligible: true, development_data: false,
+    origin_class: "external_reference", origin_allowlist: ["satellite_derived", "field_observation", "external_reference"], evidence_class: "real_data",
+    permanent: true, valid_now: true, current_identities: 1, admission_present: true, reasons: [] },
+  ...over,
 });
+const ID = (w: string, over: Record<string, unknown> = {}) => ({ wsp_id: w, status: "active", permanent: true, valid_from: null, valid_to: null, current: [w], ...over });
 const jwt = (claims: Record<string, unknown>) => `h.${btoa(JSON.stringify(claims)).replace(/=+$/, "")}.s`;
-const ELIGIBLE: IdentityVerdict = { state: "eligible", reason: "confirmed" };
+const ELIGIBLE: IdentityVerdict = { state: "eligible", reason: "confirmed", development: false };
 const NO: IdentityVerdict = { state: "ineligible", reason: "inactive" };
 const answer = (m: [string, DiscoveryCard[]][], answered: string[], partial = false): BuildingsAnswer => ({ byWsp: new Map(m), answered, partial, reason: partial ? "commerce-timeout" : null });
 
@@ -85,20 +94,20 @@ describe("the twin's independent identity verification — FAIL CLOSED", () => {
     ["retired", asset(W1, { status: "retired" }), "inactive"],
     ["demolished / withdrawn", asset(W1, { status: "demolished" }), "inactive"],
     ["status missing", asset(W1, { status: undefined }), "inactive"],
-    ["simulated", asset(W1, { origin_class: "simulated" }), "simulated"],
+    ["simulated origin without the twin's development verdict", asset(W1, { origin_class: "simulated" }), "eligibility-malformed"],
     ["origin missing", asset(W1, { origin_class: undefined }), "origin-missing"],
     ["origin unknown", asset(W1, { origin_class: "rumour" }), "origin-unknown"],
     ["no admission record", asset(W1, { admission_record: { present: false, admitted_at: null } }), "not-admitted"],
     ["admission record missing", asset(W1, { admission_record: undefined }), "admission-unknown"],
     ["admission record malformed", asset(W1, { admission_record: { present: "yes" } }), "admission-unknown"],
     ["identity missing", asset(W1, { identity: undefined }), "identity-missing"],
-    ["identity of another", asset(W1, { identity: { wsp_id: W2, status: "active", current: [W1] } }), "identity-other"],
-    ["identity ended", asset(W1, { identity: { wsp_id: W1, status: "merged", current: [W2] } }), "identity-inactive"],
-    ["identity.current missing", asset(W1, { identity: { wsp_id: W1, status: "active" } }), "identity-current-malformed"],
-    ["identity.current not an array", asset(W1, { identity: { wsp_id: W1, status: "active", current: W1 } }), "identity-current-malformed"],
-    ["identity.current empty", asset(W1, { identity: { wsp_id: W1, status: "active", current: [] } }), "identity-current-empty"],
-    ["identity.current malformed entries", asset(W1, { identity: { wsp_id: W1, status: "active", current: [W1, 7] } }), "identity-current-malformed"],
-    ["identity.current not itself", asset(W1, { identity: { wsp_id: W1, status: "active", current: [W2] } }), "not-own-current"],
+    ["identity of another", asset(W1, { identity: ID(W2, { current: [W1] }) }), "identity-other"],
+    ["identity ended", asset(W1, { identity: ID(W1, { status: "merged", current: [W2] }) }), "identity-inactive"],
+    ["identity.current missing", asset(W1, { identity: ID(W1, { current: undefined }) }), "identity-current-malformed"],
+    ["identity.current not an array", asset(W1, { identity: ID(W1, { current: W1 }) }), "identity-current-malformed"],
+    ["identity.current empty", asset(W1, { identity: ID(W1, { current: [] }) }), "identity-current-empty"],
+    ["identity.current malformed entries", asset(W1, { identity: ID(W1, { current: [W1, 7] }) }), "identity-current-malformed"],
+    ["identity.current not itself", asset(W1, { identity: ID(W1, { current: [W2] }) }), "not-own-current"],
   ];
   it.each(cases)("%s → no marker", (_label, body, reason) => {
     expect(verifyIdentity(body, W1)).toEqual({ state: "ineligible", reason });
@@ -219,7 +228,8 @@ describe("markers: drawn features in view only, one per building", () => {
       { wsp: W9, lon: 36.781, lat: -1.291, top: 5 },                                                  // not eligible
     ];
     const m = selectMarkers(features, eligible, [36.7, -1.4, 36.9, -1.2]);
-    expect(m).toEqual([{ wspId: W1, lon: 36.78, lat: -1.29, top: 10, count: 3 }]);
+    expect(m).toEqual([{ wspId: W1, lon: 36.78, lat: -1.29, top: 10, count: 3, development: false }]);
+    expect(selectMarkers(features, eligible, [36.7, -1.4, 36.9, -1.2], new Set([W1]))[0].development).toBe(true);
     expect(selectMarkers(features, eligible, null)).toEqual([]);
     expect(selectMarkers([], eligible, [36.7, -1.4, 36.9, -1.2])).toEqual([]);       // eligible but not drawn: no marker
   });

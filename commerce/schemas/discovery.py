@@ -55,6 +55,14 @@ class RatingOut(BaseModel):
     scope: Literal["seller"]
 
 
+class ProvenanceOut(BaseModel):
+    """Synthetic provenance (2026-12-17): ``development_data`` true = recorded as development-generated in
+    ``synthetic_provenance`` (the shop or its business; for a product also its listing); false = not recorded;
+    null = the provenance could not be read — UNKNOWN, never "genuine". Production answers never carry true."""
+    development_data: Optional[bool] = None
+    basis: Literal["synthetic_provenance"]
+
+
 class StreetPositionOut(BaseModel):
     along_m: float
     offset_m: float
@@ -72,6 +80,7 @@ class ShopCardOut(BaseModel):
     building: Optional[BuildingOut] = None
     neighbourhood: Optional[NeighbourhoodRefOut] = None
     rating: RatingOut
+    provenance: ProvenanceOut
 
 
 class HoursStatusOut(BaseModel):
@@ -130,6 +139,7 @@ class ProductCardOut(BaseModel):
     has_variants: bool
     variants: list[PublicVariantOut]
     shop: ShopCardOut
+    provenance: ProvenanceOut
 
 
 # ----------------------------- responses -----------------------------
@@ -224,6 +234,7 @@ class ContractOut(BaseModel):
     identities: dict[str, str]
     building_rule: str
     rating: dict[str, str]
+    provenance: dict[str, str]
     neighbourhood_basis: str
     wards: WardsOut
     never_public: list[str]

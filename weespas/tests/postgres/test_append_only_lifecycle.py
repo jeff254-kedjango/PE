@@ -47,7 +47,8 @@ HEAD, PREVIOUS_HEAD = "e8f9a0b1c2d3", "d7e8f9a0b1c2"    # the guard migration un
 # on the documents), so "the
 # tree's head" and "the guard revision" differ. FOLLOWING_REVISIONS is the chain from the guard
 # revision's successor up to the head, in order.
-FOLLOWING_REVISIONS = ("f9a0b1c2d3e4", "a0b1c2d3e4f5", "b0c1d2e3f4a5", "c1d2e3f4a5b6", "d2e3f4a5b6c7")
+FOLLOWING_REVISIONS = ("f9a0b1c2d3e4", "a0b1c2d3e4f5", "b0c1d2e3f4a5", "c1d2e3f4a5b6", "d2e3f4a5b6c7",
+                       "e3f4a5b6c7d8")          # … and the shop floor (M12 / WP-C12)
 TREE_HEAD = FOLLOWING_REVISIONS[-1]
 MIGRATION = REPO / "weespas/migrations/versions/e8f9a0b1c2d3_append_only_guards_on_existing_databases.py"
 
@@ -113,8 +114,22 @@ def _seed(url: str, tag: str) -> None:
         uid = db.execute(text("SELECT id FROM users ORDER BY id LIMIT 1")).scalar()
         if uid is None:
             uid = f"user-{tag}"
-            db.add(User(id=uid, name="Ledger Owner", email=f"{tag}@example.com", phone="+254700000999",
-                        hashed_password="$2b$12$" + "x" * 53))
+            # The row is written with the columns the CONNECTED database has: this helper also seeds a
+            # previous release's schema (test_privilege_separation), which lacks the columns later
+            # revisions add to `users` (e3f4a5b6c7d8: shop_presence_visibility, share_phone_with_shops).
+            present = {r[0] for r in db.execute(text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = 'users'"))}
+            values = {"id": uid, "name": "Ledger Owner", "email": f"{tag}@example.com",
+                      "phone": "+254700000999", "hashed_password": "$2b$12$" + "x" * 53}
+            for col in User.__table__.columns:
+                if col.name in present and col.name not in values and col.default is not None \
+                        and (col.default.is_scalar or col.default.is_callable):
+                    values[col.name] = col.default.arg(None) if col.default.is_callable else col.default.arg
+            cols = [c for c in values if c in present]
+            db.execute(text(f"INSERT INTO users ({', '.join(cols)}) VALUES ({', '.join(':' + c for c in cols)})"),
+                       {c: (v.value if hasattr(v, "value") and not isinstance(v, (str, int, float, bool)) else v)
+                        for c, v in values.items() if c in present})
             db.flush()
         intent = PaymentIntent(user_id=uid, phone="+254700000999", tier="T1", amount_kes=100,
                                status="paid", checkout_request_id=f"CR-{tag}", mpesa_receipt=f"RCPT{tag}")

@@ -9,7 +9,8 @@ const W = "wsp:building:01J0C11TEST0000000000000A1";
 const card = (id: string, wsp: string | null = null, extra: Record<string, unknown> = {}): DiscoveryCard => parseCard({
   shop_id: id, business_id: `biz-${id}`, trading_name: "Synthetic Traders", name: `Shop ${id}`, shop_category: "butchery", description: null,
   media: {}, location: { status: "mapped", lat: -1.29, lng: 36.78, basis: "shop_published_point" },
-  building: wsp ? { wsp_id: wsp } : null, neighbourhood: { slug: "kilimani", name: "Kilimani" },
+  building: wsp ? { wsp_id: wsp } : null, ...(wsp ? { building_identity: { state: "eligible", development_data: false } } : {}),
+  provenance: { development_data: false, basis: "synthetic_provenance" }, neighbourhood: { slug: "kilimani", name: "Kilimani" },
   rating: { average: null, count: 0, available: true, basis: "verified_purchase", scope: "seller" }, ...extra,
 })!;
 const ok = <T,>(items: T[]): ListAnswer<T> => ({ items, state: "ok", reason: null, nextCursor: null });
@@ -42,9 +43,9 @@ describe("DiscoveryWorkbench", () => {
     await userEvent.selectOptions(screen.getByTestId("discovery-filter-product-category"), "meat-fish");
     await userEvent.type(screen.getByTestId("discovery-filter-q"), "steak");
     await userEvent.click(screen.getByTestId("discovery-search"));
-    await waitFor(() => expect(d.shops).toHaveBeenLastCalledWith({ shop_category: "butchery", neighbourhood: "kilimani", product_category: "meat-fish", q: "steak" }));
+    await waitFor(() => expect(d.shops).toHaveBeenLastCalledWith({ shop_category: "butchery", neighbourhood: "kilimani", product_category: "meat-fish", q: "steak" }, { limit: 20 }));
     const notes = screen.getAllByTestId("discovery-card-note").map((n) => n.textContent);
-    expect(notes).toEqual(["Own published location — not linked to a building", "In a building (linked by the twin)"]);
+    expect(notes).toEqual(["Own published location — not linked to a building", "In a building (linked and confirmed by the twin)"]);
   });
 
   it("unavailable is shown as unavailable, never as 'no shops'; an empty answer is 'no match'", async () => {
@@ -70,7 +71,7 @@ describe("DiscoveryWorkbench", () => {
 
   it("profile: opening status, fulfilment, the public catalogue and the way to the basket in Weespas", async () => {
     const d = deps({ products: vi.fn(async (f: { shop_id?: string }) => ok(f.shop_id ? [{ id: "i1", shop_id: "s1", business_id: "biz-s1", title: "Sirloin steak",
-      description: null, media_urls: [], product_category: "meat-fish", currency: "KES", price_cents: 120000, effective_price_cents: 120000, in_stock: true, has_variants: false, shop: card("s1") }] : [])) });
+      description: null, media_urls: [], product_category: "meat-fish", currency: "KES", price_cents: 120000, effective_price_cents: 120000, in_stock: true, has_variants: false, shop: card("s1"), provenance: { development_data: false } }] : [])) });
     renderIt(d);
     await userEvent.click((await screen.findAllByTestId("discovery-open-profile"))[0]);
     const profile = await screen.findByTestId("discovery-profile");

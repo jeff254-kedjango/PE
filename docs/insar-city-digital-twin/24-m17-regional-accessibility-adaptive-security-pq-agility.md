@@ -9,6 +9,13 @@
 > built by the assignment that created this document**, and nothing here is evidence that one works.
 > "Starting evidence" sections state what the repository contains on 2026-12-15 (`main` at `10b4fa9` plus the
 > uncommitted M9 / M10 work), found by reading the code — they are an inventory's first lines, not the inventory.
+>
+> **Note 2026-12-17 — position wording and relation to M18 (documentation only; nothing of M17 is changed).**
+> At the Owner's instruction of 2026-12-17 the programme is extended by M18 – M23
+> ([product roadmap](../product/roadmap-m13-m23.md)). Where this document says M17 is "the **final** milestone", read
+> **"the final milestone of the original M1 – M17 programme"**: M17 still follows M16, and M18 – M23 follow. No M17
+> workstream, work package, dependency or acceptance criterion (AC-17A … AC-17D) is altered, and nothing of M18 – M23
+> is moved into M17. See [§12](#12-relation-to-m18--m23-added-2026-12-17).
 
 ## 0. How to read this document
 
@@ -509,3 +516,34 @@ protects coordinates a person explicitly shares, nor treat a VPN-exit location a
 
 No code, schema, configuration, dependency, credential or user-visible text was changed for M17. No prototype was
 built. No decision of §8 was taken. Owner acceptance of M17 is neither requested nor implied.
+
+## 12. Relation to M18 – M23 (added 2026-12-17)
+
+Documentation only. This section records how M17 sits beside the extension; it changes no requirement above.
+
+**M17 is the final milestone of the original M1 – M17 programme.** The statements of the status block, §1
+("Position") and §10 that call it the final milestone are the record of 2026-12-15 and are kept as written.
+
+**Core security is not deferred to M17.** The Owner's strategy document says so in terms: *"Core security, privacy,
+financial controls and platform hardening are established throughout earlier milestones, not deferred to M17"*
+([strategy §4](../product/source/02-product-development-strategy.md)). M17-C makes an already-controlled platform
+**adaptive and compartmentalised**; M17-D makes its cryptography **replaceable**. The core controls the product
+vision requires are work packages of **M18** ([product roadmap M18](../product/roadmap-m13-m23.md#m18)):
+
+| Core control (product vision Part F – H) | Where it is built | What M17 does with it |
+|---|---|---|
+| Data **and action** classification matrix (WD-26) | M18-E | C2 compartment map uses the same classes; no second scheme |
+| Sensitive-action reauthentication — short-lived, operation-bound, never grants permissions (WD-25, WD-27) | M18-F | C5 adaptive responses may *require* it more often; they do not redefine it |
+| Encryption and key-management architecture; KMS provider (WD-24; OD-48) | M18-G | D6 / D8 algorithm and key versioning build on that key lifecycle (C3 with D6 / D8, §6) |
+| Independent audit checkpoints | M18-H | C4 audit record is recorded through them |
+| Export controls and extraction monitoring | M18-I | C5 detection consumes their events |
+| Backup and restore proof | M18-J | C6 containment and recovery drills reuse it |
+| Platform control plane and feature states | M18-D | C5 restrictions on a service act through it |
+
+**Order.** M17 and M18 both follow M16 and neither blocks the other. Where M18 is built first, M17-C and M17-D
+build on its mechanisms; where an M17 mechanism exists first, M18 reuses it rather than building a parallel one.
+The dependency table of §6 is unchanged: M17 does not depend on M18 – M23.
+
+**One rule shared with M23.** M17-C's requirement that AI never independently approves permissions or financial
+actions is the same rule the agentic milestone applies
+([product roadmap M23](../product/roadmap-m13-m23.md#m23)); M23 does not relax it.

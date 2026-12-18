@@ -19,16 +19,27 @@ export function CartIcon({ size = 18 }: { size?: number }) {
 }
 
 /** The marker button over a building with shops (positioned by the map; see WorkspaceMap). */
-export function ShopCartButton({ wspId, count, onOpen }: { wspId: string; count: number; onOpen: (wspId: string) => void }) {
+export function ShopCartButton({ wspId, count, onOpen, development = false, selected = false }: {
+  wspId: string; count: number; onOpen: (wspId: string) => void;
+  /** A DEVELOPMENT building identity (development tap): the marker says so, visibly and to assistive technology. */
+  development?: boolean;
+  /** The building of the shop selected in the list (map ↔ list selection). */
+  selected?: boolean;
+}) {
   return (
-    <button type="button" data-testid="shop-cart" data-wsp={wspId} data-count={count}
-      aria-label={`${count} shop${count === 1 ? "" : "s"} in this building — list ${count === 1 ? "it" : "them"}`}
-      title={`${count} shop${count === 1 ? "" : "s"} in this building`}
+    <button type="button" data-testid="shop-cart" data-wsp={wspId} data-count={count} data-development={development ? "yes" : "no"}
+      data-selected={selected ? "yes" : "no"} aria-current={selected ? "true" : undefined}
+      aria-label={`${count} shop${count === 1 ? "" : "s"} in this building${development ? " (development data)" : ""} — list ${count === 1 ? "it" : "them"}`}
+      title={`${count} shop${count === 1 ? "" : "s"} in this building${development ? " — DEVELOPMENT DATA (a development building identity)" : ""}`}
       onClick={(e) => { e.stopPropagation(); onOpen(wspId); }}
       onPointerDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto relative flex h-8 w-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 items-center justify-center rounded-full border-2 border-white bg-white shadow-lg shadow-black/50 transition-transform duration-150 hover:scale-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-cyan motion-reduce:transition-none"
+      className={`pointer-events-auto relative flex h-8 w-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 items-center justify-center rounded-full border-2 bg-white shadow-lg shadow-black/50 transition-transform duration-150 hover:scale-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-cyan motion-reduce:transition-none ${development ? "border-dashed border-fuchsia-500" : "border-white"} ${selected ? "ring-4 ring-signal-cyan" : ""}`}
       style={{ color: SHOP_CART_COLOUR }}>
       <CartIcon />
+      {development && (
+        <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded bg-fuchsia-700 px-1 text-[8px] font-bold uppercase leading-[0.8rem] tracking-wider text-white"
+          data-testid="shop-cart-development">Dev</span>
+      )}
       {count > 1 && (
         <span className="absolute -right-1.5 -top-1.5 min-w-[1.1rem] rounded-full px-1 text-[10px] font-bold leading-[1.1rem] text-white" style={{ background: SHOP_CART_COLOUR }}
           data-testid="shop-cart-count">{count}</span>

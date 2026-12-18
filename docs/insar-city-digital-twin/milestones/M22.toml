@@ -1,0 +1,163 @@
+# M22 — PROPOSED EXTENSION, integrated at the Owner's instruction of 2026-12-17; not started.
+# Criteria are the roadmap's PROPOSED acceptance ids (docs/product/roadmap-m13-m23.md#m22); they require Owner approval. While `planning` is
+# "proposed" the gate answers BLOCKED. Classes / gates / checks are confirmed when the Owner approves the criteria.
+id = "M22"
+title = "Weespas Relay — Multi-Carrier Delivery"
+objective = "Proposed extension — scope, work packages and design decisions: docs/product/roadmap-m13-m23.md#m22. Not started."
+planning = "proposed"
+depends_on = ["M21"]
+mentions = ["M22"]
+design_docs = ["docs/product/roadmap-m13-m23.md"]
+implementation_records = []
+criteria_spec = "docs/product/roadmap-m13-m23.md#m22 — Acceptance approach (PROPOSED, requires Owner approval)"
+
+[[sources]]
+doc = "docs/product/roadmap-m13-m23.md"
+anchor = "m22"
+note = "M22 section: objective, work packages, design decisions, proposed acceptance"
+
+[[sources]]
+doc = "docs/product/source/05-weespas-relay.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[sources]]
+doc = "docs/product/source/06-m13-m22-programme-proposal.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[work_packages]]
+id = "M22-A"
+title = "Carrier participation and onboarding"
+
+[[work_packages]]
+id = "M22-B"
+title = "Journey and leg model; per-leg matching"
+
+[[work_packages]]
+id = "M22-C"
+title = "Exchange points and chain of custody"
+
+[[work_packages]]
+id = "M22-D"
+title = "Missed connections and exceptions"
+
+[[work_packages]]
+id = "M22-E"
+title = "Continuous tracking and final delivery"
+
+[[work_packages]]
+id = "M22-F"
+title = "Relay pricing and finance"
+
+[[spec_ids]]
+doc = "docs/product/roadmap-m13-m23.md"
+pattern = 'AC-22-\d+'
+
+[[criteria]]
+id = "AC-22-1"
+statement = "Chain-of-custody completeness (Relay §8, §16): Every handover has the full record — order and parcel reference, outgoing and incoming carrier, exchange point, timestamp, location, condition, seal verification, both confirmations, any exception; no leg transition without one"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-2"
+statement = "Responsibility (Relay §8): Custody stays with the outgoing carrier until the receiving carrier's confirmation is recorded; proximity alone transfers nothing"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-3"
+statement = "Handover code (Relay §8): A one-time handover code cannot be reused or used for another parcel"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-4"
+statement = "Missed connection (Relay §9): Detected; the parcel stays accounted for through holding, reassignment, rescheduling or return; buyer and carriers see an understandable status"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-5"
+statement = "One order (Relay §4): The buyer sees one order and one journey across all legs; completing a leg advances the same order"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-6"
+statement = "Visibility (Relay §13): A carrier sees only its assigned legs; exact customer information only when necessary; the buyer sees only their own journey"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-7"
+statement = "Onboarding (Relay §5): An invited carrier cannot be assigned a leg before onboarding and verification"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-8"
+statement = "Reconciliation (Relay §11): Total to the buyer = legs + handling + approved platform charge ± approved adjustments; settlement status per carrier; the buyer pays once"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-9"
+statement = "Closure (Relay §12): The order closes only on confirmed final delivery or a recorded authorised exception"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-10"
+statement = "Custody record integrity (Relay §13): Handover records are protected from unauthorised modification"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-11"
+statement = "Journeys (Relay §14): Each of the six users completes their journey on their surface"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"

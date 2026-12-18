@@ -262,7 +262,7 @@ test('(e) the seller moves the order accepted → prepared → ready → collect
   const o = `${s}/shop-orders/${S.order}`;
 
   await page.goto(`/trade/sell/shops/${S.shop.id}/orders`);
-  await expect(page.getByTestId('shop-orders-money-note')).toContainText('No payment is taken or recorded');
+  await expect(page.getByTestId('shop-orders-money-note')).toContainText('says nothing about money');
   const row = page.locator(`[data-testid="shop-order-row"][data-order-id="${S.order}"]`);
   await expect(row).toHaveAttribute('data-status', 'placed');
   await expect(row).toContainText('KES 6,000');
@@ -376,7 +376,7 @@ test('(e) the customer sees every state, the shop as “The shop”, a cancellat
   await page.getByTestId('nav-my-orders').click();
   await expect(page).toHaveURL(/\/trade\/orders$/);
   await expectClearOfNavbar(page, page.getByRole('heading', { level: 1, name: 'My orders' }), 'the page heading');
-  await expect(page.getByTestId('my-orders-money-note')).toContainText('No payment is taken or recorded');
+  await expect(page.getByTestId('my-orders-money-note')).toContainText('says nothing about money');
   const states = await page.getByTestId('my-order-row').evaluateAll((trs) => Object.fromEntries(trs.map((tr) => [tr.getAttribute('data-order-id'), tr.getAttribute('data-status')])));
   expect(states).toEqual({ [S.order]: 'collected', [S.cancelled]: 'cancelled', [S.delivered]: 'delivered' });
   await expect(page.locator(`[data-testid="my-order-row"][data-order-id="${S.order}"]`)).toContainText('Collected');

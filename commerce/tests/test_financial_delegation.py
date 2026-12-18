@@ -59,6 +59,7 @@ def test_production_policy_no_delegation_can_be_granted(client, w, db_session):
     mine = _live_session(client, w["cashier"], w["a"])
     assert set(mine["permissions"].values()) == {"denied"} and mine["delegations"] == []
     assert mine["policy"] == fa.POLICY_DEFAULT_DENY and mine["limits_enabled"] is False
+    assert mine["delegable"] == []                         # default deny: nothing is lendable, for anybody
 
 
 def test_ac_c10_3_a_delegation_is_refused_one_second_after_expiry_inside_a_live_session(client, w, db_session):
@@ -134,6 +135,10 @@ def test_ac_c10_3_a_grant_wider_than_the_managers_authority_or_an_onward_grant_i
     narrow = {"approval_reference": "TEST-ONLY narrow authority — not policy",
               "manager": {CASH: "allowed", REFUND: "allowed", fa.GRANT: "allowed"}, "delegable": [CASH]}
     with authority(narrow):
+        # the authority answer names exactly what a Manager may lend — and nothing for Staff or the Owner
+        assert _live_session(client, w["manager_a"], w["a"])["delegable"] == [CASH]
+        assert _live_session(client, w["cashier"], w["a"])["delegable"] == []
+        assert _live_session(client, w["owner"], w["a"])["delegable"] == []
         # an action the Manager does not hold at all, and one it holds but may not lend
         for action in (REVERSAL, REFUND):
             r = delegate(client, w["manager_a"], w["a"], w["cashier"], [CASH, action], expect=403)

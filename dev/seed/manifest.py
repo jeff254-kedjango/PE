@@ -10,6 +10,11 @@ blocked, and the reasons (counted, first examples kept); per step the indices of
 recorded complete only after its last item committed, so an interruption anywhere loses at most the chunk in
 progress — whose items are then verified one by one (create-or-verify) on the next run.
 
+Where it lives: ``PE_DEMO_SEED_STATE_DIR`` (default ~/.local/share/pe-demo-seed) — a DURABLE directory. It must not
+be a job's temporary directory (ci/lib.sh removes PE_TMP on exit: the first volume run lost its manifest that way);
+``state_dir_warning`` says so. ``PE_DEMO_SEED_SNAPSHOT_DIR`` additionally receives a copy of the manifest after every
+step and at the end of every phase (``snapshot``).
+
 No secret is ever written here: no password, no key, no URL with credentials.
 """
 from __future__ import annotations
@@ -105,6 +110,28 @@ class Manifest:
         self.data["status"] = status
         self.data["finished_at"] = _now()
         self.save()
+        self.snapshot(f"finished-run{self.data['runs']}")
+
+    def snapshot(self, tag: str) -> str | None:
+        """Copy the manifest as it is NOW into PE_DEMO_SEED_SNAPSHOT_DIR (if set): ``<run>-<phase>-<tag>.json``.
+        A long run leaves a durable trail outside its state directory — a lost state directory loses no evidence.
+        Never raises (a snapshot must not fail a run); returns the path written, or None."""
+        root = (os.environ.get("PE_DEMO_SEED_SNAPSHOT_DIR") or "").strip()
+        if not root:
+            return None
+        try:
+            safe = "".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in tag)[:80]
+            dest = Path(root) / f"{self.data['run_id']}-{self.data['phase']}-{safe}.json"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_suffix(".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(self.data, fh, indent=1, sort_keys=True)
+                fh.write("\n")
+            os.replace(tmp, dest)
+            return str(dest)
+        except OSError:
+            return None
 
     def save(self) -> None:
         self.data["updated_at"] = _now()
@@ -118,6 +145,19 @@ class Manifest:
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, self.path)
+
+
+def state_dir_warning(state_dir: str) -> str | None:
+    """Why the state directory is not durable (None = it is): under the job's PE_TMP or the system temp directory."""
+    import tempfile
+    p = Path(state_dir).expanduser().resolve()
+    for name, root in (("PE_TMP", os.environ.get("PE_TMP")), ("the system temporary directory", tempfile.gettempdir())):
+        if root:
+            r = Path(root).resolve()
+            if p == r or r in p.parents:
+                return (f"the state directory {p} is under {name} ({r}): a cleanup of that directory loses the "
+                        "manifests and the placement plan — set PE_DEMO_SEED_STATE_DIR to a durable directory")
+    return None
 
 
 def _now() -> str:

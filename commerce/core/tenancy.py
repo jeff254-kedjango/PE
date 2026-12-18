@@ -257,7 +257,7 @@ def _operations_criteria(p: str, my_businesses):
     the suppliers; a basket and a shop order are their customer's and the shop operators'. (Published entities —
     settings, hours, variants, live offers, listings — carry no criterion here: the services' queries select what is
     public, and PostgreSQL hides a draft listing itself.)"""
-    from sqlalchemy import or_
+    from sqlalchemy import and_, or_, union_all
 
     from PE.commerce.core.database import utcnow
     from PE.commerce.models.governance import Membership
@@ -270,14 +270,25 @@ def _operations_criteria(p: str, my_businesses):
     in_force = (Membership.user_uuid == p, Membership.revoked_at.is_(None),
                 Membership.suspended_at.is_(None),          # OD-30: a deactivated membership is not in force
                 or_(Membership.ends_at.is_(None), Membership.ends_at > now))
-    operated = select(Shop.id).where(or_(
-        Shop.business_id.in_(my_businesses),
-        exists().where(Membership.business_id == Shop.business_id,
-                       or_(Membership.shop_id.is_(None), Membership.shop_id == Shop.id), *in_force))).scalar_subquery()
+    # The same set as before — the shops of the principal's own businesses, and the shops a membership in force
+    # covers — written as two index-served branches (UNION ALL, the form of the database policy's OPERATED_SHOPS)
+    # instead of one OR over `shops`. The OR form made PostgreSQL read every shop row, with a membership sub-plan per
+    # row, for each statement on the order path (measured at 5,000 shops: 5.6 sequential scans of `shops` per request,
+    # ~2026-12-17 volume run, checkpoint 2). Membership in a set is unaffected by a shop appearing in both branches.
+    operated = union_all(
+        select(Shop.id).where(Shop.business_id.in_(my_businesses)),
+        select(Shop.id).select_from(Membership).join(
+            Shop, and_(Shop.business_id == Membership.business_id,
+                       or_(Membership.shop_id.is_(None), Membership.shop_id == Shop.id))).where(*in_force),
+    ).scalar_subquery()
     business_wide = select(Membership.business_id).where(Membership.shop_id.is_(None), *in_force).scalar_subquery()
-    my_baskets = select(Basket.id).where((Basket.customer_uuid == p) | Basket.shop_id.in_(operated)).scalar_subquery()
-    my_orders = select(ShopOrder.id).where((ShopOrder.buyer_uuid == p) | ShopOrder.shop_id.in_(operated)
-                                           ).scalar_subquery()
+    # Likewise the baskets and orders the principal is a party to: the customer's own (index on the customer) and
+    # those of the operated shops (index on the shop), as two branches rather than one OR that reads the whole table
+    # (checkpoint 3 of the same run: `shop_orders` read in full about once every two requests).
+    my_baskets = union_all(select(Basket.id).where(Basket.customer_uuid == p),
+                           select(Basket.id).where(Basket.shop_id.in_(operated))).scalar_subquery()
+    my_orders = union_all(select(ShopOrder.id).where(ShopOrder.buyer_uuid == p),
+                          select(ShopOrder.id).where(ShopOrder.shop_id.in_(operated))).scalar_subquery()
     return (
         with_loader_criteria(InventoryLedger, InventoryLedger.shop_id.in_(operated), include_aliases=True),
         with_loader_criteria(CatalogueEvent, CatalogueEvent.shop_id.in_(operated), include_aliases=True),

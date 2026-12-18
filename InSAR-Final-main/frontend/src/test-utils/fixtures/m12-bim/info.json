@@ -1,0 +1,39 @@
+{
+ "anchor": {
+  "height_m": 1700.0,
+  "height_reference": "ifc_declared_unverified",
+  "lat": -1.2928180189589658,
+  "lon": 36.81619999324889
+ },
+ "by_file": {
+  "interior.glb": {
+   "features": 6,
+   "triangles": 72,
+   "vertices": 48
+  },
+  "shell.glb": {
+   "features": 11,
+   "triangles": 126,
+   "vertices": 85
+  }
+ },
+ "converter": {
+  "name": "PE twin/bim",
+  "version": "1.0.0"
+ },
+ "files": {
+  "interior.glb": {
+   "bytes": 4424,
+   "sha256": "cf2fbe2825260f2536a4e8a73e75b4529db47cb9ef5457dd83535b935fd44685"
+  },
+  "shell.glb": {
+   "bytes": 5808,
+   "sha256": "bbd7388f0be1bb8f4fef8334a0d082cc7b9073fd85951cabccdf34a8e88269c4"
+  },
+  "tileset.json": {
+   "bytes": 1587,
+   "sha256": "f7d897dd7d1dc3a01b4c15ea9d8d0b6f4d89fc05f908d65ff4cbdb944e2e80a6"
+  }
+ },
+ "note": "SYNTHETIC TEST FIXTURE - not a real building, not an owner's file. Written by PE.twin.bim (validate + convert) from PE.twin.tests.m12_bim_fixtures.synthetic_ifc4(); product_id synthetic-fixture-1."
+}

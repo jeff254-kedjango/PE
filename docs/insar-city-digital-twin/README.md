@@ -36,6 +36,16 @@ territories of Nairobi, Mombasa and Nakuru counties**.
 > [24](24-m17-regional-accessibility-adaptive-security-pq-agility.md) (M17), and the Commerce records in
 > [`docs/commerce/`](../commerce/).
 >
+> **2026-12-17 — live status moved to a generated file; the programme extended to M23.** The status tables and
+> notes above are dated reconciliations and are kept as written. From this date the current state of every milestone
+> is **[`milestones/STATUS.md`](milestones/STATUS.md)**, generated from the machine-readable milestone files
+> ([`milestones/README.md`](milestones/README.md)) — it is not restated by hand in this package. At the Owner's
+> instruction of the same date the product vision is integrated as **M13 – M23**
+> ([`docs/product/roadmap-m13-m23.md`](../product/roadmap-m13-m23.md)): M13 – M17 unchanged, M18 – M23 the extension
+> (defined, not started; acceptance criteria proposed, awaiting the Owner — OD-46). M12 (building condition + WP-C12)
+> was begun under the assignment of 2026-12-17 ([requirements](m12/assignment-2026-12-17.md)). Development runs on
+> the development data pathway; see [the two data pathways](../product/two-tap-data-pathways.md).
+>
 > - Statements about existing code in [01-current-state-audit.md](01-current-state-audit.md) are as of baseline
 >   commit `694fd0e` (Milestone 1); later documents cite their own commits.
 > - Performance figures in 05 are targets; the measurements made since are in 08, 09, 11, 12 and their reports, and
@@ -54,7 +64,7 @@ territories of Nairobi, Mombasa and Nakuru counties**.
 | 4 | [04-spatial-asset-data-model.md](04-spatial-asset-data-model.md) | Entity catalogue, permanent identity, matching, lineage, provenance and confidence |
 | 5 | [05-performance-and-quality-specification.md](05-performance-and-quality-specification.md) | Reference environments, test protocol, performance budgets P-01–P-13, capacity estimates, data-quality metrics |
 | 6 | [06-security-privacy-governance.md](06-security-privacy-governance.md) | Classification, access categories, controls, retention, evidence states, professional governance |
-| 7 | [07-milestone-dependencies-and-risk-register.md](07-milestone-dependencies-and-risk-register.md) | Milestones 2–17 (M17 added 2026-12-15), current development status (§2.1), open questions, risk register |
+| 7 | [07-milestone-dependencies-and-risk-register.md](07-milestone-dependencies-and-risk-register.md) | Milestones 2–17 (M17 added 2026-12-15) **and 18–23 (added 2026-12-17)**, dated development-status history (§2.1), open questions, risk register |
 | 8 | [08-m2-spatial-foundation.md](08-m2-spatial-foundation.md) | **Milestone 2 (implemented):** the `twin` PostGIS database, roles, migrations, the source-neutral provenance / observation contract, the InSAR publication boundary, CRS and performance measurements, verification evidence |
 | 9 | [09-m3-environmental-acceptance.md](09-m3-environmental-acceptance.md) | **Milestone 3 (QA, integration, acceptance):** inventory, coverage and quality per county, boundaries, hydrology, processing extents, twin integration, performance; current decision (§F, 2026-11-24): technical **ACCEPTED WITH LIMITATIONS**, external distribution **NOT CLEARED**. The earlier "PARTIALLY ACCEPTED" (§1) and "INCOMPLETE" (§R) decisions are kept as history |
 | 10 | [`twin/inventory/README.md`](../../twin/inventory/README.md) | **Milestone 4 (building inventory):** the batch pipeline, remediations R1 / R2, the Stage 3 real-data execution and what acceptance still needs (§F). The planned `10-m4-building-inventory.md` was never written; that README is the M4 record |
@@ -66,10 +76,15 @@ territories of Nairobi, Mombasa and Nakuru counties**.
 | 12d | [m5-2/ws1-bandit-closure-report.md](m5-2/ws1-bandit-closure-report.md) | **M5.2 WS1 Bandit closure and acceptance verification:** the last five Bandit findings closed in the M3 input downloader (HTTPS-only allowlist, redirect and resolved-address checks, timeouts, size limits); §16 the acceptance verification — outcome **NOT COMPLETE** (CHIRPS size limit unverified), environment-proxy decision OD-20. The [owner decision register](m5-2/owner-decision-register.md) now runs OD-1 … OD-21 |
 | 12b | [14-m6-3d-twin-baseline.md](14-m6-3d-twin-baseline.md) | **Milestone 6 (implementation candidate):** LoD1 building tiles (OGC 3D Tiles 1.1) from the M4 inventory, terrain, authenticated delivery, the 3D view with selection by `wsp_id` / candidate, the renderer comparison harness; what was verified on the real pilot, what Stage 2 must still do |
 | 12e | [15-commerce-development-plan-m7-m13.md](15-commerce-development-plan-m7-m13.md) | **Commerce workstream across M7 – M13 (planned, owner directive 2026-12-04):** one Commerce work package per milestone (identity → governance and isolation → operations → money → discovery → shop floor → reputation and acceptance), feature traceability F-01 … F-55, integration contracts, open decisions OD-27 … OD-39 — start here for any milestone's Commerce scope |
+| 12f | [16](16-m7-csv-data-contribution.md) · [17](17-m7-engineering-hardening-2026-12-05.md) · [18](18-m7-security-hardening-2026-12-06.md) · [20](20-m8-flood-hazard-screening.md) · [21](21-m8-hardening-completion-2026-12-07.md) · [22](22-m9-landslide-susceptibility-screening.md) · [23](23-m10-critical-infrastructure.md) · [25](25-m11-urban-planning-and-commerce-discovery.md) | **Milestone records M7 – M11** (engineering records; none is an Owner acceptance). The Commerce work-package records are in [`docs/commerce/`](../commerce/) |
+| 12g | [m12/assignment-2026-12-17.md](m12/assignment-2026-12-17.md) | **M12 and prior-milestone hardening — the Owner's assignment of 2026-12-17 as requirements:** H-C11, H-C10, H-SEED, M12-COND, M12-ACC, M12-BIM, M12-INSAR, AC-C12-1 … 8. The M12 Core record (`26-m12-building-condition-and-property-intelligence.md`) and the WP-C12 record (`docs/commerce/wp-c12-acceptance-record.md`) are written by their workstreams; the DPIA draft is [`docs/privacy/dpia-m12-building-condition-and-shop-floor.md`](../privacy/dpia-m12-building-condition-and-shop-floor.md) |
+| 12h | [24-m17-regional-accessibility-adaptive-security-pq-agility.md](24-m17-regional-accessibility-adaptive-security-pq-agility.md) | **M17 (defined, not started):** the final milestone of the original M1 – M17 programme; §12 its relation to M18 – M23 |
+| 12i | [`docs/product/`](../product/README.md) | **The product programme M13 – M23 (added 2026-12-17):** [integrated roadmap](../product/roadmap-m13-m23.md) (one section per milestone: scope, agreed / proposed / open decisions, users and surfaces, foundations, gates, proposed acceptance), [the two data pathways](../product/two-tap-data-pathways.md), the [Product Capability Register](../product/capability-register.md) (including orphaned backend capability), and the Owner's [source documents](../product/source/) |
+| 12j | [milestones/](milestones/README.md) | **The single source of truth for "where is M<N>?":** machine-readable milestone definitions, recorded results and the generated [STATUS.md](milestones/STATUS.md); the development standard and the `pe-audit` tool |
 | 13 | [engineering-acceptance-register.md](engineering-acceptance-register.md) | **The engineering acceptance register:** every engineering requirement of the current phase with its numerical target, test conditions, command, measured result, status and evidence; the requirements deferred to real-world evaluation; ADC-01 … ADC-12 |
 | — | [../engineering-collaboration-standard.md](../engineering-collaboration-standard.md) | **The owner's permanent engineering collaboration standard** (Part I: ownership, prompts, regression and privacy acceptance, defect verification, evidence, human review, publication approval) with the dated assignment of 2026-12-01 (Part II: the sequencing direction — engineering phase first, then the full-scale data population, then real-world evaluation) |
 | — | [../privacy/](../privacy/README.md) | **The platform privacy and data-access policy** (canonical), its requirements traceability record, the access matrix and the recommended retention schedule — cross-cutting; implemented inside the existing milestones |
-| — | [decisions/](decisions/README.md) | Architecture decision records ADR-0001 to ADR-0015 (0013 rainfall providers, 0014 adaptive data contribution, 0015 Commerce workstream M7 – M13) |
+| — | [decisions/](decisions/README.md) | Architecture decision records ADR-0001 to ADR-0015 (0013 rainfall providers, 0014 adaptive data contribution, 0015 Commerce workstream M7 – M13; added 2026-12-17: 0016 programme extension M18 – M23, 0017 two data pathways) |
 | — | Diagrams: [system context](diagrams/01-system-context.md) · [containers](diagrams/02-container-architecture.md) · [data lifecycle](diagrams/03-data-lifecycle.md) · [identity ERD](diagrams/04-asset-identity-erd.md) · [trust boundaries](diagrams/05-security-trust-boundaries.md) | Mermaid |
 
 ## Ground rules this package enforces
@@ -93,6 +108,9 @@ and left for the named milestone to fix.
 ## Where to start now
 
 1. The status table above, then the [engineering acceptance register](engineering-acceptance-register.md).
+0. *(2026-12-17)* [`milestones/STATUS.md`](milestones/STATUS.md) for the live state, and the
+   [product roadmap](../product/roadmap-m13-m23.md) for what comes after M12. Items 1 – 4 below are the list of
+   2026-11-30; the decision register now runs OD-1 … OD-57 (its "Update — 2026-12-17" lists every open decision).
 2. The open owner decisions: [m5-2/owner-decision-register.md](m5-2/owner-decision-register.md) (OD-1 … OD-21, reviewed 2026-11-30) and
    [m5-1/owner-decisions.md](m5-1/owner-decisions.md) (D-1 … D-12).
 3. The next milestones and their dependencies: [07 §2](07-milestone-dependencies-and-risk-register.md#2-milestone-mapping).

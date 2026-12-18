@@ -12,6 +12,17 @@
 > platform policy governs; §5 below (retention, provisional) is kept as the earlier record and is superseded as a
 > recommendation by the platform schedule (owner decision OD-24).
 >
+> **Pointer (2026-12-17) — the platform-wide classification and reauthentication are planned in M18.** The classes
+> C0 – C5 below classify **twin data**. The product vision adds a platform-wide requirement: a classification of data
+> **and actions** (view, edit, export, delete, assign permissions, authorise transactions) by role, business scope
+> and operation (WD-26), sensitive-action reauthentication with short-lived, operation-bound grants that never grant
+> permissions (WD-25, WD-27), an encryption and key-management architecture, independent audit checkpoints, export
+> controls and backup / restore proof. These are work packages M18-E … M18-J of the
+> [product roadmap](../product/roadmap-m13-m23.md#m18); they extend this document's scheme and the
+> [platform privacy policy](../privacy/README.md) and are not built yet. Nothing below is changed by this pointer.
+> The M12 data-protection impact assessment (draft, not approved):
+> [`docs/privacy/dpia-m12-building-condition-and-shop-floor.md`](../privacy/dpia-m12-building-condition-and-shop-floor.md).
+>
 > **Legal note:** this is an engineering design, not legal advice. Legal obligations under the Kenya
 > Data Protection Act, 2019 and the ODPC regulations must be confirmed by qualified counsel. The
 > regulatory facts below are graded `S` (search-attributed, page not read; see

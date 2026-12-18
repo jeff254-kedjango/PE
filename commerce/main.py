@@ -269,6 +269,11 @@ app.include_router(finance_router, prefix="/api/v1")
 from PE.commerce.routers.discovery import router as discovery_router  # noqa: E402
 app.include_router(discovery_router, prefix="/api/v1")
 
+# M12 / WP-C12: the shop-floor authority door — the Weespas realtime service asks it, per action, whether the signed-in
+# person may act for a shop (routers/shop_floor.py). No conversation content enters Commerce through it.
+from PE.commerce.routers.shop_floor import router as shop_floor_router  # noqa: E402
+app.include_router(shop_floor_router, prefix="/api/v1")
+
 # AC-C8-6: every route declares its permission (core/permissions.py). An application with an undeclared route does
 # not start — it is refused here, at import, not found later.
 permissions.check_routes(app)

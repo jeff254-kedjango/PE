@@ -40,6 +40,17 @@ What this module serves (plan 15 §9; docs/commerce/public-discovery-contract.md
     UNAVAILABLE (``available: false``, no average, no count): an unknown-provenance review is never counted, and
     "no rating" is never claimed either. No review is deleted; no new review, moderation or ranking.
 
+  * SYNTHETIC PROVENANCE (2026-12-17, THE TWO-TAP RULE). Every shop card and product card carries
+    ``provenance: {"development_data": true | false | null, "basis": "synthetic_provenance"}`` — whether the shop (or
+    its business), or the product (its listing, or its shop) is recorded as development-generated in the durable
+    ``synthetic_provenance`` table. ``null`` = the provenance could not be read: UNKNOWN, never "genuine" (the clients
+    label it). The tap is this service's EXISTING environment setting (``COMMERCE_ENV``):
+      DEVELOPMENT  development-generated shops and products are served, each flagged ``development_data: true``;
+      PRODUCTION   they are EXCLUDED from every discovery answer in the database query itself (lists, one shop, the
+                   catalogue, buildings, street, comparison), whatever any flag says; and when the provenance cannot
+                   be read every discovery route answers 503 ``provenance-unavailable`` — fail closed, never a card
+                   of unknown provenance presented as genuine.
+
 Reads only. Every query here runs as the restricted runtime role with NO shop context: the public-read policies of
 shops, listings, reviews, neighbourhoods, shop settings / hours, and the owner-owned, non-updatable view
 ``public_business_names`` (core/rls.py VIEWS: the trading name of an ACTIVE business, nothing else). A shop of a
@@ -52,11 +63,12 @@ import math
 from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence
 
-from sqlalchemy import column, exists, func, or_, select, table
+from sqlalchemy import and_, column, exists, func, or_, select, table
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from PE.commerce.core import categories
+from PE.commerce.core.config import settings
 from PE.commerce.core.database import utcnow
 from PE.commerce.models.listing import POST_KIND_PRODUCT, Listing
 from PE.commerce.models.neighbourhood import Neighbourhood
@@ -77,6 +89,7 @@ STREET_LENGTH_MAX_M = 5_000.0         # a street segment, not a city
 STREET_WIDTH_DEFAULT_M, STREET_WIDTH_MAX_M = 40.0, 200.0
 STREET_RESULT_MAX = 200
 Q_MAX = 80
+PRODUCT_IDS_MAX = 50                  # ``id`` filter of the products route (a product comparison asks 2 … 4)
 BBOX_MAX_DEG = 0.5                    # a bounding box larger than ~55 km on a side is refused
 
 # The older guard: reviews written by the documented synthetic demo seeders (reviewer id prefix). The source of truth
@@ -89,6 +102,8 @@ synthetic_provenance = table("synthetic_provenance", column("entity_kind"), colu
 # What a review rests on, by provenance kind: a review is synthetic when ANY of these is recorded.
 SYNTHETIC_REVIEW_KINDS = ("review", "order", "account", "listing", "shop")
 RATINGS_UNAVAILABLE = "provenance-unreadable"
+PROVENANCE_BASIS = "synthetic_provenance"
+PROVENANCE_UNAVAILABLE = "provenance-unavailable"
 RATING_BASIS = "verified_purchase"    # services/reviews.py: the buyer of a SETTLED order, once per order
 RATING_SCOPE = "seller"               # the existing mechanism summarises per seller (reviews.seller_id)
 NEIGHBOURHOOD_BASIS = ("commerce neighbourhood rectangle (development / reverse-geocode area, approximate) — "
@@ -251,11 +266,75 @@ def _area_by_slug(areas: list[_Area], slug: Optional[str]) -> Optional[_Area]:
     raise OperationError(422, "neighbourhood-unknown")
 
 
-# ----------------------------- ratings (the existing verified mechanism) -----------------------------
+# ----------------------------- synthetic provenance: the two taps -----------------------------
 
 def _synthetic(kind: str, ref):
     return exists(select(synthetic_provenance.c.entity_id).where(
         synthetic_provenance.c.entity_kind == kind, synthetic_provenance.c.entity_id == ref))
+
+
+def production() -> bool:
+    """The tap: this service's existing environment setting (COMMERCE_ENV). No other mode authority."""
+    return bool(settings.is_production())
+
+
+def _guarded(db: Session, run):
+    """Run a read of a development table; ``DBAPIError`` when it is absent / unreadable. On PostgreSQL inside a
+    savepoint (a failed statement would otherwise abort the request's transaction)."""
+    if db.get_bind().dialect.name == "postgresql":
+        with db.begin_nested():
+            return run()
+    return run()
+
+
+def recorded_synthetic(db: Session, wanted: dict[str, Iterable[str]]) -> Optional[set[tuple[str, str]]]:
+    """The (kind, id) pairs of ``wanted`` ({kind: ids}) recorded as development-generated. ``None`` when the provenance
+    cannot be read (UNKNOWN — never read as "none recorded")."""
+    p = synthetic_provenance.c
+    clauses = []
+    for kind, ids in wanted.items():
+        ids = sorted({str(i) for i in ids if i})
+        if ids:
+            clauses.append(and_(p.entity_kind == kind, p.entity_id.in_(ids)))
+    stmt = (select(p.entity_kind, p.entity_id).where(or_(*clauses)) if clauses
+            else select(p.entity_kind, p.entity_id).limit(1))            # nothing asked: still prove it is readable
+    try:
+        rows = _guarded(db, lambda: db.execute(stmt).all())
+    except DBAPIError as exc:
+        logger.warning("discovery provenance unreadable (%s: %s)", type(getattr(exc, "orig", exc)).__name__,
+                       str(getattr(exc, "orig", exc)).splitlines()[0][:200])
+        return None
+    return {(str(k), str(i)) for k, i in rows} if clauses else set()
+
+
+def require_tap(db: Session) -> None:
+    """PRODUCTION: discovery answers only when the provenance is readable (503 otherwise — fail closed). The exclusion
+    itself is in the queries (``_genuine_shop`` / ``_genuine_listing``). DEVELOPMENT: nothing to require."""
+    if production() and recorded_synthetic(db, {}) is None:
+        raise OperationError(503, PROVENANCE_UNAVAILABLE)
+
+
+def _genuine_shop():
+    """Not recorded as development-generated: neither the shop nor its business."""
+    return and_(~_synthetic("shop", Shop.id), ~_synthetic("business", Shop.business_id))
+
+
+def _genuine_listing():
+    return ~_synthetic("listing", Listing.id)
+
+
+def _shop_development(shops: Iterable[Shop], recorded: Optional[set]) -> dict[str, Optional[bool]]:
+    """shop id → development-generated? (None: unknown)."""
+    return {str(s.id): (None if recorded is None else
+                        (("shop", str(s.id)) in recorded or ("business", str(s.business_id)) in recorded))
+            for s in shops}
+
+
+def provenance_out(development: Optional[bool]) -> dict:
+    return {"development_data": development, "basis": PROVENANCE_BASIS}
+
+
+# ----------------------------- ratings (the existing verified mechanism) -----------------------------
 
 
 def verified_ratings(db: Session, seller_ids: Iterable[str]) -> Optional[dict[str, tuple[float, int]]]:
@@ -300,9 +379,11 @@ def _rating_out(ratings: Optional[dict], seller_id) -> dict:
 # ----------------------------- cards -----------------------------
 
 def _eligible(db: Session):
-    """Shops of ACTIVE businesses, with their published trading name."""
-    return (db.query(Shop, public_business_names.c.trading_name)
-            .join(public_business_names, public_business_names.c.business_id == Shop.business_id))
+    """Shops of ACTIVE businesses, with their published trading name. PRODUCTION: never a development-generated
+    shop or business (excluded here, in the query)."""
+    q = (db.query(Shop, public_business_names.c.trading_name)
+         .join(public_business_names, public_business_names.c.business_id == Shop.business_id))
+    return q.filter(_genuine_shop()) if production() else q
 
 
 def _building_out(shop: Shop) -> Optional[dict]:
@@ -320,7 +401,8 @@ def _location_out(shop: Shop) -> dict:
             "basis": "shop_published_point"}
 
 
-def shop_card(shop: Shop, trading_name: Optional[str], areas: list[_Area], ratings: dict) -> dict:
+def shop_card(shop: Shop, trading_name: Optional[str], areas: list[_Area], ratings: dict,
+              development: Optional[bool] = None) -> dict:
     area = _resolve(areas, shop.lat, shop.lng) if shop.location_status == LOCATION_MAPPED else None
     return {
         "shop_id": str(shop.id),
@@ -334,13 +416,16 @@ def shop_card(shop: Shop, trading_name: Optional[str], areas: list[_Area], ratin
         "building": _building_out(shop),
         "neighbourhood": {"slug": area.slug, "name": area.name} if area else None,
         "rating": _rating_out(ratings, shop.seller_id),
+        "provenance": provenance_out(development),
     }
 
 
 def _cards(db: Session, rows, areas: Optional[list[_Area]] = None) -> list[dict]:
     areas = _areas(db) if areas is None else areas
     ratings = verified_ratings(db, [s.seller_id for s, _t in rows])
-    return [shop_card(s, t, areas, ratings) for s, t in rows]
+    dev = _shop_development([s for s, _t in rows], recorded_synthetic(
+        db, {"shop": [s.id for s, _t in rows], "business": [s.business_id for s, _t in rows]}))
+    return [shop_card(s, t, areas, ratings, dev[str(s.id)]) for s, t in rows]
 
 
 def _has_public_item(product_category: Optional[str] = None):
@@ -349,6 +434,8 @@ def _has_public_item(product_category: Optional[str] = None):
         & (Listing.stock_qty > 0)
     if product_category is not None:
         q = q & (Listing.product_category == product_category)
+    if production():
+        q = q & _genuine_listing()
     return Listing.__table__.select().where(q).exists()
 
 
@@ -367,6 +454,7 @@ def search_shops(db: Session, *, shop_category: Optional[str] = None, product_ca
                  neighbourhood: Optional[str] = None, ward: Optional[str] = None, q: Optional[str] = None,
                  bbox: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None) -> dict:
     """Shop cards, ordered by shop id (keyset cursor). Filters combine (AND)."""
+    require_tap(db)
     check_ward(ward)
     _check_shop_category(shop_category)
     _check_product_category(product_category)
@@ -422,6 +510,7 @@ def search_shops(db: Session, *, shop_category: Optional[str] = None, product_ca
 
 def shop(db: Session, shop_id: str) -> dict:
     """One shop's card with its published opening status and fulfilment options; 404 unless discoverable."""
+    require_tap(db)
     row = _eligible(db).filter(Shop.id == shop_id).one_or_none()
     if row is None:
         raise OperationError(404, "not-found")
@@ -440,6 +529,7 @@ def buildings(db: Session, wsp_ids: Sequence[str]) -> dict:
     """Shop cards of up to BUILDINGS_BATCH_MAX canonical building identities, grouped by building. Only shops the twin
     LINKED (exact ``wsp_id``) with a point, of active businesses; every shop its own card. A building with none is
     absent — never an error, never a nearest-building guess."""
+    require_tap(db)
     asked = list(dict.fromkeys(wsp_ids))
     if not 1 <= len(asked) <= BUILDINGS_BATCH_MAX:
         raise OperationError(422, "wsp-id-count")
@@ -463,6 +553,7 @@ def street(db: Session, line: str, *, width_m: Optional[float] = None, shop_cate
            product_category: Optional[str] = None) -> dict:
     """The discoverable shops whose own published point lies within ``width_m`` of the supplied centreline, ordered
     along it (``along_m``), each with its distance off the line (``offset_m``)."""
+    require_tap(db)
     pts = parse_line(line)
     width = STREET_WIDTH_DEFAULT_M if width_m is None else float(width_m)
     if not (math.isfinite(width) and 1 <= width <= STREET_WIDTH_MAX_M):
@@ -500,6 +591,7 @@ def street(db: Session, line: str, *, width_m: Optional[float] = None, shop_cate
 def compare(db: Session, shop_ids: Sequence[str]) -> dict:
     """COMPARE_MIN … COMPARE_MAX discoverable shops side by side (the first is the path's). 404 if any is not
     discoverable (no partial comparison)."""
+    require_tap(db)
     ids = list(dict.fromkeys(shop_ids))
     if not COMPARE_MIN <= len(ids) <= COMPARE_MAX:
         raise OperationError(422, "compare-count")
@@ -518,9 +610,11 @@ def compare(db: Session, shop_ids: Sequence[str]) -> dict:
 def _catalogue_summary(db: Session, shop_id: str) -> dict:
     """Of the shop's PUBLIC catalogue only (the items anybody can list at GET /shops/{id}/items). Prices are the
     public item's own (services/catalogue_items.public_item_out: a variant item is priced by its active variants)."""
-    rows = (db.query(Listing).filter(Listing.shop_id == shop_id, Listing.is_public_clause(),
+    query = db.query(Listing).filter(Listing.shop_id == shop_id, Listing.is_public_clause(),
                                      Listing.post_kind == POST_KIND_PRODUCT, Listing.stock_qty > 0)
-            .order_by(Listing.id).limit(500).all())
+    if production():
+        query = query.filter(_genuine_listing())
+    rows = query.order_by(Listing.id).limit(500).all()
     now = utcnow()
     offers = pricing.live_offers(db, shop_id, now) if rows else []
     variants = catalogue_items.variants_of(db, [str(r.id) for r in rows if r.has_variants], active_only=True)
@@ -541,10 +635,15 @@ def _catalogue_summary(db: Session, shop_id: str) -> dict:
 def search_products(db: Session, *, product_category: Optional[str] = None, shop_category: Optional[str] = None,
                     neighbourhood: Optional[str] = None, ward: Optional[str] = None, q: Optional[str] = None,
                     bbox: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None,
-                    shop_id: Optional[str] = None) -> dict:
+                    shop_id: Optional[str] = None, ids: Optional[Sequence[str]] = None) -> dict:
     """Product cards (published, active, in stock) of discoverable shops, newest first, each with its shop's card.
     ``shop_id``: one shop's public catalogue (the Twin workbench's catalogue view) — the same published items as
-    GET /shops/{shop_id}/items, nothing more."""
+    GET /shops/{shop_id}/items, nothing more. ``ids`` (1 … PRODUCT_IDS_MAX product ids): exactly those products that
+    are discoverable — what a side-by-side PRODUCT comparison asks (an undiscoverable id is simply absent)."""
+    require_tap(db)
+    ids = list(dict.fromkeys(str(i) for i in ids)) if ids else None
+    if ids is not None and not 1 <= len(ids) <= PRODUCT_IDS_MAX:
+        raise OperationError(422, "product-id-count")
     check_ward(ward)
     _check_shop_category(shop_category)
     _check_product_category(product_category)
@@ -557,6 +656,10 @@ def search_products(db: Session, *, product_category: Optional[str] = None, shop
              .join(Shop, Shop.id == Listing.shop_id)
              .join(public_business_names, public_business_names.c.business_id == Shop.business_id)
              .filter(Listing.is_public_clause(), Listing.post_kind == POST_KIND_PRODUCT, Listing.stock_qty > 0))
+    if production():
+        query = query.filter(_genuine_shop(), _genuine_listing())
+    if ids is not None:
+        query = query.filter(Listing.id.in_(ids))
     if product_category is not None:
         query = query.filter(Listing.product_category == product_category)
     if shop_category is not None:
@@ -597,12 +700,19 @@ def search_products(db: Session, *, product_category: Optional[str] = None, shop
     variants = catalogue_items.variants_of(db, [str(lst.id) for lst, _s, _t in picked if lst.has_variants],
                                            active_only=True)
     ratings = verified_ratings(db, [s.seller_id for _l, s, _t in picked])
+    recorded = recorded_synthetic(db, {"shop": [s.id for _l, s, _t in picked],
+                                       "business": [s.business_id for _l, s, _t in picked],
+                                       "listing": [lst.id for lst, _s, _t in picked]})
+    shop_dev = _shop_development([s for _l, s, _t in picked], recorded)
     items = []
     for lst, s, t in picked:
         item = catalogue_items.public_item_out(lst, s.business_id, variants.get(str(lst.id), []),
                                                offers.get(str(s.id), []), now)
         item = {k: item[k] for k in PRODUCT_FIELDS}
-        item["shop"] = shop_card(s, t, areas, ratings)
+        dev = shop_dev[str(s.id)]
+        item["shop"] = shop_card(s, t, areas, ratings, dev)
+        # a product is development data when its listing is recorded, or its shop is (unknown stays unknown)
+        item["provenance"] = provenance_out(None if recorded is None else bool(dev or ("listing", str(lst.id)) in recorded))
         items.append(item)
     nxt = None
     if more and picked:
@@ -626,7 +736,10 @@ DEV_PLACEMENTS_MAX = 500
 
 def dev_placements(db: Session, bbox: Optional[str]) -> dict:
     """Simulated development placements of discoverable shops inside ``bbox`` (required). 409 when the development
-    table is absent or unreadable (e.g. any production-like database) — unavailable, never an empty answer."""
+    table is absent or unreadable (e.g. any production-like database) — unavailable, never an empty answer. Refused
+    outright in production (the route answers 404 first; this is the service's own guard)."""
+    if production():
+        raise OperationError(404, "not-found")
     box = parse_bbox(bbox)
     if box is None:
         raise OperationError(422, "bbox-required")
@@ -636,13 +749,13 @@ def dev_placements(db: Session, bbox: Optional[str]) -> dict:
              .join(Shop, Shop.id == p.shop_id)
              .join(public_business_names, public_business_names.c.business_id == Shop.business_id)
              .filter(p.lat >= s_, p.lat <= n, p.lng >= w, p.lng <= e)
+             # a shop the twin LINKED to a building (a development identity through the reference workflow) is shown
+             # under that building — its simulated placement is superseded and no longer served
+             .filter(or_(Shop.wsp_id.is_(None), Shop.building_identity_status.is_(None),
+                         Shop.building_identity_status != building_identity.LINKED))
              .order_by(p.shop_id).limit(DEV_PLACEMENTS_MAX + 1))
     try:
-        if db.get_bind().dialect.name == "postgresql":
-            with db.begin_nested():
-                rows = query.all()
-        else:
-            rows = query.all()
+        rows = _guarded(db, query.all)
     except DBAPIError:
         raise OperationError(409, "dev-placements-unavailable")
     out = [{"shop_id": str(sid), "name": name, "lat": float(lat), "lng": float(lng), "county_code": county,
@@ -683,13 +796,23 @@ def contract() -> dict:
                        "rule": "wsp_id, business_id and shop_id are distinct; one building may hold many shops of "
                                "many businesses; one business may have shops in many buildings"},
         "building_rule": ("a shop is under a building only when the twin LINKED its reference to that canonical "
-                          "wsp_id; never by proximity or candidate footprint; the client confirms the identity is an "
-                          "active, admitted, non-simulated building at the twin before drawing a marker"),
+                          "wsp_id; never by proximity or candidate footprint; the identity is confirmed at the twin "
+                          "(GET /v1/assets/{wsp_id} discovery_eligibility, pe-twin-discovery-eligibility/1: active, "
+                          "permanent, currently valid, exactly one current identity, admitted, origin on the "
+                          "environment's allowlist) before any marker is drawn — production: real-data identities "
+                          "only; development: also development identities, labelled Development data"),
         "rating": {"basis": RATING_BASIS, "scope": RATING_SCOPE,
                    "excluded": ("every review whose review, order, reviewer account, listing or shop is recorded in "
                                 "synthetic_provenance (development-generated); also the historical seeder prefix "
                                 "'demo-…'"),
                    "unavailable": "available=false (no average, no count) when the provenance cannot be read"},
+        "provenance": {"field": "provenance.development_data (true | false | null) on every shop card and product card",
+                       "basis": PROVENANCE_BASIS,
+                       "unknown": "null when the provenance cannot be read: unknown, never genuine",
+                       "environment": "production" if production() else "development",
+                       "production": ("development-generated shops and products are excluded from every answer; "
+                                      "503 provenance-unavailable when the provenance cannot be read"),
+                       "development": "development-generated shops and products are served, each flagged"},
         "neighbourhood_basis": NEIGHBOURHOOD_BASIS,
         "wards": {"available": False, "reason": WARD_UNAVAILABLE},
         "never_public": ["stock quantities", "supplier data and prices", "sales and finance figures",
@@ -698,5 +821,6 @@ def contract() -> dict:
                          "registration references", "legal name", "owner identity"],
         "limits": {"buildings_batch_max": BUILDINGS_BATCH_MAX, "page_max": PAGE_MAX, "compare_max": COMPARE_MAX,
                    "street_points_max": STREET_POINTS_MAX, "street_length_max_m": STREET_LENGTH_MAX_M,
-                   "street_width_max_m": STREET_WIDTH_MAX_M, "bbox_max_deg": BBOX_MAX_DEG},
+                   "street_width_max_m": STREET_WIDTH_MAX_M, "bbox_max_deg": BBOX_MAX_DEG,
+                   "product_ids_max": PRODUCT_IDS_MAX},
     }

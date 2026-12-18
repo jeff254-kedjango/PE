@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# dev/audit/pe-audit — the self-audit tool (== python -m PE.dev.audit): sync | status | run | gate | render | record.
+# Picks a Python >= 3.11 (tomllib): $PE_AUDIT_PYTHON, a project virtualenv (.ci-work/venvs), or python3.x on PATH.
+set -euo pipefail
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ok() { [ -n "$1" ] && command -v "$1" >/dev/null 2>&1 && "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; }
+py=""
+for c in "${PE_AUDIT_PYTHON:-}" "$repo/.ci-work/venvs/twin/bin/python" "$repo/.ci-work/venvs/commerce/bin/python" \
+         "$repo/.ci-work/venvs/weespas/bin/python" python3.13 python3.12 python3.11 python3; do
+  if ok "$c"; then py="$c"; break; fi
+done
+[ -n "$py" ] || { echo "pe-audit: no Python >= 3.11 found (set PE_AUDIT_PYTHON, or create a project virtualenv: ci/test-backend.sh twin --collect-only)" >&2; exit 3; }
+if [ "$(basename "$repo")" = PE ]; then root="$(dirname "$repo")"
+else root="$repo/.ci-work/audit-root"; mkdir -p "$root"; [ -e "$root/PE" ] || ln -s "$repo" "$root/PE"; fi
+cd "$root"
+PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1 exec "$py" -m PE.dev.audit "$@"

@@ -1,0 +1,17 @@
+{
+  "criteria": {
+    "M2-BND-1": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Gate 'boundaries' of the M3 final remediation (basis: boundary_authority_adr0012; internal_engineering_use_authorized). M2 itself loaded no boundary (08 R-M2-3: 'M2 follow-up / M3'); the boundaries were loaded and checked in M3. 09 §5.1: OCHA containment 100 %, overlaps 0 %, gaps 0 % — PASS; geoBoundaries against the OCHA outline: 4 counties below 99.5 % — informational only. No commit is named by the record.",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "5783a9a25b9fa396680dbd87c2c0b9e673ef8cfd0b42c51151802e7a838d8381",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS"
+    }
+  },
+  "milestone": "M2",
+  "schema": "pe-audit-result/1"
+}

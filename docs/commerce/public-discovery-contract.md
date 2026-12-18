@@ -1,7 +1,8 @@
 # Public discovery contract `pe-commerce-discovery/1` (M11 / WP-C11)
 
-Status: engineering contract, implemented 2026-12-16, hardened in round 3 the same day (uncommitted; not an Owner
-acceptance). Producer: Commerce
+Status: engineering contract, implemented 2026-12-16, hardened in round 3 the same day, and again on 2026-12-17
+(identity verification at the Twin registry, THE TWO-TAP RULE, synthetic provenance — §2a, §4a, §5; additive fields
+and one additive query parameter, same format) — uncommitted; not an Owner acceptance. Producer: Commerce
 (`commerce/routers/discovery.py`, `commerce/services/discovery.py`). Allow-list: the response models in
 `commerce/schemas/discovery.py`. Integration contract IC-4 of plan 15 §13.2.
 
@@ -63,6 +64,72 @@ A Commerce failure is explicit: list routes answer `{"format", "<list>": null, "
 `{"code": "discovery-unavailable", "reason": …}`. Commerce's own 404 / 409 / 422 are relayed with their code. A
 successful answer carries `"partial": false, "status": "ok"`.
 
+## 2a. THE TWO TAPS (2026-12-17) — environment-dependent, server-enforced
+
+The tap is each service's EXISTING environment setting. There is no other mode authority and no client flag.
+
+| Service | Setting | DEVELOPMENT tap | PRODUCTION tap |
+|---|---|---|---|
+| Commerce | `COMMERCE_ENV` | development-generated shops and products (recorded in `synthetic_provenance`) are served, each flagged `provenance.development_data: true`; an unreadable provenance is `null` (unknown) | they are EXCLUDED from every answer in the query itself (lists, one shop → 404, catalogue, buildings, street, comparison, product ids, the catalogue summary, the product-category filter); unreadable provenance → every route **503 `provenance-unavailable`**; `/dev/placements` 404 whatever the flag says |
+| Twin API | `TWIN_ENV` | origin allowlist `satellite_derived`, `field_observation`, `external_reference`, **`simulated`**: DEVELOPMENT identities (origin `simulated`, or a non-`real_data` admission, or geometry resting on simulation) are eligible, flagged `development_data: true` | origin allowlist `satellite_derived`, `field_observation`, `external_reference`, admitted from a `real_data` run, geometry not resting on simulation — nothing else, whatever any flag says |
+| Weespas | `APP_ENV` (`development` / `test` vs anything else) | passes the twin's development identities on (flagged) and every card with its provenance | refuses a development identity (`development-identity-refused`), refuses any answer of a development twin (`twin-environment-mismatch`), and drops every card / product whose `provenance.development_data` is not exactly `false` — true, unknown or absent (`withheld_development` counts them); `shops/{id}` and `compare` answer 404 for such a shop |
+
+Switching taps = pointing the environment at real data and the production setting. Same code, same screens.
+
+**The identity authority's verdict** — `GET /v1/assets/{wsp_id}` on the twin API carries, for every reader, the
+read-only block `discovery_eligibility` (contract `pe-twin-discovery-eligibility/1`, `twin/api/discovery_eligibility.py`;
+no migration — computed from the asset row, the identity ledger, `v_identity_admission` and the lineage):
+
+```json
+{"contract": "pe-twin-discovery-eligibility/1", "environment": "development", "eligible": true,
+ "development_data": true, "origin_class": "simulated",
+ "origin_allowlist": ["satellite_derived", "field_observation", "external_reference", "simulated"],
+ "evidence_class": "artificial_test_fixture", "permanent": true, "valid_now": true, "current_identities": 1,
+ "admission_present": true, "reasons": []}
+```
+
+`eligible` is true only when ALL hold: a canonical `wsp:building:<ULID>` of kind `building`; `status = active` and
+permanent (issued by the identity ledger); validity current (`valid_from` null — an open start — or ≤ now, and
+`valid_to` null or > now; a set but unreadable bound fails); EXACTLY ONE current identity, itself; the admission
+record present; the origin on the environment's allowlist (and, in production, a `real_data` admission not resting on
+simulation). `reasons` lists every failed condition: `not-canonical-building-identity`, `not-building`, `inactive`,
+`not-permanent`, `validity-unknown`, `not-yet-valid`, `expired`, `no-current-identity`, `ambiguous-current-identity`,
+`superseded`, `not-admitted`, `origin-not-allowlisted`, `development-identity-refused`, `evidence-not-real-data`,
+`rests-on-simulation`.
+
+**Weespas verifies server-side** (`weespas/services/twin_identity_client.py`; setting `TWIN_API_URL`, empty ⇒ nothing
+can be verified ⇒ everything building-linked is withheld). For each identity it asks the twin once — a telemetry-scoped
+token minted for the caller (`sub`, `role: "user"`, `sid`, `ae`, lifetime `twin_identity_token_ttl_s` = 60 s, clamped
+10 … 300 s; never returned, logged or put in a URL), connect ≤ 2 s, read ≤ `twin_read_timeout_s` = 3 s, at most 8 in
+parallel under one deadline (4 s for the marker route; 2 s for the buildings named by the cards of a list answer — a
+list never waits long: what is not confirmed in time is withheld as unverified and asked again by the next request), zero retries, no redirect followed — and re-checks the whole answer itself
+(canonical id asked, `kind`, `status`, `identity.permanent`, `identity.valid_from` / `valid_to`,
+`identity.current == [wsp_id]`, `admission_record.present`, the `discovery_eligibility` block well-formed, consistent
+and `eligible`, the origin on its allowlist, then Weespas' own tap). Verdict `eligible` | `ineligible` (a decided no:
+`inactive`, `expired`, `not-permanent`, `ambiguous-current-identity`, `not-admitted`, `unresolved` (404),
+`not-canonical`, `twin-refused`, `development-identity-refused`, …) | `unverified` (`twin-timeout`,
+`twin-unreachable`, `twin-error`, `twin-auth-refused`, `twin-malformed`, `twin-not-configured`,
+`session-not-bound`). Neither `ineligible` nor `unverified` ever yields a shop under a building.
+
+What the Weespas door adds to its answers (the Twin client reads these; Commerce's own documents are unchanged):
+
+- `GET /insar/discovery/buildings` — each passed building: `"identity": {"state": "eligible", "development_data":
+  bool, "origin_class": str}`; every other building that had shops: `"withheld": [{"wsp_id", "state": "ineligible" |
+  "unverified", "reason", "shops": n}]` — WITHOUT its cards; plus `"environment": "development" | "production"`,
+  `"identity_check": "pe-twin-discovery-eligibility/1"`, `"withheld_development": n`. Asked afresh on every request.
+- every card of every route (`shops`, a product's `shop`, `street`, `shops/{id}`, `compare`, and the cards inside
+  `buildings`): when Commerce named a building, either `"building_identity": {"state": "eligible",
+  "development_data": bool}` (the `building` object is kept) or `"building": null` with `"building_identity":
+  {"state": "ineligible" | "unverified", "reason"}` (the shop stays discoverable by its own point; the association is
+  withheld). A card naming no building has no `building_identity`. Verdicts for these list routes are cached per
+  SESSION (`sub` + `sid` + `ae` + tap) for 30 s; only decided verdicts are cached, never an unverified one.
+- every card and product: `"provenance": {"development_data": true | false | null, "basis": "synthetic_provenance"}`
+  — passed through the allow-list, never stripped; an absent indicator leaves as `null` (unknown).
+- `GET /api/v1/trade/discovery/identities?wsp_id=…` (× 1 … 50 canonical building identities; an ordinary Weespas
+  session with a device session; the same rate limit) for the Weespas trade app, which reads Commerce directly:
+  `{"format": "pe-twin-identity-verdicts/1", "environment", "identity_check", "identities": [{"wsp_id", "state",
+  "reason", "development_data": bool | null}]}`. `/trade/discover` says a shop is in a building only for `eligible`.
+
 ## 3. Routes
 
 | Route | Query | Answer |
@@ -71,7 +138,7 @@ successful answer carries `"partial": false, "status": "ok"`.
 | `GET /api/v1/discovery/neighbourhoods` | — | the neighbourhood filter values; `wards: {available: false, reason}` |
 | `GET /api/v1/discovery/shops` | `shop_category`, `product_category`, `neighbourhood`, `ward`, `q`, `bbox`, `limit` (≤ 50), `cursor` | `ShopsPage` |
 | `GET /api/v1/discovery/shops/{shop_id}` | — | `{format, shop: ShopDetail}`; 404 unless discoverable |
-| `GET /api/v1/discovery/products` | `product_category`, `shop_category`, `neighbourhood`, `ward`, `q`, `bbox`, `shop_id` (one shop's public catalogue), `limit`, `cursor` | `ProductsPage` |
+| `GET /api/v1/discovery/products` | `product_category`, `shop_category`, `neighbourhood`, `ward`, `q`, `bbox`, `shop_id` (one shop's public catalogue), **`id` × 1 … 50** (2026-12-17: exactly those products that are discoverable — a side-by-side product comparison asks 2 … 4; an undiscoverable id is simply absent), `limit`, `cursor` | `ProductsPage` |
 | `GET /api/v1/discovery/buildings` | `wsp_id` × 1 … 50 (canonical) | `Buildings` |
 | `GET /api/v1/discovery/street` | `line=lng,lat;lng,lat…` (2 … 20 vertices, ≤ 5 km), `width_m` (1 … 200, default 40), `shop_category`, `product_category` | `Street` |
 | `GET /api/v1/discovery/compare/{shop_id}` | `with` × 0 … 3 | `{format, shops: [ComparedShop]}`; 404 if any shop is not discoverable |
@@ -79,8 +146,12 @@ successful answer carries `"partial": false, "status": "ok"`.
 
 Refusals (`{"detail": {"code": …}}`): 422 `shop-category-unknown`, `product-category-unknown`, `neighbourhood-unknown`,
 `bbox-invalid`, `bbox-too-large` (> 0.5° a side), `q-too-long`, `wsp-id-count`, `wsp-id-not-canonical`,
-`line-required`, `line-invalid`, `line-too-long`, `width-invalid`, `compare-count`, `cursor-invalid`; 404 `not-found`;
-409 `ward-boundaries-unavailable`.
+`line-required`, `line-invalid`, `line-too-long`, `width-invalid`, `compare-count`, `product-id-count`,
+`cursor-invalid`; 404 `not-found`; 409 `ward-boundaries-unavailable`; 503 `provenance-unavailable` (production tap
+only: the synthetic provenance cannot be read — fail closed).
+
+The route set is unchanged (9 routes). `GET /discovery/contract` additionally answers `provenance` (the field, its
+basis, the environment in force, what each tap does) and `limits.product_ids_max`.
 
 **Discoverable shop:** a shop of an ACTIVE business (a shop of a suspended business is in no answer).
 **Discoverable product:** a published, active, in-stock product item (`stock_qty > 0`) of a discoverable shop — the
@@ -99,9 +170,14 @@ Shop card (`ShopCard`) — every shop location is its own card:
   "building": {"wsp_id": "wsp:building:01J0…", "floor": "G", "unit": "1", "shop_number": null,
                "entrance": null, "wayfinding": null},
   "neighbourhood": {"slug": "kilimani", "name": "Kilimani"},
-  "rating": {"average": 4.5, "count": 2, "available": true, "basis": "verified_purchase", "scope": "seller"}
+  "rating": {"average": 4.5, "count": 2, "available": true, "basis": "verified_purchase", "scope": "seller"},
+  "provenance": {"development_data": false, "basis": "synthetic_provenance"}
 }
 ```
+
+- `provenance.development_data` (2026-12-17): `true` — the shop, or its business, is recorded as development-generated
+  in `synthetic_provenance`; `false` — neither is; `null` — the provenance could not be read (UNKNOWN: clients label
+  it "Provenance unavailable", never as genuine). A production answer never carries `true`.
 
 - `building` is present ONLY when the twin LINKED the shop's reference to that canonical `wsp_id`
   (`shops.building_identity_status = 'linked'`, set by applying a `pe-identity-reference-result/1`) and the shop has a
@@ -133,7 +209,22 @@ Shop card (`ShopCard`) — every shop location is its own card:
 
 Product card (`ProductCard`): `id, shop_id, business_id, title, description, media_urls, item_kind, product_category,
 currency, pricing_mode, price_cents, effective_price_cents, offer, in_stock, has_variants, variants` (the existing
-`PublicItemOut` fields; `in_stock` a boolean, never a quantity) + `shop: ShopCard`.
+`PublicItemOut` fields; `in_stock` a boolean, never a quantity) + `shop: ShopCard` + `provenance: {"development_data":
+true | false | null, "basis": "synthetic_provenance"}` — `true` when the product's listing is recorded as
+development-generated, or its shop (or the shop's business) is.
+
+## 4a. Synthetic provenance end to end
+
+Commerce (`provenance` on every card and product, from `synthetic_provenance`) → Weespas (the allow-list KEEPS
+`provenance.development_data` and `basis`, nothing else of it; the production tap excludes, never relabels) → the
+clients (`InSAR-Final-main/frontend/src/lib/workspace/commerceDiscovery.ts`, `weespas-frontend/src/api/discovery.ts`:
+normalised to true / false / null; a product in a development shop is development data) → every surface: shop cards,
+product cards, building popups, standalone shop points, building markers (a "Dev" badge on a development identity),
+shop profiles, catalogue items, the shop comparison and the product comparison (a "Data" row). Labels: **"Development
+data"** (true) and **"Provenance unavailable"** (null). Synthetic reviews, orders and accounts never count in the
+verified rating (§1); no discovery document carries an order, sale or customer count; simulated sales stay in
+`dev_simulated_sales` and are read by no discovery route. The simulated placement of a shop the twin has LINKED to a
+building is superseded — `/dev/placements` no longer serves it (the shop is shown under its building).
 
 ## 5. Identity and building rules (binding)
 
@@ -142,19 +233,26 @@ currency, pricing_mode, price_cents, effective_price_cents, offer, in_stock, has
 - A shop appears under a building only through an explicit twin link to a canonical `wsp_id` — never by proximity,
   never by a candidate footprint, never by a `wsp_id` Commerce derives. The street and bbox searches use the shop's
   own point and never place a shop in a building.
-- **The Twin client draws a building marker only after the twin confirms the identity, FAIL CLOSED**
-  (`GET /v1/assets/{wsp_id}` on the twin API, bounded by a 6 s timeout): the answer is an object for exactly that
-  canonical identity; `kind = building`; `status = active`; `origin_class` present, known and ≠ `simulated`;
-  `admission_record.present === true` (a read-only field the twin API publishes for every reader since round 3 — the
-  admission evidence itself stays reviewer-only); `identity.wsp_id` = the identity, `identity.status = active`,
-  `identity.current` a non-empty array of canonical identities that contains the identity itself. Any missing,
-  malformed or unexpected field, a 404 (unresolved), a timeout / outage → no marker (a missing field is never read as
-  "active"). Verdicts and Commerce cards are cached per session (`sub:sid:ae` of the telemetry token; any change of
+- **A shop is shown as belonging to a building only after the Twin registry confirmed the identity, FAIL CLOSED —
+  three times** (2026-12-17): (1) the twin's own server-side verdict `discovery_eligibility` for its environment
+  (§2a); (2) the Weespas door, server-side, for the answer it passes on (§2a); (3) the Twin client itself, for a
+  marker (`GET /v1/assets/{wsp_id}` on the twin API, bounded by a 6 s timeout): the answer is an object for exactly
+  that canonical identity; `kind = building`; `status = active`; `origin_class` present and known;
+  `admission_record.present === true`; `identity.wsp_id` = the identity, `identity.status = active`,
+  `identity.permanent === true`, `identity.valid_from` (null = open start) ≤ now < `identity.valid_to` where set,
+  `identity.current` = exactly `[wsp_id]` (zero or several → withheld); `discovery_eligibility` well-formed,
+  consistent (`current_identities` 1, `permanent`, `valid_now`), `eligible: true`, the origin on its
+  `origin_allowlist`; a `simulated` origin or `development_data` only from a twin whose `environment` is
+  `development` (then the marker, popup and cards are labelled "Development data"). Appearing in a current-identity
+  response is not enough. Any missing, malformed or unexpected field, a provisional, retired, expired, ambiguous or
+  unresolved (404) identity, a candidate id, a timeout / outage → no marker and no association (a missing field is
+  never read as "active"). A card that names a building WITHOUT the door's verdict is withheld by the client too. Verdicts and Commerce cards are cached per session (`sub:sid:ae` of the telemetry token; any change of
   session / epoch / token empties the cache), live ≤ 60 s, eligible identities in view are revalidated every 30 s and
   a failed revalidation is "unverified" (no marker). A marker is built only for identities of the tile features drawn
   NOW whose anchor lies inside the current view; one marker per canonical building; a popup with one card per shop.
   Commerce receives no twin data beyond `wsp_id`.
-- Unlinked shops with a valid published point are drawn as STANDALONE shop points (never building markers).
+- Shops with no CONFIRMED building (unlinked, or their link withheld / unverified) and a valid published point are
+  drawn as STANDALONE shop points (never building markers); a point of a development or unknown-provenance shop says so.
   Development builds that ask for it (`VITE_DISCOVERY_DEV_PLACEMENTS=1`, never a production build) may show simulated
   development placements, labelled "Simulated development placement" — never a building marker, never in a building
   popup, never accepted as a link.

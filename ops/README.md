@@ -371,6 +371,23 @@ or a log.
 builds missing tables as the connecting role. The browser test stack (`ci/test-e2e.sh`) runs the full
 production model instead.
 
+A development environment that IS provisioned with the role model (runtime roles that cannot change the
+schema) is installed and upgraded like production — `provision`, then each service's migration command —
+and `dev/env/upgrade.sh` runs exactly that sequence for the three databases in one command
+(`dev/env/README.md`; `dev/env/doctor.sh` is its read-only diagnosis). Two development-only behaviours of
+the migration commands (2026-12-17, `ops/db/migration_preflight.py`; privileges unchanged):
+
+* on a provisioned database the migrator (or the provisioning superuser) acts as the owner role even when
+  `ALEMBIC_SET_ROLE` / `COMMERCE_MIGRATION_SET_ROLE` is not set — production always did; development used
+  to fail with `no schema has been selected to create in` / `must be owner of table …`;
+* every command checks, before it changes anything, that the credential may act as the owner, that the
+  roles of this release's model exist, and that the extensions and the assertion verifier are installed —
+  and refuses (exit 2) with the credential in use, the one needed and the exact command. A runtime
+  credential is refused in development too.
+
+Also: `db_migrate install` (Weespas) refuses a database that already holds tables (use `adopt-legacy`), and
+creates the schema and its Alembic stamp in one transaction.
+
 ## 3. Backup and recovery
 
 ### 3.1 What is protected

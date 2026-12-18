@@ -704,3 +704,39 @@ def test_the_upgrade_from_the_first_m10_release_is_additive_idempotent_and_fails
              "new CHECKs NOT VALID (new rows only), no authority in force")
     finally:
         drop_database(up)
+
+
+# ----------------------------- the order's financial state word (2026-12-17) -----------------------------
+
+def test_the_order_state_view_answers_only_for_the_orders_customer_and_the_shops_people(it):
+    """commerce_shop_order_financial_states: the one word (none | paid | settled | …) for exactly those who can read
+    the order — its customer, the Owner and the shop's members in force (a Staff member included, who still cannot
+    read a single financial record) — and no row for anybody else. Direct SQL as commerce_app."""
+    w = it.w
+    paid = rows(it, "SELECT r.shop_order_id, o.buyer_uuid FROM financial_records r JOIN shop_orders o "
+                    "ON o.id = r.shop_order_id WHERE r.record_type = 'settlement' AND o.shop_id = :s LIMIT 1", s=w["a"])
+    assert paid, "an earlier test of this module settled an order of branch A"
+    order_id, buyer = paid[0]
+    unpaid = it.orders[0]["id"] if it.orders[0]["id"] != order_id else it.orders[1]["id"]
+    view = "SELECT financial_state FROM commerce_shop_order_financial_states WHERE shop_order_id = :o"
+
+    def seen(principal, oid):
+        c = _as(it, principal)
+        try:
+            return [r[0] for r in c.execute(text(view), {"o": oid})], \
+                c.execute(text("SELECT count(*) FROM financial_records WHERE shop_order_id = :o"), {"o": oid}).scalar()
+        finally:
+            c.rollback(); c.close()
+
+    for who in (buyer, w["owner"], w["manager_a"], w["staff_a"], w["cashier"]):
+        assert seen(who, order_id)[0] == ["settled"], who
+    assert seen(w["staff_a"], order_id)[1] == 0                 # the word, and still no financial record
+    for who in (w["outsider"], w["manager_b"], w2_customer(it), None):
+        assert seen(who, order_id)[0] == [], who
+    assert seen(w["manager_a"], unpaid)[0] in (["none"], ["paid"], ["settled"])
+    _say("S  order state view: customer, Owner, Manager, Staff see the word; outsiders, another branch, another "
+         "business's customer and an unbound session see no row; Staff reads 0 financial records")
+
+
+def w2_customer(it):
+    return it.w2["customer"]

@@ -67,7 +67,9 @@ PUBLIC_ITEM = {"id", "shop_id", "business_id", "title", "description", "media_ur
 DISCOVERY_CARD = {"shop_id", "business_id", "trading_name", "name", "shop_category", "description", "media",
                   "avatar_url", "banner_url", "location", "status", "lat", "lng", "basis", "building", "wsp_id",
                   "floor", "unit", "shop_number", "entrance", "wayfinding", "neighbourhood", "slug", "rating",
-                  "average", "count", "available", "scope"}
+                  "average", "count", "available", "scope",
+                  # 2026-12-17 (WP-C11): synthetic provenance of the card — development-generated or not (no person)
+                  "provenance", "development_data"}
 DISCOVERY_PAGE = DISCOVERY_CARD | {"format", "shops", "next_cursor", "neighbourhood_basis"}
 DISCOVERY_DETAIL = DISCOVERY_CARD | {"format", "hours", "state", "open_now", "next_change_at", "fulfilment",
                                      "collection_offered", "delivery_offered"}

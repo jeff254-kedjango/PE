@@ -59,6 +59,13 @@ def _engine(url_env: str):
     if not url or not url.startswith("postgresql"):
         print(f"error: environment variable {url_env} must hold the PostgreSQL connection URL for "
               "this step", file=sys.stderr)
+        who = {"PE_DB_ADMIN_URL": "a SUPERUSER of the cluster (the provisioning credential; never stored with a "
+                                  "service), e.g. postgresql://postgres@HOST:PORT/DATABASE",
+               "PE_DB_MIGRATION_URL": "the service's MIGRATION credential (<service>_migrator)",
+               "DATABASE_URL": "the service's RUNTIME credential",
+               "BACKUP_DATABASE_URL": "the service's BACKUP credential (<service>_backup)"}.get(url_env)
+        if who:
+            print(f"  {url_env} = {who}; its password belongs in ~/.pgpass, not in the URL.", file=sys.stderr)
         raise SystemExit(2)
     return create_engine(url, poolclass=NullPool)
 
@@ -171,6 +178,11 @@ def main(argv=None) -> int:
         # The driver's message names host / role / database at most; never the password.
         detail = getattr(exc, "orig", None) or exc
         print(f"error: {a.command} failed: {type(detail).__name__}: {str(detail).strip()}", file=sys.stderr)
+        if isinstance(exc, SQLAlchemyError):
+            from PE.ops.db import migration_preflight as MP
+            env_name = a.url_env or _DEFAULT_URL_ENV[a.command]
+            for line in MP.explain(exc, model, url_env=env_name, url=os.environ.get(env_name)):
+                print(line, file=sys.stderr)
         return 2
     finally:
         engine.dispose()

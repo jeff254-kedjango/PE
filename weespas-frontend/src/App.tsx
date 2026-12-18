@@ -30,6 +30,7 @@ const LoginPage = lazy(() => import('./pages/LoginPage'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const StatsPage = lazy(() => import('./pages/StatsPage'));
+const PropertyConditionPage = lazy(() => import('./pages/PropertyConditionPage'));   // M12: building condition & BIM (owner)
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const StaffPage = lazy(() => import('./pages/StaffPage'));
 const CustomerCarePage = lazy(() => import('./pages/CustomerCarePage'));
@@ -44,6 +45,7 @@ const ShopTeamPage = lazy(() => import('./pages/ShopTeamPage'));
 // Core shop operations (M9 / WP-C9): one branch's operations and a business's suppliers inside the seller
 // console; the customer's basket per shop and their own shop orders.
 const ShopOperationsPage = lazy(() => import('./pages/ShopOperationsPage'));
+const ShopFloorConsolePage = lazy(() => import('./pages/ShopFloorConsolePage'));
 const SuppliersPage = lazy(() => import('./pages/SuppliersPage'));
 const ShopBasketPage = lazy(() => import('./pages/ShopBasketPage'));
 // M11 / WP-C11: discovery of PE's own shops and products (Commerce's public discovery contract)
@@ -59,6 +61,8 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { RevealProvider, useReveal } from './context/RevealContext';
 import ThemeProvider from './theme/ThemeProvider';
+import { ShopFloorProvider } from './components/shopfloor/ShopFloorContext';
+import ShopFloorChatWindow from './components/shopfloor/ShopFloorChatWindow';
 import ToastContainer from './components/ui/Toast';
 import SoftGate from './components/billing/SoftGate';
 import SessionGate from './components/auth/SessionGate';
@@ -385,6 +389,7 @@ const AppContent: React.FC = () => {
             (SessionGate) before their own guards run — see components/auth/SessionGate.tsx. */}
         <Route path="/profile" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ProfilePage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/stats" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><StatsPage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        <Route path="/properties/:propertyId/condition" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><PropertyConditionPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/admin" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><AdminPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/staff" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><StaffPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/customer-care" element={<RouteErrorBoundary><Suspense fallback={<RouteLoader />}><CustomerCarePage /></Suspense></RouteErrorBoundary>} />
@@ -402,6 +407,7 @@ const AppContent: React.FC = () => {
         {/* Core shop operations (M9 / WP-C9). Like the team routes these authorise nothing: the seller pages ask
             the commerce backend for the caller's permissions in that shop / business and show its refusal; the
             customer pages use only the public item shapes and the caller's own basket and orders. */}
+        <Route path="/trade/sell/shops/:shopId/floor" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ShopFloorConsolePage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/sell/shops/:shopId/:tab?" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ShopOperationsPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/sell/businesses/:businessId/suppliers" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><SuppliersPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/shops/:shopId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ShopBasketPage /></Suspense></SessionGate></RouteErrorBoundary>} />
@@ -472,7 +478,10 @@ const App: React.FC = () => {
         <AuthProvider>
           <ToastProvider>
             <RevealProvider>
-              <AppContent />
+              <ShopFloorProvider>
+                <AppContent />
+                <ShopFloorChatWindow />
+              </ShopFloorProvider>
               <ToastContainer />
               <SoftGate />
             </RevealProvider>

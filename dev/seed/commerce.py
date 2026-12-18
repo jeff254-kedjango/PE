@@ -20,6 +20,9 @@ Concurrency (``--workers N``, 1..8): N worker PROCESSES (spawned), each with its
 pools and assertion cache. A step is cut into chunks of ``--batch-size`` items; chunks of one step run in parallel,
 steps run in order (a Staff invitation needs the Manager's membership, an order the published listing). Orders are
 chunked BY CUSTOMER (every order of a customer in one chunk), so a customer's basket is never used by two workers.
+``--threads T`` (1..8): each worker keeps up to T API requests in flight (Worker._each) — a request spends most of its
+time waiting on PostgreSQL (every transaction verifies the session assertion in the database), so a worker process
+is otherwise idle most of the time; items that depend on each other stay in order on one thread.
 Deterministic ids make every item idempotent: a chunk re-run after a crash verifies and creates only what is missing.
 
 Reconciliation (create-or-verify). Before writing, each chunk READS what exists for its deterministic ids in bulk,
@@ -34,9 +37,10 @@ shop with an approved duty profile. No role, permission, bundle, delegation, app
 
 Locations and buildings. With the M6 location source (locations.py) every shop gets a VERIFIED interior point of a
 genuine M4 candidate footprint inside its genuine ADM1 county, sent through PATCH /shops/{id}/location (normal
-validation; location_status 'mapped'); the placement is recorded in ``dev_shop_placements`` (simulated, labelled) —
-NEVER shops.wsp_id / building_identity_status (a wsp_id is only ever written by the twin's reference round to an
-admitted identity; none exists). Without a location source, shops stay unmapped and listings are BLOCKED
+validation; location_status 'mapped'); the SAME point is recorded in ``dev_shop_placements`` (simulated, labelled).
+This phase writes no shops.wsp_id / building_identity_status: a seeded shop becomes LINKED only through the reference
+workflow (phase ``links``: Commerce export → twin resolve → Commerce apply) to the DEVELOPMENT identity the twin
+issued for its candidate (phase ``identities``). Without a location source, shops stay unmapped and listings are BLOCKED
 (``shop-location-unmapped``). A test-fixture source (Antarctic points) exists only for the automated tests, only on a
 database marked ``pe-demo-seed:disposable:test-fixture``.
 
@@ -48,6 +52,7 @@ from __future__ import annotations
 import contextvars
 import json
 import os
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -261,12 +266,23 @@ class App:
         # raise_server_exceptions: an unhandled exception of the application is CAUGHT by call() and reported with
         # its type and message (a bare "Internal Server Error" hid the cause of two 500s in the first volume run)
         self.client = TestClient(self.asgi, raise_server_exceptions=True)
+        self._tls = threading.local()                           # one client per request thread (--threads)
         self._tokens: dict = {}
         self.server_exceptions: dict = {}
+        self.calls = 0                                         # API requests made by this worker (reported per step)
 
     def new_client(self):
         from fastapi.testclient import TestClient
         return TestClient(self.asgi, raise_server_exceptions=True)
+
+    def thread_client(self):
+        """The calling thread's own client (the main thread keeps ``self.client``)."""
+        if threading.current_thread() is threading.main_thread():
+            return self.client
+        c = getattr(self._tls, "client", None)
+        if c is None:
+            c = self._tls.client = self.new_client()
+        return c
 
     def token(self, sub: str, name: str = "") -> str:
         import jwt
@@ -285,12 +301,13 @@ class App:
     def call(self, method: str, path: str, who: str | None, *, op: str | None = None, json=None, headers=None,
              name: str = "", params=None, client=None):
         h = dict(headers or {})
+        self.calls += 1
         if who is not None:
             h["Authorization"] = f"Bearer {self.token(who, name)}"
         if op is not None:
             h[OP_HEADER] = op
         try:
-            r = (client or self.client).request(method, API + path, json=json, headers=h, params=params)
+            r = (client or self.thread_client()).request(method, API + path, json=json, headers=h, params=params)
         except Exception as exc:                        # noqa: BLE001 — an unhandled application exception (500)
             import sys
             import traceback
@@ -350,12 +367,14 @@ class Tally:
     def __init__(self):
         self.rows: list = []
         self.notes: dict = {}
+        self._lock = threading.Lock()
 
     def count(self, entity, county, outcome, reason=None, example=None, n=1):
-        self.rows.append((entity, county, outcome, n, reason, example))
+        self.rows.append((entity, county, outcome, n, reason, example))      # list.append: atomic
 
     def add_note(self, key, n=1):
-        self.notes[key] = self.notes.get(key, 0) + n
+        with self._lock:
+            self.notes[key] = self.notes.get(key, 0) + n
 
 
 def shop_id(b, s):
@@ -376,6 +395,17 @@ def variant_id(g, n, j):
 
 def order_id(o):
     return ids.entity_id(f"checkout:{o}", "shop_orders")
+
+
+BASKET_ATTEMPTS = 16
+
+
+def basket_op(o, j, attempt=0):
+    """The operation of line ``j`` of the basket of planned order ``o``. A basket that was opened and then abandoned
+    (the run stopped between the basket and the checkout) keeps its rows — and their ids; the basket that replaces it
+    is attempt 1, 2, …: other ids, as deterministic as the first. The ORDER's id never depends on the attempt
+    (``checkout:<o>``), so however often the run is stopped at that point there is exactly one order."""
+    return f"basket:{o}:{j}" if not attempt else f"basket:{o}:{j}:retry{attempt}"
 
 
 def offer_id(g):
@@ -405,13 +435,38 @@ def _any(sql_ids) -> dict:
 class Worker:
     """One process's application + readers + development-data writer. Each method handles one CHUNK [lo, hi)."""
 
-    def __init__(self, env, layout: P.Layout, *, run_id: str, locations=None, devdata=None):
+    def __init__(self, env, layout: P.Layout, *, run_id: str, locations=None, devdata=None, threads: int = 1):
         self.env, self.layout, self.run_id = env, layout, run_id
         self.locations = locations
         self.app = App(env)
         self.accounts = Accounts(env)
         self.dev = devdata
         self.cats = _shop_categories()
+        self.threads = max(1, int(threads))
+        self._executor = None
+
+    def _each(self, items, fn, key=None) -> None:
+        """``fn(item)`` for every item of a chunk. With ``--threads`` > 1 the items run as concurrent API requests of
+        this worker (each thread its own client; a request waits on PostgreSQL most of its time, so one worker
+        process keeps several in flight). Items with the same ``key`` — one owner's shops, one shop's items, one
+        customer's orders — stay in order on one thread, so nothing that depends on an earlier item overtakes it. An
+        exception of any item fails the chunk (the orchestrator runs it again: create-or-verify)."""
+        items = list(items)
+        if self.threads <= 1 or len(items) <= 1:
+            for it in items:
+                fn(it)
+            return
+        groups: dict = {}
+        for n, it in enumerate(items):
+            groups.setdefault(key(it) if key is not None else n, []).append(it)
+
+        def run(group):
+            for it in group:
+                fn(it)
+        if self._executor is None:
+            import concurrent.futures as cf
+            self._executor = cf.ThreadPoolExecutor(max_workers=self.threads, thread_name_prefix="pe-seed-req")
+        list(self._executor.map(run, list(groups.values())))
 
     # --- who acts ---
     def _manager_active(self, pairs) -> set:
@@ -469,7 +524,8 @@ class Worker:
             "SELECT id, owner_user_uuid, trading_name, registration_reference FROM businesses WHERE id = ANY(:ids)",
             _any(business_id(b) for b in range(lo, hi)))}
         ok_ids = []
-        for b in range(lo, hi):
+
+        def one(b):
             county = L.business_county(b)
             bid, cat = business_id(b), ids.business_category(b, self.cats)
             row = rows.get(bid)
@@ -480,10 +536,10 @@ class Worker:
                         None if good else "collision: the demo business id holds other data", f"business:{b}")
                 if good:
                     ok_ids.append(bid)
-                continue
+                return
             if b not in have_owner:
                 t.count("businesses", county, "skipped", "owner account missing in Weespas", f"business:{b}")
-                continue
+                return
             st, body = self.app.call("POST", "/businesses", owner(b), op=f"business:{b}",
                                      name=ids.person_name("owner", b),
                                      json={"trading_name": ids.trading_name(b, cat),
@@ -496,7 +552,8 @@ class Worker:
                         f"business:{b}")
             else:
                 t.count("businesses", county, "blocked", f"POST /businesses {st} {detail_code(body)}", f"business:{b}")
-        self.prov("business", ok_ids, t)
+        self._each(range(lo, hi), one)
+        self.prov("business", sorted(ok_ids), t)
 
     # ---------------- shops (+ location through the API, + placement) ----------------
     def shops(self, lo, hi, t: Tally):
@@ -512,7 +569,8 @@ class Worker:
             "SELECT shop_id, candidate_id, lat, lng FROM dev_shop_placements WHERE shop_id = ANY(:ids)",
             _any(sids.values()))}
         ok_shops, placements, placed_ok = [], [], []
-        for g in gs:
+
+        def one(g):
             b, s = L.shop_of(g)
             county, sid = L.business_county(b), sids[g]
             cat = ids.business_category(b, self.cats)
@@ -521,24 +579,24 @@ class Worker:
             if row is not None:
                 if row[1] != business_id(b) or row[2] != ids.shop_name(b, s, cat):
                     t.count("shops", county, "blocked", "collision: the demo shop id holds other data", key)
-                    continue
+                    return
                 t.count("shops", county, "already_present")
                 status, lat, lng = row[3], row[4], row[5]
             else:
                 if business_id(b) not in biz:
                     t.count("shops", county, "skipped", "business not available", key)
-                    continue
+                    return
                 body = {"name": ids.shop_name(b, s, cat), "display_name": ids.person_name("owner", b),
                         "business_id": business_id(b), "category": cat, "description": ids.shop_description(b, s)}
                 st, out = self.app.call("POST", "/shops", owner(b), op=key, json=body, name=ids.person_name("owner", b))
                 if st != 201 or str(out.get("id")) != sid:
                     t.count("shops", county, "blocked", f"POST /shops {st} {detail_code(out)}", key)
-                    continue
+                    return
                 t.count("shops", county, "created")
                 status, lat, lng = "unmapped", None, None
             ok_shops.append(sid)
             if self.locations is None:
-                continue
+                return
             # the location: through the owner's PATCH /shops/{id}/location (normal validation, location_status)
             want_lat, want_lng = self.locations.point(g)
             if status == "mapped" and lat == want_lat and lng == want_lng:
@@ -553,10 +611,10 @@ class Worker:
                         t.add_note("location_response_with_building_identity")
                 else:
                     t.count("shop_locations", county, "blocked", f"PATCH location {st} {detail_code(out)}", key)
-                    continue
+                    return
             pl = self.locations.placement(g)
             if pl is None:
-                continue
+                return
             have = placed.get(sid)
             if have is not None:
                 if have[1] == pl["candidate_id"] and have[2] == want_lat and have[3] == want_lng:
@@ -565,19 +623,20 @@ class Worker:
                 else:
                     t.count("placements", county, "blocked", "collision: another placement is recorded for the shop",
                             key)
-                continue
+                return
             placements.append({"shop_id": sid, "m4_processing_run_id": self.locations.run_id,
                                "candidate_id": pl["candidate_id"], "county_code": pl["county_code"],
                                "lat": want_lat, "lng": want_lng, "placement_method": self.locations.method,
                                "tile_ref": pl["tile_ref"], "_county": county})
+        self._each(gs, one, key=lambda g: L.shop_of(g)[0])          # one owner's shops in order
         if placements:
             n = self.dev.placements([{k: v for k, v in p.items() if k != "_county"} for p in placements])
             for p in placements:
                 t.count("placements", p["_county"], "created")
             t.add_note("placement_rows_inserted", n)
             placed_ok += [p["shop_id"] for p in placements]
-        self.prov("shop", ok_shops, t)
-        self.prov("shop_placement", placed_ok, t)
+        self.prov("shop", sorted(ok_shops), t)
+        self.prov("shop_placement", sorted(placed_ok), t)
 
     # ---------------- governance ----------------
     def _gov(self, uids) -> tuple[dict, dict]:
@@ -631,19 +690,22 @@ class Worker:
         biz_present = {r[0] for r in self.dev.read("SELECT id FROM businesses WHERE id = ANY(:ids)", _any(
             business_id(L.shop_of(x)[0] if kind == "shop" else x) for m in range(lo, hi)
             for kind, x in [L.manager_scope(m)]))}
-        for m in range(lo, hi):
+
+        def one(m):
             kind, x = L.manager_scope(m)
             b, s = L.shop_of(x) if kind == "shop" else (x, None)
             county = L.business_county(b)
             sid = shop_id(b, s) if s is not None else None
             if m not in have:
                 t.count("manager_memberships", county, "skipped", "manager account missing", f"manager:{m}")
-                continue
+                return
             if business_id(b) not in biz_present or (sid is not None and sid not in shops_present):
                 t.count("manager_memberships", county, "skipped", "business or shop not available", f"manager:{m}")
-                continue
+                return
             self._member(t, "manager_memberships", county, members, pending, b=b, inviter=owner(b),
                          invitee=ids.account_id("manager", m), role="manager", sid=sid, duty=None, key=f"manager:{m}")
+        self._each(range(lo, hi), one, key=lambda m: (lambda k, x: L.shop_of(x)[0] if k == "shop" else x)(
+            *L.manager_scope(m)))                                       # one Owner's invitations in order
 
     def staff(self, lo, hi, t: Tally):
         L = self.layout
@@ -653,19 +715,21 @@ class Worker:
         acting = self.actors(set(gs.values()))
         shops_present = {r[0] for r in self.dev.read("SELECT id FROM shops WHERE id = ANY(:ids)",
                                                      _any(shop_id(*L.shop_of(g)) for g in set(gs.values())))}
-        for x in range(lo, hi):
+
+        def one(x):
             g = gs[x]
             b, s = L.shop_of(g)
             county, sid = L.business_county(b), shop_id(b, s)
             if x not in have:
                 t.count("staff_memberships", county, "skipped", "staff account missing", f"staff:{x}")
-                continue
+                return
             if sid not in shops_present:
                 t.count("staff_memberships", county, "skipped", "shop not available", f"staff:{x}")
-                continue
+                return
             self._member(t, "staff_memberships", county, members, pending, b=b, inviter=acting[g],
                          invitee=ids.account_id("staff", x), role="staff", sid=sid, duty=L.duty_profile(x),
                          key=f"staff:{x}")
+        self._each(range(lo, hi), one, key=lambda x: gs[x])              # one Manager's invitations in order
 
     # ---------------- shop profiles: opening hours and branch settings ----------------
     def profiles(self, lo, hi, t: Tally):
@@ -678,12 +742,13 @@ class Worker:
         settings = {r[0] for r in self.dev.read("SELECT shop_id FROM shop_settings WHERE shop_id = ANY(:ids) "
                                                 "AND preparation_minutes IS NOT NULL", _any(sids.values()))}
         acting = self.actors(gs)
-        for g in gs:
+
+        def one(g):
             b, s = L.shop_of(g)
             county, sid = L.business_county(b), sids[g]
             if sid not in present:
                 t.count("shop_profiles", county, "skipped", "shop not available", f"shop:{b}:{s}")
-                continue
+                return
             done = True
             if sid not in hours:
                 cat = ids.business_category(b, self.cats)
@@ -691,7 +756,7 @@ class Worker:
                                         json={"weekly": ids.weekly_hours(cat, g)})
                 if st != 200:
                     t.count("shop_profiles", county, "blocked", f"hours {st} {detail_code(out)}", f"shop:{b}:{s}")
-                    continue
+                    return
                 done = False
             if sid not in settings:
                 st, out = self.app.call("PATCH", f"/shops/{sid}/settings", acting[g], op=f"settings:{g}",
@@ -699,9 +764,10 @@ class Worker:
                                               "preparation_minutes": 10 + (g % 6) * 5})
                 if st != 200:
                     t.count("shop_profiles", county, "blocked", f"settings {st} {detail_code(out)}", f"shop:{b}:{s}")
-                    continue
+                    return
                 done = False
             t.count("shop_profiles", county, "already_present" if done else "created")
+        self._each(gs, one)
 
     # ---------------- listings (+ variants) ----------------
     def listings(self, lo, hi, t: Tally):
@@ -718,17 +784,19 @@ class Worker:
                                              _any(listing_id(g, n) for _li, g, n in items))}
         acting = self.actors(gs)
         ok = []
-        for li, g, n in items:
+
+        def one(entry):
+            li, g, n = entry
             b, s = L.shop_of(g)
             county, sid, lid = L.business_county(b), sids[g], listing_id(g, n)
             key = f"listing:{g}:{n}"
             status = shop_rows.get(sid)
             if status is None:
                 t.count("listings", county, "skipped", "shop location not available", key)
-                continue
+                return
             if status != "mapped":
                 t.count("listings", county, "blocked", P.REASON_UNMAPPED, key)
-                continue
+                return
             cat = ids.business_category(b, self.cats)
             item = ids.listing(cat, b, s, n)
             variants = item.pop("variants")
@@ -738,7 +806,7 @@ class Worker:
             if row is not None:
                 if row[1] != sid or row[2] != item["title"] or row[3] != item["price_cents"]:
                     t.count("listings", county, "blocked", "collision: the demo item id holds other data", key)
-                    continue
+                    return
                 state = row[4]
             else:
                 body = {**item, "item_kind": _item_kind(item["product_category"]), "currency": "KES",
@@ -746,7 +814,7 @@ class Worker:
                 st, out = self.app.call("POST", f"/shops/{sid}/catalogue/items", actor, op=key, json=body)
                 if st != 201 or out.get("id") != lid:
                     t.count("listings", county, "blocked", f"create item {st} {detail_code(out)}", key)
-                    continue
+                    return
                 created, state = True, "draft"
             failed = False
             for j, v in enumerate(variants):
@@ -760,16 +828,17 @@ class Worker:
                     break
                 t.add_note("variants_created")
             if failed:
-                continue
+                return
             if state != "published":
                 st, out = self.app.call("POST", f"/shops/{sid}/catalogue/items/{lid}/publish", actor,
                                         op=f"publish:{g}:{n}", json={"note": "PE demo seed"})
                 if st != 200 or out.get("status") != "published":
                     t.count("listings", county, "blocked", f"publish {st} {detail_code(out)}", key)
-                    continue
+                    return
             t.count("listings", county, "created" if created else "already_present")
             ok.append(lid)
-        self.prov("listing", ok, t)
+        self._each(items, one, key=lambda e: e[1])                       # one shop's items in order
+        self.prov("listing", sorted(ok), t)
 
     # ---------------- offers ----------------
     def offers(self, lo, hi, t: Tally):
@@ -782,16 +851,17 @@ class Worker:
             "SELECT id FROM listings WHERE id = ANY(:ids) AND catalogue_status = 'published'",
             _any(listing_id(g, ids.offer_for(g, L.listings_of_shop(g))[0]) for g in gs))}
         acting = self.actors(gs)
-        for g in gs:
+
+        def one(g):
             b, s = L.shop_of(g)
             county, sid = L.business_county(b), shop_id(b, s)
             n, pct, days = ids.offer_for(g, L.listings_of_shop(g))
             if offer_id(g) in have:
                 t.count("offers", county, "already_present")
-                continue
+                return
             if listing_id(g, n) not in published:
                 t.count("offers", county, "skipped", "the item is not published", f"offer:{g}")
-                continue
+                return
             ends = (datetime.now(UTC) + timedelta(days=days)).isoformat()
             st, out = self.app.call("POST", f"/shops/{sid}/offers", acting[g], op=f"offer:{g}",
                                     json={"name": f"{pct}% off (demo)", "kind": "percent", "percent_off": pct,
@@ -800,6 +870,7 @@ class Worker:
                 t.count("offers", county, "created")
             else:
                 t.count("offers", county, "blocked", f"offer {st} {detail_code(out)}", f"offer:{g}")
+        self._each(gs, one)
 
     # ---------------- orders (basket → checkout), chunked by CUSTOMER ----------------
     def order_indices(self, clo, chi):
@@ -816,12 +887,37 @@ class Worker:
         have_c = self.accounts.present("customer", range(clo, chi))
         orows = {r[0]: r for r in self.dev.read("SELECT id, shop_id, buyer_uuid FROM shop_orders WHERE id = ANY(:ids)",
                                                 _any(order_id(o) for o in os_))}
+        # the listings an order needs must be PUBLISHED: an order whose items are not all there yet is skipped (a
+        # dependency is missing — counted, no request made) and is created by a later run, when its listings exist
+        want_listings = {listing_id(g, n) for o in os_ for _c, g, lines in [L.order_lines(o, cs)] for n, _q in lines}
+        published = {r[0] for r in self.dev.read(
+            "SELECT id FROM listings WHERE id = ANY(:ids) AND catalogue_status = 'published'",
+            _any(want_listings))} if want_listings else set()
         stale = {(r[0], r[1]) for r in self.dev.read(
             "SELECT b.customer_uuid, b.shop_id FROM baskets b WHERE b.customer_uuid = ANY(:u) AND b.status = 'active' "
             "AND EXISTS (SELECT 1 FROM basket_lines l WHERE l.basket_id = b.id AND l.quantity > 0)",
             {"u": [ids.account_id("customer", c) for c in range(clo, chi)]})}
+        # the basket attempt of every order still to create: the first ordinal none of whose rows exists. It is READ
+        # FROM THE DATABASE (never from this process), so a run stopped again at the same point continues the series.
+        todo = [o for o in os_ if order_id(o) not in orows]
+        used_b, used_l = set(), set()
+        if todo:
+            nlines = {o: len(L.order_lines(o, cs)[2]) for o in todo}
+            used_b = {r[0] for r in self.dev.read("SELECT id FROM baskets WHERE id = ANY(:ids)", _any(
+                ids.entity_id(basket_op(o, 0, k), "baskets") for o in todo for k in range(BASKET_ATTEMPTS)))}
+            used_l = {r[0] for r in self.dev.read("SELECT id FROM basket_lines WHERE id = ANY(:ids)", _any(
+                ids.entity_id(basket_op(o, j, k), "basket_lines") for o in todo for j in range(nlines[o])
+                for k in range(BASKET_ATTEMPTS)))}
+
+        def basket_attempt(o, n):
+            for k in range(BASKET_ATTEMPTS):
+                if ids.entity_id(basket_op(o, 0, k), "baskets") not in used_b and not any(
+                        ids.entity_id(basket_op(o, j, k), "basket_lines") in used_l for j in range(n)):
+                    return k
+            return None
         ok = []
-        for o in os_:
+
+        def one(o):
             c, g, lines = L.order_lines(o, cs)
             b, s = L.shop_of(g)
             county, sid, oid = L.business_county(b), shop_id(b, s), order_id(o)
@@ -834,14 +930,23 @@ class Worker:
                         None if good else "collision: the demo order id holds other data", key)
                 if good:
                     ok.append(oid)
-                continue
+                return
             if c not in have_c:
                 t.count("orders", county, "skipped", "customer account missing", key)
-                continue
+                return
+            if any(listing_id(g, n) not in published for n, _q in lines):
+                t.count("orders", county, "skipped", "an item of the order is not published yet", key)
+                return
             if (who, sid) in stale:
                 st, _out = self.app.call("DELETE", f"/shops/{sid}/basket", who, name=name)
                 stale.discard((who, sid))
                 t.add_note("stale_baskets_abandoned")
+            attempt = basket_attempt(o, len(lines))
+            if attempt is None:
+                t.count("orders", county, "blocked", f"{BASKET_ATTEMPTS} abandoned baskets for this order", key)
+                return
+            if attempt:
+                t.add_note("baskets_reopened_after_an_abandoned_one")
             cat = ids.business_category(b, self.cats)
             failed = None
             for j, (n, q) in enumerate(lines):
@@ -849,14 +954,14 @@ class Worker:
                 body = {"listing_id": listing_id(g, n), "quantity": q}
                 if variants:
                     body["variant_id"] = variant_id(g, n, ids._h("order-variant", o, n) % len(variants))
-                st, out = self.app.call("PUT", f"/shops/{sid}/basket/items", who, op=f"basket:{o}:{j}", name=name,
+                st, out = self.app.call("PUT", f"/shops/{sid}/basket/items", who, op=basket_op(o, j, attempt), name=name,
                                         json=body)
                 if st != 200:
                     failed = f"basket {st} {detail_code(out)}"
                     break
             if failed:
                 t.count("orders", county, "blocked", failed, key)
-                continue
+                return
             st, out = self.app.call("POST", f"/shops/{sid}/basket/checkout", who, op=f"checkout:{o}", name=name,
                                     headers={"Idempotency-Key": ids.demo_uuid(f"order:{o}")},
                                     json={"fulfilment_method": "collection",
@@ -869,7 +974,9 @@ class Worker:
                 t.count("orders", county, "blocked", f"checkout {st} {detail_code(out)}", key)
                 if (st == 409):
                     self.app.call("DELETE", f"/shops/{sid}/basket", who, name=name)
-        self.prov("order", ok, t)
+        C = L.accounts["customer"]
+        self._each(os_, one, key=lambda o: o % C)                         # one customer's orders in order
+        self.prov("order", sorted(ok), t)
 
     def _county_shops(self):
         if not hasattr(self, "_cs"):
@@ -886,7 +993,8 @@ class Worker:
         info = {o: L.order_lines(o, cs)[1] for o in os_}
         acting = self.actors(set(info.values()))
         path = ("placed",) + P.FULFILMENT_PATH
-        for o in os_:
+
+        def one(o):
             g = info[o]
             b, s = L.shop_of(g)
             county, sid, oid = L.business_county(b), shop_id(b, s), order_id(o)
@@ -894,10 +1002,10 @@ class Worker:
             key = f"order:{o}"
             if cur is None:
                 t.count("fulfilment", county, "skipped", "order not available", key)
-                continue
+                return
             if cur == target:
                 t.count("fulfilment", county, "already_present")
-                continue
+                return
             if target == "cancelled":
                 if cur in ("placed", "accepted", "prepared", "ready"):
                     st, out = self.app.call("POST", f"/shops/{sid}/shop-orders/{oid}/cancel", acting[g],
@@ -908,10 +1016,10 @@ class Worker:
                             None if ok else f"cancel {st} {detail_code(out)}", key)
                 else:
                     t.count("fulfilment", county, "blocked", f"state diverged ({cur} → cancelled)", key)
-                continue
+                return
             if cur not in path or path.index(cur) > path.index(target):
                 t.count("fulfilment", county, "blocked", f"state diverged ({cur} → {target})", key)
-                continue
+                return
             failed = None
             for step in path[path.index(cur) + 1: path.index(target) + 1]:
                 st, out = self.app.call("POST", f"/shops/{sid}/shop-orders/{oid}/fulfilment", acting[g],
@@ -921,6 +1029,7 @@ class Worker:
                     break
                 t.add_note("fulfilment_moves")
             t.count("fulfilment", county, "blocked" if failed else "created", failed, key if failed else None)
+        self._each(os_, one)
 
 
 # ----------------------------- worker processes -----------------------------
@@ -928,7 +1037,7 @@ class Worker:
 _WORKER: Worker | None = None
 
 
-def _worker_init(env, layout_args: dict, run_id: str, location: dict):
+def _worker_init(env, layout_args: dict, run_id: str, location: dict, threads: int = 1):
     global _WORKER
     from PE.dev.seed import devdata
     layout = P.Layout.build(**layout_args)
@@ -938,14 +1047,90 @@ def _worker_init(env, layout_args: dict, run_id: str, location: dict):
     elif location.get("kind") == "test-fixture":
         locations = TestFixtureLocations()
     dev = devdata.DevData(env, run_id=run_id, application_name="pe-dev-seed:worker")
-    _WORKER = Worker(env, layout, run_id=run_id, locations=locations, devdata=dev)
+    _WORKER = Worker(env, layout, run_id=run_id, locations=locations, devdata=dev, threads=threads)
+
+
+class _Sampler:
+    """PE_DEMO_SEED_PROFILE_DIR (development aid): a wall-clock SAMPLING profile of this worker process — every 5 ms
+    the stack of every thread that is inside a request (a frame of this checkout on it), so the time a request waits
+    on PostgreSQL shows up next to the time it spends in Python (cProfile sees one thread only: the application runs
+    in others). Per step: the functions where the samples END (self) and the functions ON the stack (inclusive)."""
+
+    def __init__(self, root: str):
+        self.root = Path(root)
+        self.step = None
+        self.data: dict = {}
+        self.lock = threading.Lock()
+        threading.Thread(target=self._run, name="pe-seed-sampler", daemon=True).start()
+
+    def _run(self):
+        import sys
+        me = threading.get_ident()
+        marker = os.sep + "PE" + os.sep
+        while True:
+            time.sleep(0.005)
+            step = self.step
+            if step is None:
+                continue
+            for tid, frame in sys._current_frames().items():
+                if tid == me:
+                    continue
+                stack, f = [], frame
+                while f is not None:
+                    c = f.f_code
+                    stack.append((c.co_filename, c.co_name))
+                    f = f.f_back
+                if not any(marker in fn for fn, _n in stack):
+                    continue
+                with self.lock:
+                    d = self.data.setdefault(step, {"n": 0, "self": {}, "incl": {}})
+                    d["n"] += 1
+                    d["self"][stack[0]] = d["self"].get(stack[0], 0) + 1
+                    for key in set(stack):
+                        d["incl"][key] = d["incl"].get(key, 0) + 1
+
+    def dump(self, step: str) -> None:
+        with self.lock:
+            d = self.data.get(step)
+            if not d:
+                return
+            n = d["n"]
+            rows = lambda m, k: sorted(m.items(), key=lambda kv: -kv[1])[:k]   # noqa: E731
+            short = lambda fn: fn.split("site-packages" + os.sep)[-1].split(os.sep + "PE" + os.sep)[-1]  # noqa: E731
+            out = [f"step {step}: {n} thread-samples of 5 ms (wall clock, threads inside a request)", "", "SELF (where "
+                   "the time is spent — psycopg2 / socket frames are waits on PostgreSQL):"]
+            out += [f"  {100 * c / n:5.1f} %  {short(fn)}:{name}" for (fn, name), c in rows(d["self"], 40)]
+            out += ["", "INCLUSIVE (on the stack):"]
+            out += [f"  {100 * c / n:5.1f} %  {short(fn)}:{name}" for (fn, name), c in rows(d["incl"], 70)]
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / f"{step}-{os.getpid()}.txt").write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+_SAMPLER: _Sampler | None = None
+
+
+def _profiled(step: str, fn):
+    global _SAMPLER
+    root = (os.environ.get("PE_DEMO_SEED_PROFILE_DIR") or "").strip()
+    if not root:
+        return fn()
+    if _SAMPLER is None:
+        _SAMPLER = _Sampler(root)
+    _SAMPLER.step = step
+    try:
+        return fn()
+    finally:
+        _SAMPLER.step = None
+        _SAMPLER.dump(step)
 
 
 def _worker_task(step: str, lo: int, hi: int) -> dict:
     t = Tally()
     t0 = time.monotonic()
     before = dict(_WORKER.app.server_exceptions)
-    getattr(_WORKER, step)(lo, hi, t)
+    calls0 = _WORKER.app.calls
+    _profiled(step, lambda: getattr(_WORKER, step)(lo, hi, t))
+    t.add_note(f"api_requests:{step}", _WORKER.app.calls - calls0)
     for k, v in _WORKER.app.server_exceptions.items():
         if v - before.get(k, 0):
             t.add_note(f"server_exception:{k}", v - before.get(k, 0))
@@ -966,9 +1151,9 @@ class Run:
     to the worker processes, merges their outcomes into the manifest and checkpoints after every chunk."""
 
     def __init__(self, env, layout: P.Layout, manifest: Manifest, *, batch: int, facts: dict, run_id: str,
-                 location: dict | None = None, workers: int = 1, log=print):
+                 location: dict | None = None, workers: int = 1, threads: int = 1, log=print):
         self.env, self.layout, self.m, self.batch, self.log = env, layout, manifest, batch, log
-        self.facts, self.run_id, self.workers = facts, run_id, workers
+        self.facts, self.run_id, self.workers, self.threads = facts, run_id, workers, max(1, int(threads))
         self.location = location or {}
         if self.location.get("kind") == "test-fixture" and not safety.is_test_fixture_target(facts["targets"]["commerce"]):
             raise safety.Refused("a test-fixture location source is only ever used on a database marked "
@@ -1068,14 +1253,27 @@ class Run:
     def execute(self, steps=STEPS) -> dict:
         import concurrent.futures as cf
         import multiprocessing as mp
+        from PE.dev.seed.manifest import state_dir_warning
         started = time.monotonic()
         self.m.start()
+        warn = state_dir_warning(self.env.state_dir)
+        if warn:
+            self.m.note("state_dir_warning", warn)
+            self.log("WARNING: " + warn)
         self.m.note("reconcile_before", self.reconcile())
         timings, worker_stats, notes = {}, {"max_rss_mb": 0.0, "chunks": 0}, {}
+        progress: dict = dict(self.m.data["notes"].get("progress") or {})
+        requests_before = int(self.m.data["notes"].get("api_requests_total") or 0)   # every run of this phase so far
+        failed: dict = {}
         trip = {"non_loopback_connections_refused": 0, "provider_calls_refused": 0}
         ctx = mp.get_context("spawn")
-        with cf.ProcessPoolExecutor(max_workers=self.workers, mp_context=ctx, initializer=_worker_init,
-                                    initargs=(self.env, self.layout_args(), self.run_id, self.location)) as pool:
+
+        def new_pool():
+            return cf.ProcessPoolExecutor(max_workers=self.workers, mp_context=ctx, initializer=_worker_init,
+                                          initargs=(self.env, self.layout_args(), self.run_id, self.location,
+                                                    self.threads))
+        pool = new_pool()
+        try:
             for step in steps:
                 t0 = time.monotonic()
                 total = self.totals_for(step)
@@ -1087,29 +1285,85 @@ class Run:
                                  reason=P.REASON_NO_LISTINGS if not self.layout.listings_planned()
                                  else P.REASON_NO_CUSTOMERS)
                 size = self.batch if step != "orders" else max(1, self.batch // 2)
-                futures = {pool.submit(_worker_task, step, lo, min(lo + size, total)): (ci, lo)
-                           for ci, lo in enumerate(range(0, total, size))}
-                for fut in cf.as_completed(futures):
-                    ci, _lo = futures[fut]
-                    res = fut.result()
-                    summary: dict = {}
-                    for entity, county, outcome, n, reason, example in res["rows"]:
-                        self.m.count(entity, county, outcome, n, reason=reason, example=example)
-                        summary.setdefault(entity, {}).setdefault(outcome, 0)
-                        summary[entity][outcome] += n
-                    for k, v in res["notes"].items():
-                        notes[k] = notes.get(k, 0) + v
-                    worker_stats["max_rss_mb"] = max(worker_stats["max_rss_mb"], res["rss_mb"])
-                    worker_stats["chunks"] += 1
-                    for k in trip:
-                        trip[k] = max(trip[k], res["tripwire"].get(k, 0))
-                    self.m.mark_chunk(f"commerce:{step}", ci, summary)
+                chunks = [(ci, lo, min(lo + size, total)) for ci, lo in enumerate(range(0, total, size))]
+                pending = {pool.submit(_worker_task, step, lo, hi): (ci, lo, hi, 0) for ci, lo, hi in chunks}
+                done_items = done_chunks = 0
+                last_log = t0
+                while pending:
+                    finished, _ = cf.wait(list(pending), return_when=cf.FIRST_COMPLETED)
+                    for fut in finished:
+                        ci, lo, hi, attempt = pending.pop(fut)
+                        try:
+                            res = fut.result()
+                        except Exception as exc:              # noqa: BLE001 — a chunk that died is retried, then recorded
+                            what = f"{type(exc).__name__}: {str(exc)[:200]}"
+                            if isinstance(exc, cf.process.BrokenProcessPool):
+                                # a worker process died (out of memory, a kill): every chunk in flight is lost with
+                                # it — a new pool, and every lost chunk again (create-or-verify makes that safe)
+                                self.log(f"commerce: {step}: a worker process died ({what}); new worker pool")
+                                lost = [pending.pop(f) for f in list(pending)] + [(ci, lo, hi, attempt)]
+                                pool.shutdown(wait=False, cancel_futures=True)
+                                pool = new_pool()
+                                for c2, l2, h2, a2 in lost:
+                                    if a2 < 3:
+                                        pending[pool.submit(_worker_task, step, l2, h2)] = (c2, l2, h2, a2 + 1)
+                                    else:
+                                        failed.setdefault(step, []).append({"chunk": c2, "range": [l2, h2],
+                                                                            "error": what})
+                                break
+                            if attempt < 2:
+                                self.log(f"commerce: {step} chunk {ci} failed ({what}); retrying")
+                                pending[pool.submit(_worker_task, step, lo, hi)] = (ci, lo, hi, attempt + 1)
+                            else:
+                                failed.setdefault(step, []).append({"chunk": ci, "range": [lo, hi], "error": what})
+                            continue
+                        summary: dict = {}
+                        for entity, county, outcome, n, reason, example in res["rows"]:
+                            self.m.count(entity, county, outcome, n, reason=reason, example=example)
+                            summary.setdefault(entity, {}).setdefault(outcome, 0)
+                            summary[entity][outcome] += n
+                        for k, v in res["notes"].items():
+                            notes[k] = notes.get(k, 0) + v
+                        worker_stats["max_rss_mb"] = max(worker_stats["max_rss_mb"], res["rss_mb"])
+                        worker_stats["chunks"] += 1
+                        for k in trip:
+                            trip[k] = max(trip[k], res["tripwire"].get(k, 0))
+                        done_items += hi - lo
+                        done_chunks += 1
+                        now = time.monotonic()
+                        elapsed = max(now - t0, 1e-6)
+                        progress[step] = {
+                            "unit": "customers (every order of a customer in one chunk)" if step == "orders" else "items",
+                            "planned": total, "done": done_items, "chunks": len(chunks), "chunks_done": done_chunks,
+                            "seconds": round(elapsed, 1), "per_second": round(done_items / elapsed, 2),
+                            "api_requests": notes.get(f"api_requests:{step}", 0),
+                            "requests_per_second": round(notes.get(f"api_requests:{step}", 0) / elapsed, 2),
+                            "status": "complete" if done_chunks == len(chunks) else "running"}
+                        self.m.note("progress", progress)
+                        self.m.note("api_requests_total", requests_before + sum(
+                            v for k, v in notes.items() if k.startswith("api_requests:")))
+                        self.m.mark_chunk(f"commerce:{step}", ci, summary)
+                        if now - last_log >= 30 or done_chunks == len(chunks):
+                            last_log = now
+                            eta = (total - done_items) / (done_items / elapsed) if done_items else 0
+                            self.log(f"commerce: {step} {done_items}/{total} ({100 * done_items // max(total, 1)} %) "
+                                     f"{progress[step]['per_second']}/s, {progress[step]['requests_per_second']} "
+                                     f"requests/s, eta {int(eta)} s")
                 timings[step] = round(time.monotonic() - t0, 2)
+                if not chunks:
+                    progress[step] = {"unit": "items", "planned": 0, "done": 0, "chunks": 0, "chunks_done": 0,
+                                      "seconds": 0.0, "per_second": None, "api_requests": 0,
+                                      "requests_per_second": None, "status": "complete"}
+                    self.m.note("progress", progress)
                 self.log(f"commerce: {step} ({total} items) done in {timings[step]} s")
                 self.m.note("step_seconds", timings)
+                self.m.note("worker_notes", notes)
                 self.m.save()
+                self.m.snapshot(f"after-{step}")
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
         self.m.note("worker_notes", notes)
-        self.m.note("workers", {"count": self.workers, **worker_stats})
+        self.m.note("workers", {"count": self.workers, "request_threads_per_worker": self.threads, **worker_stats})
         self.m.note("reconcile_after", self.reconcile())
         self.m.note("buildings", self.buildings())
         if self.location.get("kind") == "m6-tiles":
@@ -1119,37 +1373,49 @@ class Run:
         self.m.note("step_seconds", timings)
         self.m.note("commerce_seconds", round(time.monotonic() - started, 1))
         self.m.note("tripwire", {**safety.TRIPWIRE.report(), "workers": trip})
-        self.m.finish()
+        if failed:
+            self.m.note("failed_chunks", failed)
+        # `--steps`: a run of SOME steps (e.g. up to the shops, so that the reference round can link them before the
+        # catalogue and the orders are built) ends `steps_pending` until every step of the phase has completed.
+        pending = [st for st in STEPS if (progress.get(st) or {}).get("status") != "complete"]
+        self.m.note("steps", {"requested": list(steps), "pending": pending})
+        self.m.finish("incomplete" if failed else ("steps_pending" if pending else "complete"))
         self.dev.dispose()
         return self.m.data
 
     def buildings(self) -> dict:
+        """What the seeded shops hold of a building NOW. The commerce phase itself links nothing: ``shops.wsp_id`` /
+        ``building_identity_status`` are written only by the reference workflow (phase ``links``: export → twin →
+        apply), to the DEVELOPMENT identity the twin issued for the shop's candidate (phase ``identities``)."""
         twin = self.facts["targets"].get("twin", {})
-        n = twin.get("admitted_building_identities")
         L = self.layout
         shops = [shop_id(*L.shop_of(g)) for g in range(L.shops)]
-        linked = wsp = present = mapped = 0
+        status = wsp = present = mapped = linked = 0
         for lo in range(0, len(shops), 5000):
             row = self.dev.read("SELECT count(*) FILTER (WHERE building_identity_status IS NOT NULL), "
                                 "count(*) FILTER (WHERE wsp_id IS NOT NULL), count(*), "
-                                "count(*) FILTER (WHERE location_status = 'mapped') FROM shops WHERE id = ANY(:ids)",
-                                {"ids": shops[lo:lo + 5000]})[0]
-            linked += int(row[0])
+                                "count(*) FILTER (WHERE location_status = 'mapped'), "
+                                "count(*) FILTER (WHERE building_identity_status = 'linked' AND wsp_id IS NOT NULL) "
+                                "FROM shops WHERE id = ANY(:ids)", {"ids": shops[lo:lo + 5000]})[0]
+            status += int(row[0])
             wsp += int(row[1])
             present += int(row[2])
             mapped += int(row[3])
-        return {"building_linked_shops": wsp, "shops_with_wsp_id": wsp, "unlinked_shops": present - wsp,
-                "mapped_shops": mapped,
-                "shops_with_building_identity_status": linked,
-                "admitted_identities_in_target_twin": n,
-                "reason": ("the seeder never writes a wsp_id: a shop is linked only by the twin's reference round "
-                           "to a genuine, active, admitted identity, and the target twin holds "
-                           f"{n if isinstance(n, int) else 'no readable'} admitted building identities"),
-                "unlinked_shop_location": ("no point (location_status 'unmapped'); county is a plan label only"
-                                           if not self.location else
-                                           (TEST_FIXTURE_LOCATION_LABEL if self.location.get("kind") == "test-fixture"
-                                            else "simulated development placement (dev_shop_placements) at a "
-                                                 "verified interior point of a genuine M4 candidate footprint"))}
+            linked += int(row[4])
+        return {"building_linked_shops": linked, "shops_with_wsp_id": wsp, "unlinked_shops": present - linked,
+                "mapped_shops": mapped, "shops_with_building_identity_status": status,
+                "genuine_admitted_identities_in_target_twin": twin.get("admitted_building_identities"),
+                "development_identities_in_target_twin_at_start": twin.get("development_building_identities"),
+                "rule": ("the commerce phase writes no wsp_id and no building status: a seeded shop is linked only by "
+                         "the reference workflow (phase links: commerce export → twin link-references → commerce "
+                         "apply) to the DEVELOPMENT identity of its candidate (phase identities) — a development "
+                         "link, never a genuine one"),
+                "shop_location": ("no point (location_status 'unmapped'); county is a plan label only"
+                                  if not self.location else
+                                  (TEST_FIXTURE_LOCATION_LABEL if self.location.get("kind") == "test-fixture"
+                                   else "simulated development placement (dev_shop_placements) at a verified "
+                                        "interior point of a genuine M4 candidate footprint — the same point the "
+                                        "shop holds"))}
 
 
 # ----------------------------- in-process use (financial gate, simulator) -----------------------------

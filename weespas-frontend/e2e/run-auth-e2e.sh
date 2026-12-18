@@ -172,6 +172,48 @@ fi
 # Create the schema ONCE before the workers start. On PostgreSQL: provision the roles (superuser),
 # then the migration process installs the schema as the owner (python -m PE.weespas.scripts.db_migrate,
 # which also audits the result). On SQLite: create_all, as before (one role, nothing to separate).
+# ---- WP-C12: what the shop-floor journey (shop-floor.e2e.cjs) needs from the stack, set only when the run NAMES it
+# (ci/test-e2e.sh, the audit tool) and only where the caller has not set a value: the development scanner (EICAR only;
+# refused in production), a private attachment directory of THIS run outside the public media root, and the rule that
+# prompt bodies live in a volatile store (this stack's Redis runs without snapshots or an append-only file). Every
+# rate limit stays at its shipped default — the journey waits out the per-pair prompt limit itself.
+for arg in "$@"; do case "$arg" in *shop-floor.e2e.cjs*)
+  export SHOPFLOOR_SCANNER="${SHOPFLOOR_SCANNER:-local-test}"
+  export SHOPFLOOR_ATTACHMENT_DIR="${SHOPFLOOR_ATTACHMENT_DIR:-$RUN_DIR/sf-attachments}"
+  export SHOPFLOOR_REQUIRE_VOLATILE_REDIS="${SHOPFLOOR_REQUIRE_VOLATILE_REDIS:-1}"
+  export E2E_SF_ATTACHMENT_DIR="${E2E_SF_ATTACHMENT_DIR:-$SHOPFLOOR_ATTACHMENT_DIR}"
+  ;; esac; done
+
+# ---- M12 (opt-in, E2E_TWIN=1; default off — every other journey is untouched): the REAL twin API beside this Weespas,
+# for the property owner's building-condition and BIM journey (property-condition.e2e.cjs). Weespas signs the session
+# tokens and the ownership attestation with its own RS256 key and answers the twin's introspection; the twin side
+# (python -m PE.twin.e2e.m12_twin_side: disposable PostGIS cluster, migration 0028, a development identity for a
+# genuine M4 candidate footprint, TWIN_BIM_ROOT in the run directory) is started once the API is up, further down.
+TWIN="${E2E_TWIN:-}"
+if [ -z "$TWIN" ]; then          # not stated: on only when the run NAMES the journey that needs it (ci/test-e2e.sh, the audit tool)
+  TWIN=0
+  for arg in "$@"; do case "$arg" in *property-condition.e2e.cjs*) TWIN=1 ;; esac; done
+fi
+TWIN_PORT="${E2E_TWIN_PORT:-18016}"
+# the genuine M4 candidate the development identity is issued for (internal engineering data: kept outside the repository)
+E2E_TWIN_POINTS="${E2E_TWIN_POINTS:-$HOME/.local/share/pe-m12/genuine-m4-candidate-points.json}"
+if [ "$TWIN" = "1" ]; then
+  [ -f "$E2E_TWIN_POINTS" ] || { echo "the twin journey needs E2E_TWIN_POINTS (a JSON of genuine M4 candidate points); none at $E2E_TWIN_POINTS" >&2; exit 2; }
+  [ -n "${PGBIN:-}" ] || { echo "E2E_TWIN=1 needs initdb (the twin runs on PostgreSQL + PostGIS; Weespas on separated roles)" >&2; exit 2; }
+  TWIN_PY="${TWIN_PYTHON:-$REPO_ROOT/.ci-work/venvs/twin/bin/python}"
+  [ -x "$TWIN_PY" ] || { echo "no twin interpreter at $TWIN_PY (set TWIN_PYTHON)" >&2; exit 2; }
+  KEY_DIR="${E2E_JWT_KEY_DIR:-$REPO_ROOT/dev/keys}"
+  export INSAR_JWT_PRIVATE_KEY_PATH="${INSAR_JWT_PRIVATE_KEY_PATH:-$KEY_DIR/insar_jwt_private.pem}"
+  export INSAR_JWT_PUBLIC_KEY_PATH="${INSAR_JWT_PUBLIC_KEY_PATH:-$KEY_DIR/insar_jwt_public.pem}"
+  [ -f "$INSAR_JWT_PRIVATE_KEY_PATH" ] && [ -f "$INSAR_JWT_PUBLIC_KEY_PATH" ] \
+    || { echo "E2E_TWIN=1 needs the RS256 key pair at $KEY_DIR (ci/lib.sh pe_dev_keys)" >&2; exit 2; }
+  export TWIN_INTROSPECTION_SECRET="$("$PY" -c 'import secrets; print(secrets.token_urlsafe(32))')"
+  export TWIN_API_URL="http://127.0.0.1:$TWIN_PORT"
+  export TWIN_READ_TIMEOUT_S=5
+  export SHOPFLOOR_SCANNER="${SHOPFLOOR_SCANNER:-local-test}"      # the development engine (EICAR only); refused in production
+  export PRIVATE_DOCUMENT_DIR="$RUN_DIR/private_documents"         # evidence files and IFC originals of THIS run only
+fi
+
 if [ -n "${PG_ADMIN_URL:-}" ]; then
   # M7 security hardening (ops/db/assertions.py): who a document transaction acts for is an assertion the database
   # verifies. Throwaway key pairs for this run: the API's (registered in weespas_e2e) and — the main app also serves
@@ -293,6 +335,27 @@ PIDS+=($!)
 
 wait_http "http://127.0.0.1:$API_PORT/health" "API" 120
 wait_http "http://127.0.0.1:$WEB_PORT/" "frontend" 120
+if [ "$TWIN" = "1" ]; then
+  export E2E_TWIN_STATE="$RUN_DIR/twin-state.json"
+  ( cd "$RUN_DIR/cwd" && exec "$TWIN_PY" -m PE.twin.e2e.m12_twin_side serve --work "$RUN_DIR/twin" --port "$TWIN_PORT" \
+      --weespas-url "http://127.0.0.1:$API_PORT" --jwt-public-key "$INSAR_JWT_PUBLIC_KEY_PATH" \
+      --introspection-secret "$TWIN_INTROSPECTION_SECRET" --authority-public-key "$RUN_DIR/keys/authority.pub.pem" \
+      --authority-kid "$AUTHORITY_DB_ASSERTION_KID" --points "$E2E_TWIN_POINTS" --state "$E2E_TWIN_STATE" \
+      ${E2E_OUTPUT_DIR:+--keep-logs "$E2E_OUTPUT_DIR/twin-logs"} ) >"$RUN_DIR/twin-side.log" 2>&1 &
+  TWIN_PID=$!
+  PIDS+=($TWIN_PID)
+  for _ in $(seq 1 600); do                 # the twin registry is seeded and a development identity issued: minutes
+    [ -f "$E2E_TWIN_STATE" ] && break
+    kill -0 "$TWIN_PID" 2>/dev/null || { echo "the twin side stopped:" >&2; tail -n 40 "$RUN_DIR/twin-side.log" >&2; exit 1; }
+    sleep 1
+  done
+  [ -f "$E2E_TWIN_STATE" ] || { echo "the twin side did not become ready:" >&2; tail -n 40 "$RUN_DIR/twin-side.log" >&2; exit 1; }
+  wait_http "http://127.0.0.1:$TWIN_PORT/healthz" "twin API" 60
+  export E2E_TWIN=1 E2E_TWIN_PYTHON="$TWIN_PY" E2E_TWIN_API_URL="http://127.0.0.1:$TWIN_PORT"
+  echo "twin: real twin API on :$TWIN_PORT (disposable PostGIS; development identity for a genuine M4 candidate footprint)"
+else
+  export E2E_TWIN=0
+fi
 if [ "$DOWNSTREAM" = "1" ]; then
   wait_http "http://127.0.0.1:$COMMERCE_PORT/health" "commerce" 120
   export E2E_DOWNSTREAM=1

@@ -610,7 +610,10 @@ _TWIN_APPEND_ONLY = ("twin_schema_migrations", "dataset_generation", "publicatio
                      # 0027 (M10 reconciliation, 2026-12-15): the VERIFIED Project-Owner decisions, the restricted disclosure
                      # policies, the dam-internal component links and every source observation of an infrastructure asset
                      "twin_owner_decision", "infrastructure_disclosure_policy", "infrastructure_component",
-                     "infrastructure_observation")
+                     "infrastructure_observation",
+                     # 0028 (M12 building condition, 2026-12-17): the expiring ownership links, the owner submissions of
+                     # condition assertions and the register of IFC submissions / BIM products
+                     "property_owner_link", "condition_submission", "bim_product")
 # (ROW_BEFORE_UPDATE_DELETE_TGTYPE — the row guard on the mutable identity tables — is defined above.)
 # Deferred lineage checks: CONSTRAINT TRIGGER AFTER INSERT, FOR EACH ROW.
 ROW_AFTER_INSERT_TGTYPE = 1 | 4
@@ -675,6 +678,20 @@ TWIN_INFRASTRUCTURE_RECONCILIATION_VERSION = 27
 TWIN_INFRASTRUCTURE_ROW_SECURITY_0027 = {"infrastructure_public_generalised": "twin_infrastructure_public_cell_keys()",
                                          "infrastructure_observation": "infrastructure_asset"}
 
+# twin 0028 (M12 building condition; 04 §5–§7, 06 §2–§3). Condition attributes are attribute_assertion rows of a
+# controlled vocabulary; owner-controlled (C2 / C3) records are written and read ONLY through five audited SECURITY
+# DEFINER functions that take the caller from the database-verified session and require an ownership link in force;
+# attribute_assertion carries ONE additional RESTRICTIVE policy: a row whose provenance is not access_class 'public' is
+# not a public row. A twin database without them is not ready (twin/schema_check.py reads these constants).
+TWIN_CONDITION_VERSION = 28
+TWIN_CONDITION_TABLES = ("condition_attribute", "property_owner_link", "condition_submission", "bim_product")
+TWIN_CONDITION_RESTRICTIVE_POLICIES = {"attribute_assertion": "attribute_assertion_condition"}
+TWIN_CONDITION_DEFINER_FUNCTIONS = ("twin_condition_owner_attest(text, text, text, integer, boolean, text)",
+                                    "twin_condition_submit(text, jsonb, text)",
+                                    "twin_condition_read(text, text, text, text)",
+                                    "twin_bim_record(text, jsonb, text)",
+                                    "twin_bim_withdraw(text, uuid, text, text)")
+
 TWIN = RoleModel(
     service="twin",
     owner="twin_owner",
@@ -702,7 +719,10 @@ TWIN = RoleModel(
                      "infrastructure_access_grant", "infrastructure_read_request",
                      # 0027 (M10): the Owner's decisions (they name grant subjects and agreements) and the links of C4
                      # dam-internal components to their dam — not readable by the API's credentials
-                     "twin_owner_decision", "infrastructure_component"),
+                     "twin_owner_decision", "infrastructure_component",
+                     # 0028 (M12): owner-controlled records (C2 / C3) — who owns which building, what an owner submitted
+                     # with which evidence, and the IFC submissions — not readable by the API's credentials either
+                     "property_owner_link", "condition_submission", "bim_product"),
     # twin 0021: the reviewer reads a dwelling ONLY through these two functions — a committed request, then the read
     # (0018's single function took the reviewer as arguments and is dropped).
     # twin 0026 (M10): C4 infrastructure is read ONLY through the two infrastructure functions — the same two steps,
@@ -711,7 +731,10 @@ TWIN = RoleModel(
     definer_functions=((TWIN_RESTRICTED_READ_REQUEST_FUNCTION, ("twin_reviewer",)),
                        (TWIN_RESTRICTED_READ_FUNCTION, ("twin_reviewer",)),
                        (TWIN_INFRASTRUCTURE_READ_REQUEST_FUNCTION, ("twin_reviewer",)),
-                       (TWIN_INFRASTRUCTURE_READ_FUNCTION, ("twin_reviewer",))),
+                       (TWIN_INFRASTRUCTURE_READ_FUNCTION, ("twin_reviewer",)),
+                       # twin 0028 (M12): the audited owner path — the same credential; the authority is the
+                       # database-verified session AND an ownership link in force, not the role
+                       *((f, ("twin_reviewer",)) for f in TWIN_CONDITION_DEFINER_FUNCTIONS)),
     # twin 0018: `geometry && geometry` (a bounding-box comparison; its only error does not depend on a stored row) —
     # without it the API's spatial lookups on asset_geometry_version could not use ix_asset_geometry_geom.
     leakproof_functions=("geometry_overlaps(geometry, geometry)",),
@@ -737,7 +760,10 @@ TWIN = RoleModel(
                     "flood_validation_approval", "infrastructure_access_grant", "infrastructure_read_request",
                     # 0027 (M10): the Owner's decisions — the migration credential PRESENTS the Owner's verified assertion,
                     # it records nothing on its own — and the activation of restricted disclosure policies
-                    "twin_owner_decision", "infrastructure_disclosure_policy"),
+                    "twin_owner_decision", "infrastructure_disclosure_policy",
+                    # 0028 (M12): the controlled vocabulary is reference data; the three owner-controlled tables are
+                    # written by the audited owner functions (owner rights) only — no runtime credential writes them
+                    "condition_attribute", "property_owner_link", "condition_submission", "bim_product"),
     guards=(
         *(Guard(t, f"trg_{t}_append_only", "twin_meta_append_only" if t == "twin_schema_migrations"
                 else "twin_append_only", APPEND_ONLY_TGTYPE) for t in _TWIN_APPEND_ONLY),
@@ -886,6 +912,11 @@ TWIN = RoleModel(
         Guard("infrastructure_asset", "trg_infrastructure_asset_observation_required",
               "twin_infrastructure_observation_required", ROW_AFTER_INSERT_TGTYPE),
         Guard("infrastructure_observation", "trg_infrastructure_observation_check", "twin_infrastructure_observation_check",
+              ROW_BEFORE_INSERT_TGTYPE),
+        # 0028 (M12 building condition): an assertion of a vocabulary attribute has the vocabulary's unit and a value
+        # of its kind, and is never 'professionally_verified' while M13 (verified credential + active assignment) is
+        # not installed — whoever writes it. A twin database without this lets a writer record a verified condition.
+        Guard("attribute_assertion", "trg_attribute_assertion_condition_check", "twin_condition_assertion_check",
               ROW_BEFORE_INSERT_TGTYPE),
     ),
     # PostGIS is not a trusted extension: the provisioning superuser creates it.

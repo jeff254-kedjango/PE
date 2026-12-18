@@ -7,6 +7,8 @@
 # production role model, plus a Weespas database), Redis, the Weespas API (uvicorn), the Commerce API (uvicorn, role
 # commerce_app), TWO receipt-outbox dispatcher processes (role commerce_sweeper) and a fault-injecting proxy between
 # the dispatchers and Weespas (commerce/tests/receipt_cross_service_proxy.py).
+# Consent / channel-safety scenarios (2026-12-17): a FAKE external-channel adapter process on loopback
+# (commerce/tests/receipt_cross_service_fake_channels.py — it records hand-overs and sends nothing).
 #
 # The whole stack runs inside a NETWORK NAMESPACE whose only interface is loopback (an unprivileged user + network
 # namespace, as ci/test-cross-service.sh extended uses for db_partition_check.py; a nested user namespace maps the
@@ -29,6 +31,9 @@ if [ "${_PE_RXS_INNER:-0}" != "1" ]; then
   if [ "${PE_RECEIPT_XS_NO_NETNS:-0}" = "1" ]; then exec bash "$HERE/test-receipt-cross-service.sh" "$@"; fi
   command -v unshare >/dev/null && command -v ip >/dev/null || { echo "unshare / ip (util-linux, iproute2) missing" >&2; exit 2; }
   uid="$(id -u)"; gid="$(id -g)"
+  # inside the namespace the module ASSERTS the isolation (interfaces == lo, no route off the machine) instead of
+  # only recording it
+  export PE_RECEIPT_XS_EXPECT_ISOLATED=1
   exec unshare -rn bash -c 'ip link set lo up && exec unshare -U --map-user="$1" --map-group="$2" bash "$3" "${@:4}"' \
     netns "$uid" "$gid" "$HERE/test-receipt-cross-service.sh" "$@"
 fi

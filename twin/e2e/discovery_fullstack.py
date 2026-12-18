@@ -13,12 +13,21 @@ authority). What is NOT real-world data:
     each recorded in ``synthetic_provenance`` (this database carries the disposable marker). The Kilimani butcher and
     the Westlands butcher stand at GENUINE M4 candidate interior points (M6 LoD1 leaf tiles; internal engineering, D-4;
     points read by --points JSON) — a published shop point, NOT a building link.
-  * Twin: the disposable TEST registry of twin/e2e/stack.py (a SYNTHETIC M4 run; its identities are origin
-    ``simulated``) and its synthetic 3D tiles. No genuine admitted wsp_id exists anywhere (brief fact 3).
-  * Shop → building links of the TEST-FIXTURE part: a ``pe-identity-reference-result/1`` naming TEST-registry identities,
-    applied through the production apply path (services/building_identity.apply_result) with this database's migration
-    credential. The browser's TEST-FIXTURE scenario additionally rewrites the twin's answer for two test identities to a
-    non-simulated origin (the only way a positive marker can be drawn without a genuine identity) — labelled in the spec.
+  * Twin — THE DEVELOPMENT TAP (TWIN_ENV=development, APP_ENV=test, COMMERCE_ENV=development). Two kinds of
+    DEVELOPMENT-class identity, both origin ``simulated`` with an ``artificial_test_fixture`` admission, both answered
+    by the REAL twin with ``discovery_eligibility.development_data = true`` (nothing is rewritten in the browser):
+      (a) the disposable TEST registry of twin/e2e/stack.py (a SYNTHETIC M4 run — synthetic footprints) and ITS 3D
+          tiles: the identities whose roofs are drawn, so the ones that can carry building MARKERS here;
+      (b) DEVELOPMENT identities issued by the twin's own identity authority for GENUINE M4 candidate footprints of
+          the M6 tiles (PE.twin.identity.development.register — the DEVDATA pathway; --points names the candidates).
+          No tileset of this run draws those roofs, so they are exercised in the lists, profiles, the Weespas door's
+          building answer and /trade/discover — a marker over them is NOT shown here (a marker needs a drawn feature).
+    No genuine admitted real-data wsp_id exists anywhere: nothing here is genuine linked-shop evidence.
+  * Shop → building links: the REAL reference workflow, end to end, for every shop — Commerce exports its reference
+    bundle (services/building_identity.export_bundle), the twin resolves each shop's own published point against its
+    registry (twin/identity/references.apply_bundle: link / ambiguous / unresolved …) and writes a
+    ``pe-identity-reference-result/1``, Commerce applies it (apply_result). No result is hand-written. (Run with this
+    disposable database's migration credential, not the operators' purpose credentials — those are proven elsewhere.)
 
 A control server (127.0.0.1, this run only) lets the spec pause / resume Commerce or the twin API (SIGSTOP / SIGCONT —
 a genuine timeout) and demolish a test identity in the twin (the lifecycle path).
@@ -141,8 +150,10 @@ def seed_commerce(weespas: str, commerce: str, outbox: Path, points: dict) -> di
         api.call("POST", f"shops/{sid}/catalogue/items/{it['id']}/publish")
         out["items"][key] = {"id": str(it["id"]), "shop": shop_key, "title": title}
 
-    # the Kilimani butcher at a GENUINE M4 candidate interior point (unlinked: a standalone published point)
+    # the Kilimani butcher and a greengrocer of ANOTHER business at a GENUINE M4 candidate interior point: the twin's
+    # reference workflow links both to that candidate's DEVELOPMENT identity (two shops, two businesses, one building)
     shop(c1, "kilimani_butcher", "meats", "Synthetic Kilimani Butchery (DEV)", "butchery", kil["lat"], kil["lng"])
+    shop(c2, "kilimani_grocer", "bakes", "Synthetic Kilimani Greengrocer (DEV)", "greengrocer", kil["lat"], kil["lng"])
     shop(c2, "kilimani_bakery", "bakes", "Synthetic Kilimani Bakery (DEV)", "bakery", kil["lat"] - 0.0015, kil["lng"] + 0.0015)
     shop(c1, "westlands_butcher", "meats", "Synthetic Westlands Butchery (DEV)", "butchery", wes["lat"], wes["lng"])
     # a shop that NAMES a building in its own fields but has no applied twin reference: never under a marker
@@ -161,20 +172,27 @@ def seed_commerce(weespas: str, commerce: str, outbox: Path, points: dict) -> di
     return {"seed": out, "people": people}
 
 
-def seed_fixture_shops(commerce: str, people: dict, fixture_view: tuple[float, float], out: dict) -> None:
-    """TEST-FIXTURE shops near the synthetic tiles: to be LINKED (test result) to TEST-registry identities."""
-    lng, lat = fixture_view
+def seed_fixture_shops(commerce: str, people: dict, building_points: dict, out: dict) -> dict:
+    """Shops published INSIDE the synthetic footprints of TEST-registry buildings (``building_points``: name → the
+    centre lon / lat of that building's footprint). Nothing links them here: the twin's reference workflow does, from
+    each shop's own point. Returns {shop key: the building name its point stands in}."""
     c1, c2 = Api(f"{commerce}/api/v1", people["owner1"]["commerce"]), Api(f"{commerce}/api/v1", people["owner2"]["commerce"])
     specs = [(f"fx_far_{i}", c1 if i % 2 else c2, "meats" if i % 2 else "bakes", "butchery" if i % 2 else "bakery") for i in range(1, 9)]
     specs += [(f"fx_diff_{i}", c1 if i % 2 else c2, "meats" if i % 2 else "bakes", "butchery") for i in range(1, 4)]
     specs += [("fx_same", c2, "bakes", "bakery"), ("fx_merge", c1, "meats", "butchery"), ("fx_dup", c1, "meats", "butchery"),
               ("fx_split", c2, "bakes", "bakery")]
+    where = {**{f"fx_far_{i}": "FAR" for i in range(1, 9)}, **{f"fx_diff_{i}": "E2E_DIFFERENT" for i in range(1, 4)},
+             "fx_same": "SAME", "fx_merge": "MERGE_A", "fx_dup": "DUP", "fx_split": "SPLIT"}
     for i, (key, api, biz, cat) in enumerate(specs):
         name = f"TEST-FIXTURE shop {key} (DEV)"
+        lng, lat = building_points[where[key]]
+        # within ~1 m of the footprint's centre (the smallest footprint is 10 m × 10 m): each shop its own point
+        lng, lat = lng + 0.000004 * ((i % 3) - 1), lat + 0.000004 * ((i // 3 % 3) - 1)
         s = api.call("POST", "shops", json={"name": name, "display_name": name, "business_id": out["businesses"][biz],
-                                             "category": cat, "lat": lat + 0.0001 * i, "lng": lng + 0.0001 * i,
-                                             "floor": str(i), "description": "TEST FIXTURE — linked to a TEST-registry identity"})
-        out["shops"][key] = {"id": str(s["id"]), "name": name, "seller_id": str(s.get("seller_id"))}
+                                             "category": cat, "lat": lat, "lng": lng, "floor": str(i),
+                                             "description": "TEST FIXTURE — a shop published inside a TEST-registry footprint"})
+        out["shops"][key] = {"id": str(s["id"]), "name": name, "seller_id": str(s.get("seller_id")), "lat": lat, "lng": lng}
+    return where
 
 
 PRIVILEGED = r'''
@@ -195,11 +213,17 @@ with eng.begin() as c:
     for p in plan["placements"]:
         c.execute(text("INSERT INTO dev_shop_placements (shop_id, m4_processing_run_id, candidate_id, county_code, lat, lng, placement_method, tile_ref, seed_run_id, label) "
                        "VALUES (:s,:m,:cand,:cc,:lat,:lng,:pm,:t,:r,'simulated_development_placement')"), {**p, "r": plan["run"]})
-if plan["links"]:
-    results = [{"action": "link", "external_id": sid, "status": "linked", "wsp_id": wsp, "source_state": "mapped:0"} for sid, wsp in plan["links"].items()]
-    doc = {"format": "pe-identity-reference-result/1", "bundle_sha256": "0" * 64, "source_id": "commerce.shop", "source_version": "UNKNOWN",
-           "producer": "commerce", "dry_run": False, "replace": False, "references": len(results), "counts": {}, "changed": 0, "results": results}
-    doc["result_sha256"] = hashlib.sha256(json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+# the REAL reference workflow, Commerce's two halves: export the bundle for the twin / apply the twin's result
+if plan.get("export_to"):
+    with Session(bind=eng) as db:
+        bundle, stats = bi.export_bundle(db)
+        db.rollback()
+    with open(plan["export_to"], "w") as fh:
+        json.dump(bundle, fh)
+    print(json.dumps({"exported": len(bundle.get("references", [])), **{k: v for k, v in stats.items() if isinstance(v, int)}}))
+if plan.get("apply_from"):
+    with open(plan["apply_from"]) as fh:
+        doc = json.load(fh)
     with Session(bind=eng) as db:
         print(json.dumps(bi.apply_result(db, doc)["counts"]))
         db.commit()
@@ -236,7 +260,8 @@ def main(argv=None) -> int:
 
     try:
         t0 = time.monotonic()
-        points = json.loads(a.points.read_text())["points"]
+        source = json.loads(a.points.read_text())
+        points = source["points"]
         for pt in points.values():
             pt.setdefault("lng", pt.get("lon"))
         seeded = stack.seed(work)
@@ -298,6 +323,8 @@ def main(argv=None) -> int:
             "COMMERCE_INTROSPECTION_SECRET": secrets_["commerce"], "INSAR_INTROSPECTION_SECRET": secrets_["insar"],
             "TWIN_INTROSPECTION_SECRET": secrets_["twin"], "COMMERCE_PUBLIC_URL": U["commerce"], "INSAR_PUBLIC_URL": U["web"],
             "COMMERCE_READ_TIMEOUT_S": "3", "INSAR_DISCOVERY_DEV_PLACEMENTS": "true", "AT_API_KEY": "",
+            # WP-C11 (2026-12-17): the Twin registry Weespas asks, server-side, before any shop is passed on under a building
+            "TWIN_API_URL": U["twin"], "TWIN_READ_TIMEOUT_S": "3",
         }
         spawn("weespas", [py("weespas"), "-m", "uvicorn", "PE.weespas.main:app", "--host", "127.0.0.1", "--port", ports["weespas"],
                           "--workers", "1", "--log-level", "info"], weespas_env, cwd=work)
@@ -334,28 +361,70 @@ def main(argv=None) -> int:
         seeded_c = seed_commerce(f"{U['weespas']}/api/v1", U["commerce"], outbox, points)
         seed = seeded_c["seed"]
         fx_view = (36.8135, -1.2885)
-        seed_fixture_shops(U["commerce"], seeded_c["people"], fx_view, seed)
+        from PE.twin.tests.operations_support import point as scenario_point
+        building_points = {**{k: tuple(v) for k, v in state["points"].items()}, "E2E_DIFFERENT": scenario_point((1500, 1450, 20, 10))}
+        target = seed_fixture_shops(U["commerce"], seeded_c["people"], building_points, seed)
         A = state["assets"]
-        target = {**{f"fx_far_{i}": "FAR" for i in range(1, 9)}, **{f"fx_diff_{i}": "E2E_DIFFERENT" for i in range(1, 4)},
-                  "fx_same": "SAME", "fx_merge": "MERGE_A", "fx_dup": "DUP", "fx_split": "SPLIT"}
-        links = {seed["shops"][k]["id"]: A[v] for k, v in target.items()}
-        sim = seed["shops"]["simulated"]
-        provenance = [("account", p["id"]) for p in seed["accounts"].values()] + \
-                     [("business", b) for b in seed["businesses"].values()] + \
-                     [("shop", s["id"]) for s in seed["shops"].values()] + [("listing", i["id"]) for i in seed["items"].values()] + \
-                     [("shop_placement", sim["id"])]
-        plan = {"run": f"{SEED_NS}-{uuid.uuid4().hex[:8]}", "provenance": provenance, "links": links,
-                "placements": [{"s": sim["id"], "m": "m4run-315a9a014dfc261d", "cand": points["kilimani"]["candidate_id"], "cc": "KE-30",
-                                "lat": sim["lat"], "lng": sim["lng"], "pm": "wpc11-live-journey-offset-of-genuine-candidate-point",
-                                "t": points["kilimani"]["tile"]}]}
-        counts = run([py("commerce"), "-c", PRIVILEGED, cdb_mig, DISPOSABLE, SEED_NS, json.dumps(plan)],
-                     env={**base_env, "DATABASE_URL": cdb_app, "COMMERCE_ENV": "development",
-                          "COMMERCE_JWT_PUBLIC_KEY_PATH": str(pub)}, cwd=work,
-                     log=setup_log)
-        seed["link_counts"] = json.loads(counts.strip().splitlines()[-1])
-        seed["linked_to_test_registry"] = {k: {"name": v, "wsp_id": A[v]} for k, v in target.items()}
-        print(f"[wpc11-live] seeded: {len(seed['shops'])} synthetic shops, links {seed['link_counts']} ({time.monotonic() - t0:.0f}s)",
-              flush=True)
+        # ---- (b) DEVELOPMENT identities for the GENUINE M4 candidate footprints of --points (the DEVDATA pathway) ----
+        from PE.twin.identity import development as DEV
+        from PE.twin.identity import references as XR
+        cluster.admin(f"COMMENT ON DATABASE {tdb.name} IS '{DISPOSABLE}'")
+        selection = {"format": DEV.SELECTION_FORMAT,
+                     "candidates": [{"candidate_id": pt["candidate_id"], "county": "nairobi", "tile": pt["tile"]} for pt in points.values()]}
+        worker = tdb.worker()
+        try:
+            dev_report = DEV.register(worker, tileset=Path(source["source"]), selection=selection, work=work / "development-identities",
+                                      actor="wpc11-live-journey", log=lambda m: setup_log.write(f"[development] {m}\n"),
+                                      env={"TWIN_ENV": "development", "TWIN_MIGRATION_DATABASE_URL": tdb.url(tdb.model.migrator)})
+            development = {name: dev_report["candidates"][pt["candidate_id"]].get("wsp_id") for name, pt in points.items()}
+            if not all(development.values()):
+                raise RuntimeError(f"development identities not issued: {dev_report.get('outcomes')} {dev_report['candidates']}")
+            print(f"[wpc11-live] development identities issued for {len(development)} genuine M4 candidate footprints "
+                  f"({dev_report.get('outcomes')}; {time.monotonic() - t0:.0f}s)", flush=True)
+            # ---- the provenance / placement rows of this run, then THE REAL REFERENCE WORKFLOW ----
+            sim, kb = seed["shops"]["simulated"], seed["shops"]["kilimani_butcher"]
+            provenance = [("account", p["id"]) for p in seed["accounts"].values()] + \
+                         [("business", b) for b in seed["businesses"].values()] + \
+                         [("shop", s["id"]) for s in seed["shops"].values()] + [("listing", i["id"]) for i in seed["items"].values()] + \
+                         [("shop_placement", sim["id"]), ("shop_placement", kb["id"])]
+            placement = {"m": "m4run-315a9a014dfc261d", "cand": points["kilimani"]["candidate_id"], "cc": "KE-30",
+                         "pm": "wpc11-live-journey-offset-of-genuine-candidate-point", "t": points["kilimani"]["tile"]}
+            bundle_path, result_path = work / "reference-bundle.json", work / "reference-result.json"
+            plan = {"run": f"{SEED_NS}-{uuid.uuid4().hex[:8]}", "provenance": provenance, "export_to": str(bundle_path),
+                    # the second placement is of a shop the workflow LINKS: its simulated placement is superseded
+                    "placements": [{"s": sim["id"], "lat": sim["lat"], "lng": sim["lng"], **placement},
+                                   {"s": kb["id"], "lat": kb["lat"] + 0.0005, "lng": kb["lng"] + 0.0005, **placement}]}
+            cenv = {**base_env, "DATABASE_URL": cdb_app, "COMMERCE_ENV": "development", "COMMERCE_JWT_PUBLIC_KEY_PATH": str(pub)}
+            exported = run([py("commerce"), "-c", PRIVILEGED, cdb_mig, DISPOSABLE, SEED_NS, json.dumps(plan)], env=cenv, cwd=work, log=setup_log)
+            result = XR.apply_bundle(worker, XR.load_bundle(bundle_path))            # the twin resolves every shop's point
+            XR.write_private(result_path, result)
+        finally:
+            worker.dispose()
+        counts = run([py("commerce"), "-c", PRIVILEGED, cdb_mig, DISPOSABLE, SEED_NS,
+                      json.dumps({"run": plan["run"], "provenance": [], "placements": [], "apply_from": str(result_path)})],
+                     env=cenv, cwd=work, log=setup_log)
+        by_shop = {r["external_id"]: r for r in result["results"]}
+        key_of = {s["id"]: k for k, s in seed["shops"].items()}
+        seed["reference_workflow"] = {
+            "label": "the REAL reference workflow (export → twin resolve → apply); no hand-written result",
+            "exported": json.loads(exported.strip().splitlines()[-1]), "twin_counts": result["counts"],
+            "applied": json.loads(counts.strip().splitlines()[-1]),
+            "outcomes": {key_of[sid]: {"status": r["status"], "wsp_id": r.get("wsp_id")} for sid, r in sorted(by_shop.items()) if sid in key_of}}
+        seed["link_counts"] = seed["reference_workflow"]["applied"]
+        seed["expected_building"] = {k: {"name": v, "wsp_id": A[v]} for k, v in target.items()}
+        seed["development_identities"] = {
+            "label": "DEVELOPMENT identities for genuine M4 candidate footprints (origin simulated, artificial_test_fixture "
+                     "admission) — never real-data admissions, never genuine linked-shop evidence",
+            "wsp_id": development, "policy": dev_report.get("policy"), "evidence_class": dev_report.get("evidence_class"),
+            "limitation": dev_report.get("limitation"), "outcomes": dev_report.get("outcomes")}
+        # what the journey relies on — refuse to start the browser on a stack that did not link as designed
+        linked = {k: o["wsp_id"] for k, o in seed["reference_workflow"]["outcomes"].items() if o["status"] in ("linked", "already_linked")}
+        want = {**{k: A[v] for k, v in target.items() if v != "DUP"}, "kilimani_butcher": development["kilimani"],
+                "kilimani_grocer": development["kilimani"], "westlands_butcher": development["westlands"]}
+        if linked != want:
+            raise RuntimeError(f"the reference workflow did not link as designed: {seed['reference_workflow']['outcomes']}")
+        print(f"[wpc11-live] seeded: {len(seed['shops'])} synthetic shops; reference workflow {result['counts']} → applied "
+              f"{seed['link_counts']} ({time.monotonic() - t0:.0f}s)", flush=True)
 
         # ---- the control server (pause / resume a service; demolish a TEST identity) ----
         def demolish(name: str) -> str:
@@ -390,7 +459,8 @@ def main(argv=None) -> int:
 
         ctl = ThreadingHTTPServer(("127.0.0.1", ports["control"]), Control)
         threading.Thread(target=ctl.serve_forever, daemon=True).start()
-        live = {"label": "WP-C11 LIVE full-stack journey — real processes, disposable databases, SYNTHETIC development data",
+        live = {"label": "WP-C11 LIVE full-stack journey — real processes, disposable databases, SYNTHETIC development data; "
+                         "DEVELOPMENT TAP (development-class identities, workflow-linked shops) — not genuine linked-shop evidence",
                 "urls": {**U, "weespas_api": f"{U['weespas']}/api/v1"}, "seed": seed, "twin": {k: state[k] for k in ("assets", "twin3d")},
                 "fixture_view": {"center": list(fx_view), "zoom": 15.6, "pitch": 55, "bearing": -15}}
         (out / "live-state.json").write_text(json.dumps(live, indent=1, default=str))

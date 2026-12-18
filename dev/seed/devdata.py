@@ -7,10 +7,11 @@ database (PE_DEMO_SEED_COMMERCE_MIGRATION_DATABASE_URL, e.g. commerce_migrator, 
 the runtime role may only read those tables (ops/db/privileges.py COMMERCE.migration_only).
 
 Refusals, all before a write: COMMERCE_ENV / APP_ENV / TWIN_ENV production (safety.refuse_production); the URL not
-loopback, on a standing port, or not the SAME database as the Commerce target; the login SUPERUSER / BYPASSRLS /
-CREATEROLE; the database without the disposable marker; SET ROLE not landing on a role that owns ``synthetic_provenance``.
-And the database refuses every insert into the three tables of a database without the disposable marker
-(core/rls_development.py ``commerce_dev_data_guard``) — for every credential.
+loopback, on a standing port without the operator's opt-in, or not the SAME database as the Commerce target; the login
+SUPERUSER / BYPASSRLS / CREATEROLE; the database without a development-data marker (disposable, or — standing
+development environment — ``pe-demo-seed:development`` with the opt-in); SET ROLE not landing on a role that owns
+``synthetic_provenance``. And the database refuses every insert into the three tables of a database without such a
+marker (core/rls_development.py ``commerce_dev_data_guard``) — for every credential.
 
 Reads (``read``) run in READ ONLY transactions: the reconciliation of what already exists (create-or-verify with
 deterministic ids) is done in bulk here instead of one API round-trip per item.
@@ -24,7 +25,7 @@ from PE.dev.seed import NAMESPACE_VERSION, ids, safety
 
 _ROLE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 PROVENANCE_KINDS = ("account", "business", "shop", "shop_placement", "listing", "order", "simulated_sale", "review",
-                    "browsing_session", "view_event")
+                    "browsing_session", "view_event", "shop_building_link")
 
 
 def provenance_id(kind: str, entity_id: str) -> str:
@@ -45,7 +46,8 @@ class DevData:
         app = safety.parse_target("commerce", env.commerce_url)
         if (self.spec.host, self.spec.port, self.spec.database) != (app.host, app.port, app.database):
             raise safety.Refused("the Commerce migration URL must name the same database as the Commerce target")
-        safety.refuse_for_apply(self.spec)
+        safety.refuse_for_apply(self.spec, env)
+        self._env = env
         role = env.commerce_migration_set_role
         if not _ROLE.match(role or ""):
             raise safety.Refused("PE_DEMO_SEED_COMMERCE_MIGRATION_SET_ROLE is not a plain role name")
@@ -80,9 +82,10 @@ class DevData:
         if superuser or bypass or createrole:
             raise safety.Refused(f"{self.spec.label}: the migration login {session} is SUPERUSER / BYPASSRLS / "
                                  "CREATEROLE — refused")
-        if marker not in (safety.DISPOSABLE_MARKER, safety.TEST_FIXTURE_MARKER):
-            raise safety.Refused(f"{self.spec.label}: no disposable marker — the development-data tables are written "
-                                 "only in a disposable database")
+        why = safety.marker_refusal(self.spec, marker, self._env)
+        if why:
+            raise safety.Refused(f"{self.spec.label}: {why} — the development-data tables are written only in a "
+                                 "database marked for development data")
         if current != owner:
             raise safety.Refused(f"{self.spec.label}: SET ROLE {self.role} does not own the development-data tables")
         self.marker = marker
@@ -163,7 +166,7 @@ class DevData:
                 "   AND EXISTS (SELECT 1 FROM synthetic_provenance s WHERE s.entity_kind = 'browsing_session'"
                 "               AND s.entity_id = v.session_id)"
                 "   AND COALESCE((SELECT shobj_description(d.oid, 'pg_database') FROM pg_database d"
-                "                 WHERE d.datname = current_database()), '') LIKE 'pe-demo-seed:disposable%'"
+                "                 WHERE d.datname = current_database()), '') ~ '^pe-demo-seed:(disposable.*|development)$'"
                 " ORDER BY v.last_heartbeat_at LIMIT :limit)"),
                 {"prefix": prefix, "age": float(older_than_s), "limit": int(limit)})
             return max(res.rowcount, 0)

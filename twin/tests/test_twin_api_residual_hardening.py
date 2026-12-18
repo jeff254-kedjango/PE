@@ -193,7 +193,15 @@ SESSION_ROUTES = {("GET", "/v1/me"), ("GET", "/v1/assets"), ("POST", "/v1/assets
                   # geometric and "not a statutory/legal determination"
                   ("GET", "/v1/urban/status"), ("GET", "/v1/urban/sun"), ("GET", "/v1/urban/shadow"),
                   ("GET", "/v1/urban/sunlight"), ("GET", "/v1/urban/separation"), ("GET", "/v1/urban/setbacks"),
-                  ("GET", "/v1/urban/wards"), ("GET", "/v1/urban/privacy")}
+                  ("GET", "/v1/urban/wards"), ("GET", "/v1/urban/privacy"),
+                  # M12: building condition and BIM (twin/api/condition.py) — for any session: the public answer;
+                  # owner records, the BIM record and its files only under an ownership link in force that the
+                  # DATABASE checks (twin 0028), audited
+                  ("GET", "/v1/condition/vocabulary"), ("GET", "/v1/condition/bim/profile"),
+                  ("GET", "/v1/assets/{wsp_id}/condition"), ("POST", "/v1/assets/{wsp_id}/condition/owner-link"),
+                  ("POST", "/v1/assets/{wsp_id}/condition/submissions"), ("GET", "/v1/assets/{wsp_id}/bim"),
+                  ("POST", "/v1/condition/bim"), ("POST", "/v1/assets/{wsp_id}/bim/{product_uid}/withdrawal"),
+                  ("GET", "/v1/assets/{wsp_id}/bim/tiles/{name}")}
 OPEN_ROUTES = {("GET", "/healthz"), ("GET", "/readyz")}
 
 
@@ -216,6 +224,8 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
     added) and 10 for an identity reviewer (the infrastructure quality report added); still 3 POST. (35 before M10.)
     Since M11 Core (2026-12-16): 49 application routes — 47 under /v1: 33 for any session (the 8 urban routes added);
     still 3 POST. (41 before M11.)
+    Since M12 (2026-12-17): 58 application routes — 56 under /v1: 42 for any session (the 9 building-condition and
+    BIM routes added); 7 POST. (49 before M12.)
     Development adds 4 framework routes (the contract and its pages). Nothing is mounted: the 3D tiles are served by
     routes with the session dependency, not by a static mount. A route added without a session dependency fails here."""
     from fastapi.routing import APIRoute
@@ -226,7 +236,7 @@ def test_the_route_inventory_is_exactly_this_and_every_data_route_requires_a_ses
         if isinstance(r, APIRoute):
             for m in r.methods:
                 found[(m, r.path)] = _dependencies(r.dependant)
-    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | CONTRIBUTOR_ROUTES | OPEN_ROUTES and len(found) == 49
+    assert set(found) == REVIEWER_ROUTES | SESSION_ROUTES | CONTRIBUTOR_ROUTES | OPEN_ROUTES and len(found) == 58
     for key in REVIEWER_ROUTES:
         assert {"reviewer", "authenticate"} <= found[key], key
     for key in CONTRIBUTOR_ROUTES:

@@ -22,6 +22,12 @@
     "catalogue.variant.manage": {
       "staff:catalogue_assistant": "allowed"
     },
+    "customers.call.answer": {
+      "staff:customer_assistant": "allowed"
+    },
+    "customers.conversation.read": {
+      "staff:customer_assistant": "allowed"
+    },
     "customers.conversation.reply": {
       "staff:customer_assistant": "allowed"
     },
@@ -37,6 +43,9 @@
       "staff:customer_assistant": "allowed"
     },
     "customers.profile.read": {
+      "staff:customer_assistant": "allowed"
+    },
+    "customers.prompt.send": {
       "staff:customer_assistant": "allowed"
     },
     "inventory.stock.adjust": {

@@ -6,6 +6,10 @@
 > implemented, and **no other data is deleted automatically** on the strength of it. The legal references are engineering's
 > reading of Kenyan law as understood on 2026-12-01; they are **NOT VERIFIED by counsel** and must be confirmed before
 > any period is adopted. This is not legal advice.
+>
+> **2026-12-17 — M12 rows added (§3.1, R-19 … R-27).** They are a data inventory with recommended periods, **not
+> approved**. One M12 deletion is implemented because it is a mandatory product rule, not a retention decision: the
+> body of an unopened shop-floor prompt is deleted 10 seconds after it was sent (R-19).
 
 ## 1. Rules that hold whatever periods are approved
 
@@ -69,6 +73,34 @@ and deletion is recorded in `property_document_access_log`. **Other kinds, and a
 | R-17 | Backups | `ops/backup` (encrypted archives) | the disaster-recovery retention already documented (`ops/README.md`) | — | not edited; deletions re-applied on restore; the record expires with the backup | a backup is a point-in-time copy | owner |
 | R-18 | Operational logs (application, gateway) | files / journald | 90 days; must not contain secrets or personal contact data | — | — | diagnosis value is short-lived | owner |
 
+### 3.1 M12 categories — added 2026-12-17 (recommended, NOT approved; no job activated)
+
+Data inventory of the M12 implementation (digital shop floor in Weespas; building condition and BIM in the twin),
+verified in the code on 2026-12-17. The full inventory, flows and risks are in the
+[M12 DPIA draft](dpia-m12-building-condition-and-shop-floor.md). **Every period below is a recommendation awaiting
+OD-24.** The single automatic deletion M12 adds is the mandatory one of R-19; **no other M12 retention job is
+written to run or activated**, and the jobs an approved schedule would need are listed in the DPIA §9.2.
+
+| # | Category | Store | Recommended retention | On inactivity review (24 months) | On a deletion request | Reasoning | Approval |
+|---|---|---|---|---|---|---|---|
+| R-19 | Unopened shop-floor prompt — body | Weespas Redis `sf:prompt:{id}` only (never PostgreSQL) | **10 seconds, then deleted everywhere — MANDATORY and implemented** (plan AC-C12-1; fixed, not configurable; production refuses a Redis that persists to disk) | n/a | n/a (already gone) | the rule of the product: an ignored greeting leaves no content | **settled** (15 §10; assignment 2026-12-17) — not part of OD-24 |
+| R-20 | Shop-floor prompt audit (no content), blocks | Weespas `sf_prompts`, `sf_blocks` | prompt audit: 12 months; a block: while in force, then 12 months | covered by the period | delete the person's rows unless an open report or dispute needs them (R-10) | abuse investigation needs who / when / outcome, not content; a block must outlive the conversation to work | owner (OD-24, OD-35) |
+| R-21 | Shop-floor conversations and messages (text, shared location, order / receipt references) | Weespas `sf_conversations`, `sf_messages` | 12 months after the conversation's last message; a shared **location** value removed from the message after 30 days | review with the account | delete the requester's side; the other party's copy handled per counsel; references to orders stay with R-06 | a chat's purpose ends with the enquiry; a location has no purpose after the meeting it arranged; nothing financial lives here | owner + counsel (OD-24, OD-35) |
+| R-22 | Chat images | Weespas `sf_attachments` + private directory `released/` | with the conversation (R-21) | review with the account | delete file and mark the row | same purpose as the message that carries it | owner (OD-24) |
+| R-23 | Voice notes | Weespas `sf_attachments` + private directory `released/` | 90 days, or with the conversation if shorter | review with the account | delete file and mark the row | voice is more sensitive than text and is rarely re-played after the exchange | owner + counsel (OD-24, OD-37) |
+| R-24 | Call metadata (no audio exists — calls are never recorded) | Weespas `sf_calls` | 90 days | covered by the period | delete | needed briefly for abuse handling and "missed call" display | owner (OD-24, OD-37) |
+| R-25 | Quarantined (infected / unscannable) shop-floor uploads; quarantined IFC originals (isolated, never processed, no reviewer workflow); shop-floor reports | Weespas private directories `quarantine/`; `sf_reports` | quarantined files: 30 days, then removed (the row with its scan outcome kept 12 months); reports: until resolved + 12 months, or R-10 if a dispute | **not affected** while a matter is open | retained under R-10 while open | evidence of abuse; no purpose once the matter closes | owner + counsel (OD-24; M13 dispute rules) |
+| R-26 | Building-condition submissions, assertions and ownership links | twin `condition_submission`, `attribute_assertion` (owner-class), `property_owner_link` (all append-only); evidence files in the Weespas private document store | while the owner keeps the property record; history is never overwritten; on withdrawal: superseded and access-restricted, the subject pseudonymised after 7 years (provisional, as R-11) | **not affected** until OD-24 | superseded and restricted rather than rewritten (append-only evidence record); evidence files deleted with the owner's documents (R-13) | an owner's own record, but also evidence whose integrity depends on not being rewritten; the professional-record period is not established | counsel (OD-24) |
+| R-27 | Owner BIM / IFC originals, derived 3D products, and the BIM record; condition access audit | Weespas private store (original); twin product directory (`shell.glb`, `interior.glb`); twin `bim_product`; twin `restricted_access_audit` | original and products: while the owner keeps the model; after withdrawal, files removed after 90 days, the record row kept; **audit: 7 years, never editable** (as R-09) | **not affected** until OD-24 | the owner withdraws at once (recorded as a `withdrawn` row; files removed per the period); audit retained | interior layouts are sensitive and have no purpose once withdrawn; the record of what was processed is the provenance | owner + counsel (OD-24) |
+
+The shop-floor inventory is also machine-readable (`python -m PE.weespas.shopfloor.retention`): its `plan()` can
+be dry-run and its `run()` refuses until a period is approved and a reviewed release activates a job. Settings
+(`users.shop_presence_visibility`, `users.share_phone_with_shops`) follow the account (R-01).
+
+Volatile shop-floor data — presence entries, call signalling, rate-limit counters (Redis) and member access grants
+(`sf_member_grants`, seconds) — expire by their nature and need no retention job. Presence has **no history** by
+design.
+
 ## 4. What approval is needed, and what engineering does meanwhile
 
 - **OD-24 (owner, with counsel):** confirm or change each period; confirm the legal references; decide the grace
@@ -78,3 +110,5 @@ and deletion is recorded in `property_document_access_log`. **Other kinds, and a
   those guards), and the tests each job will need.
 - **Does not proceed:** any deletion or anonymisation job other than the floor-plan rule of R-13, any change to the
   append-only guards, any automatic account removal.
+- **M12 (2026-12-17):** the mandatory 10-second deletion of an unopened prompt's body (R-19) is implemented because
+  the product rule requires it; it is not an OD-24 retention job. R-20 … R-27 are inventory and recommendation only.

@@ -1,0 +1,231 @@
+# M1 — definition. M1 is the documentation package (documents 01 – 07, the ADRs of 2026-11-24, the diagrams) that
+# precedes M2. The Milestone 1 brief itself (cited as "brief §15") is NOT in the repository: the criteria below are
+# the package's own stated contents (README "Reading order") and "Ground rules", nothing else. Status is never
+# written here: see STATUS.md / results/M01.json.
+id = "M1"
+title = "Architecture, data-readiness and specification baseline (documentation package)"
+objective = "The architecture, data-readiness and specification baseline for a geospatial intelligence and digital twin platform covering the complete administrative territories of Nairobi, Mombasa and Nakuru counties: current-state audit, target architecture, data-source catalogue, asset data model, performance and quality specification, security and governance, milestone dependencies and risk register, ADRs and diagrams. Documentation-only; existing services, pipelines and frontends are retained."
+planning = "active"
+depends_on = []
+mentions = ["M1", "Milestone 1"]
+design_docs = [
+  "docs/insar-city-digital-twin/README.md",
+  "docs/insar-city-digital-twin/01-current-state-audit.md",
+  "docs/insar-city-digital-twin/02-target-architecture.md",
+  "docs/insar-city-digital-twin/04-spatial-asset-data-model.md",
+  "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+  "docs/insar-city-digital-twin/06-security-privacy-governance.md",
+  "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md",
+  "docs/insar-city-digital-twin/decisions/README.md",
+]
+implementation_records = []
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/README.md"
+anchor = "reading-order"
+note = "The package: documents 1 – 7, ADRs, diagrams; status table row 'M1 — architecture'"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/README.md"
+anchor = "ground-rules-this-package-enforces"
+note = "The five ground rules"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "3-decision-register-status-summary"
+note = "Agreed: M1 is documentation-only (brief §15); recommended / open ADRs; open questions Q-01 … Q-08"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/decisions/README.md"
+note = "ADR index and status vocabulary; the agreed baseline of the Milestone 1 brief §15"
+
+[[work_packages]]
+id = "Docs"
+title = "Documents 01 – 07"
+
+[[work_packages]]
+id = "Decisions"
+title = "Architecture decision records and diagrams"
+
+[[criteria]]
+id = "M1-DOC-1"
+statement = "01 — current-state audit: verified inventory of every service, app, store, API, pipeline, auth mechanism and test suite; documentation-vs-code inconsistencies; what does not exist."
+source = "README Reading order row 1; 01 §2, §6, §7"
+work_package = "Docs"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/01-current-state-audit.md"
+must_contain = ["## 2. Component inventory", "## 6. Documentation vs code inconsistencies", "## 7. What does not exist (explicitly)", "Baseline commit: `694fd0e`"]
+threshold = "the document exists with the named sections (README Reading order). No acceptance threshold for M1 is in the repository (the Milestone 1 brief is not tracked): NEEDS OWNER DECISION for anything beyond presence"
+
+[[criteria]]
+id = "M1-DOC-2"
+statement = "02 — target architecture: target containers, data-store roles, geographic architecture, CRS, coverage model, formats, frontend evaluation, 2D / 3D / 4D specification."
+source = "README Reading order row 2; 02 §2 – §7"
+work_package = "Docs"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/02-target-architecture.md"
+must_contain = ["## 2. Container view (target)", "## 3. Data store roles (ADR-0001)", "### 4.3 CRS, transformation and indexing (ADR-0002)", "### 4.4 Coverage model", "## 7. 2D, 3D and 4D engineering specification"]
+threshold = "the document exists with the named sections (README Reading order); beyond presence: NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M1-DOC-3"
+statement = "03 — data-source and readiness catalogue: candidate datasets with licence, access, quality and status; county readiness; verification backlog; every external data fact carries an evidence grade."
+source = "README Reading order row 3 and status notes; 03 §1 – §4"
+work_package = "Docs"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/03-data-source-catalogue.md"
+must_contain = ["## 1. Vocabulary", "## 2. Catalogue", "## 3. Readiness summary per county", "## 4. Verification backlog (blocking items)"]
+threshold = "the document exists with the named sections (README Reading order); beyond presence: NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M1-DOC-4"
+statement = "04 — spatial asset data model: entity catalogue, permanent identity, matching, lineage, provenance and confidence."
+source = "README Reading order row 4; 04 §2, §3, §7"
+work_package = "Docs"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/04-spatial-asset-data-model.md"
+must_contain = ["## 2. Entity catalogue", "## 3. Permanent identity", "### 3.3 Matching and duplicate detection (M4/M5)", "## 7. Provenance and confidence envelope"]
+threshold = "the document exists with the named sections (README Reading order); beyond presence: NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M1-DOC-5"
+statement = "05 — performance, capacity and data-quality specification: reference environments, measurement protocol, performance budgets P-01 – P-13, capacity estimates, data-quality metrics; every target stated as PROPOSED unless its Status column says otherwise."
+source = "README Reading order row 5; 05 header, §1 – §6"
+work_package = "Docs"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/05-performance-and-quality-specification.md"
+must_contain = ["## 1. Reference environments", "## 2. Measurement protocol (applies to all rows)", "| P-01 |", "| P-13 |", "## 6. Data-quality specification", "All thresholds are **PROVISIONAL**"]
+threshold = "the document exists with the named sections and the rows P-01 … P-13 (README Reading order); beyond presence: NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M1-DOC-6"
+statement = "06 — security, privacy and professional governance: classification, access categories, controls, retention, evidence states, what indicators must never claim."
+source = "README Reading order row 6; 06 §2 – §6"
+work_package = "Docs"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/06-security-privacy-governance.md"
+must_contain = ["## 2. Data classification", "## 3. Access categories", "## 5. Retention and deletion", "### 6.2 Evidence states", "### 6.3 What indicators must never claim"]
+threshold = "the document exists with the named sections (README Reading order); beyond presence: NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M1-DOC-7"
+statement = "07 — milestone dependencies and risk register: dependency graph, milestone mapping, open questions, risk register."
+source = "README Reading order row 7; 07 §1 – §4"
+work_package = "Docs"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+must_contain = ["## 1. Dependency graph", "## 2. Milestone mapping", "### Open questions", "## 4. Risk register"]
+threshold = "the document exists with the named sections (README Reading order); beyond presence: NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M1-ADR-1"
+statement = "Architecture decision records ADR-0001 … ADR-0012 (dated 2026-11-24, Milestone 1) exist and are indexed with a status from the vocabulary Agreed / Recommended — awaiting validation / OPEN."
+source = "README Reading order (decisions/); decisions/README.md"
+work_package = "Decisions"
+class = "engineering"
+gate = "blocking"
+paths = ["docs/insar-city-digital-twin/decisions/ADR-00*.md", "docs/insar-city-digital-twin/decisions/ADR-001[0-2]*.md"]
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/decisions/README.md"
+must_contain = ["ADR-0001-postgis-operational-duckdb-analytical.md", "ADR-0002-crs-and-spatial-indexing.md", "ADR-0003-permanent-weespas-identity.md", "ADR-0004-provenance-and-confidence-envelope.md", "ADR-0005-object-storage-cog-stac.md", "ADR-0006-job-orchestration.md", "ADR-0007-frontend-maplibre-deckgl-extend.md", "ADR-0008-licensing-strategy.md", "ADR-0009-coverage-state-model.md", "ADR-0010-vector-tile-delivery.md", "ADR-0011-3d-tiles-citymodel.md", "ADR-0012-authoritative-boundary-source.md", "Status vocabulary"]
+threshold = "the index names every ADR-0001 … ADR-0012 file (README Reading order); beyond presence: NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M1-DIAG-1"
+statement = "The five Mermaid diagrams exist and are linked from the package: system context, containers, data lifecycle, identity ERD, trust boundaries."
+source = "README Reading order (Diagrams row)"
+work_package = "Decisions"
+class = "engineering"
+gate = "blocking"
+paths = ["docs/insar-city-digital-twin/diagrams/*.md"]
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/README.md"
+must_contain = ["diagrams/01-system-context.md", "diagrams/02-container-architecture.md", "diagrams/03-data-lifecycle.md", "diagrams/04-asset-identity-erd.md", "diagrams/05-security-trust-boundaries.md"]
+threshold = "the five diagram documents are linked from the package README; beyond presence: NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M1-RULE-1"
+statement = "The package states its five ground rules: synthetic data is never described as an observation; no observation does not mean low risk or safe; indicators are not safety certifications, evacuation orders or demolition determinations; external identifiers are cross-references, never Weespas identity; no licence is treated as permitting commercial use until its text is verified and reviewed."
+source = "README 'Ground rules this package enforces'"
+work_package = "Docs"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/README.md"
+must_contain = ["Synthetic data is never described as an observation", "No observation does not mean low risk or safe", "Indicators are not safety certifications, evacuation orders or demolition determinations", "External identifiers are cross-references, never Weespas identity", "No licence is treated as permitting commercial use until its text is verified and reviewed"]
+threshold = "the five ground rules are stated in the package README"
+
+[[criteria]]
+id = "M1-SCOPE-1"
+statement = "M1 is documentation-only: existing services, the InSAR pipeline and the frontends are retained; no benchmark was executed in Milestone 1."
+source = "07 §3 (Agreed decisions); decisions/README.md; 05 header"
+work_package = "Docs"
+class = "engineering"
+gate = "informational"
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+must_contain = ["M1 is documentation-only (brief §15)", "Retain existing services, InSAR pipeline and frontends"]
+threshold = "the agreed baseline is recorded in 07 §3. The brief it cites (§15) is not in the repository"
+
+[[criteria]]
+id = "M1-OD-LICENCE"
+statement = "Licence verification backlog: the licence text of every dataset intended for M2 – M4 fetched, read and recorded; the ODbL share-alike strategy decided (ADR-0008, Q-08)."
+source = "03 §4 items 1 – 6; ADR-0008 (OPEN — needs legal review); 07 §3 Q-08; README ground rule 5"
+work_package = "Decisions"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "ADR-0008"
+safe_default = "No licence is treated as permitting commercial use until its text is verified and reviewed; the acquired sources are for internal engineering use only and no source is cleared for distribution (README status notes)."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (legal review; ADR-0008 is OPEN)"
+
+[[criteria]]
+id = "M1-OD-BOUNDARY"
+statement = "Which county boundary is authoritative for reporting when sources disagree (Q-01, ADR-0012)."
+source = "07 §3 Q-01; ADR-0012 (OPEN — external dependency, R-01)"
+work_package = "Decisions"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "ADR-0012"
+safe_default = "geoBoundaries is the operational baseline, not a legal boundary; both code systems are kept side by side and the boundary is never described as authoritative (09 §5.1)."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (ADR-0012 is OPEN; depends on Survey of Kenya / partner, R-01)"
+
+[[criteria]]
+id = "M1-OD-ADR-VALIDATION"
+statement = "The ADRs recorded as 'Recommended — awaiting validation' (ADR-0001 … ADR-0007, ADR-0009 … ADR-0011) become agreed when their named benchmark or test passes."
+source = "07 §3 (Recommended, awaiting validation); decisions/README.md status vocabulary"
+work_package = "Decisions"
+class = "owner_decision"
+gate = "informational"
+safe_default = "A recommended ADR is implemented as proposed and is not described as agreed; an OPEN one must not be treated as settled (decisions/README.md)."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION — per ADR, the named benchmark or test (e.g. ADR-0001: M2 benchmarks P-01 – P-05; ADR-0007: the M6 benchmark)"

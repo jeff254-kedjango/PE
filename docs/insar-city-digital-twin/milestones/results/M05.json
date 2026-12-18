@@ -1,0 +1,219 @@
+{
+  "criteria": {
+    "CI-02": {
+      "date": "2026-12-02",
+      "evidence": [
+        "~/.local/share/pe-evidence/final-2026-12-02/reports/test-cross-service-release/ws2-identity-e2e/ws2-identity-e2e.json"
+      ],
+      "limitations": "92 made, 92 passed, 0 failed, 0 skipped; CI-01: 7 steps, all pass. 13 states the workstream as 'IMPLEMENTED — NOT ACCEPTED'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#93-ws2-in-ci-ci",
+      "seal": "6f5d1725198d09cc20a1800cd898acec31ed3d17df568f36cb37b566db8a9d00",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "1a7ef10 + uncommitted working tree"
+    },
+    "D-11": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1-importer/import-benchmark-sample-120k-at-9703103.json"
+      ],
+      "limitations": "M51-ENG-08, original wording: 'MEASURED — TARGET AWAITING OWNER APPROVAL' — 10 114 – 11 359 rows/s, importer peak RSS 431 – 440 MB, WAL 2.17 GB per import (120k sample, DEV).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase",
+      "seal": "1b0b9da9dd75ce577d87e483ca9c46d855eb8ef9a60f8436360c58369d953192",
+      "source": "historical-record",
+      "status": "NEEDS OWNER DECISION",
+      "tree": "9703103"
+    },
+    "D-3": {
+      "date": "2026-12-05",
+      "limitations": "'NOT VERIFIED (and not claimed): matching precision or recall on real buildings (D-3, deferred)'. The owner register words D-3 as 'DEFERRED'. The section is dated '2026-12-04 / 05' and names no commit.",
+      "record": "docs/insar-city-digital-twin/12-m5-2-identity-operations.md#147-verification",
+      "seal": "1c61c53a35a4627ae0a4ecacafd47bd3780af0b8c31c8c4c9e5b8bd191cc420e",
+      "source": "historical-record",
+      "status": "NOT VERIFIED"
+    },
+    "E2E-01": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/reports/test-twin-e2e/"
+      ],
+      "limitations": "twin-e2e: 14 · 14 · 0 · 0, 14 passed first time, 0 allow-listed skips, 0 refused; Chrome for Testing 156.0.8078.4. The row names no commit.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#4-suites-backend-cross-service-frontend-browser-security",
+      "seal": "d1e3346a4b2a2c516112edb9d829367e37cc1503c66d637d14875d67e0d66a50",
+      "source": "historical-record",
+      "status": "PASS"
+    },
+    "M5-HIER-1": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/reports/test-backend-twin/twin.junit.xml"
+      ],
+      "limitations": "PRIV-07 only (test_no_legal_ownership_tenure_or_personal_data_is_stored): owner, tenant, occupant, phone, email, national-id and similar attributes refused. Evidence as the register words it: 'twin suite report'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#6-privacy-and-access-control-cross-cutting-policy-docsprivacy",
+      "seal": "eda2838c068ce8aa85479944406cd1058597f67829e0f3356f544c2c5f3493eb",
+      "source": "historical-record",
+      "status": "PASS"
+    },
+    "M5-Q-PRECISION": {
+      "date": "2026-12-04",
+      "limitations": "'Auto-merge precision ≥ 0.97, match recall ≥ 0.90 (real data): no labelled real pairs exist'. The table is undated; 2026-12-04 is the date of its latest annotation.",
+      "record": "docs/insar-city-digital-twin/12-m5-2-identity-operations.md#12-what-is-not-verified",
+      "seal": "5a0097d16d3c624a03ca75e5afbffca007130dab8f8cd8bb947c096e66819c10",
+      "source": "historical-record",
+      "status": "NOT VERIFIED"
+    },
+    "M5-Q-QUEUE": {
+      "date": "2026-12-04",
+      "limitations": "'Review-queue rate ≤ 10 %: measured only on synthetic fixtures … the 10 % target is still PROPOSED and no real-data rate exists' (annotation of 2026-12-04).",
+      "record": "docs/insar-city-digital-twin/12-m5-2-identity-operations.md#12-what-is-not-verified",
+      "seal": "faa8cf14402e1ccb073e262064aa310270273a094e0e4d37cf6af31bb97393ec",
+      "source": "historical-record",
+      "status": "NOT VERIFIED"
+    },
+    "M5-Q-RECALL": {
+      "date": "2026-12-04",
+      "limitations": "'Auto-merge precision ≥ 0.97, match recall ≥ 0.90 (real data): no labelled real pairs exist'. The table is undated; 2026-12-04 is the date of its latest annotation.",
+      "record": "docs/insar-city-digital-twin/12-m5-2-identity-operations.md#12-what-is-not-verified",
+      "seal": "5a0097d16d3c624a03ca75e5afbffca007130dab8f8cd8bb947c096e66819c10",
+      "source": "historical-record",
+      "status": "NOT VERIFIED"
+    },
+    "M5-Q-STABILITY": {
+      "date": "2026-12-04",
+      "limitations": "'Identity stability ≥ 0.99: needs two real consecutive source releases'. The table is undated; 2026-12-04 is the date of its latest annotation.",
+      "record": "docs/insar-city-digital-twin/12-m5-2-identity-operations.md#12-what-is-not-verified",
+      "seal": "8896cf9f21b59c09820eebfe61820b695487edc702352a13b12a3705c3af2b30",
+      "source": "historical-record",
+      "status": "NOT VERIFIED"
+    },
+    "M51-ENG-01": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1-importer/import-benchmark-sample-120k-at-9703103.json"
+      ],
+      "limitations": "M51-ENG-01: 3 measured imports, 27 / 27 files, 2 288 771 rows read = rows stored. (M51-ENG-02 reconciliation: PASS, sample scope; M51-ENG-06 deep verification: PASS.) Sample scope — not a full-scale result.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase",
+      "seal": "2bed7dcb9e8f53c3fb5b087f36b5ac7502ba5134221852e5a85a7c034a15b966",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "9703103"
+    },
+    "M51-ENG-04": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1-importer/import-benchmark-sample-120k-at-9703103.json"
+      ],
+      "limitations": "M51-ENG-04: 2 repeats `already_complete`, tables changed: none; 3 replays, 2 288 771 rows read, 0 inserted each. (M51-ENG-03: duplicate-key counts 0, the 20 integrity counts 0, staging 0 rows — PASS.)",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase",
+      "seal": "e131ed72278cf395b832e8dbfe599a3ad41d7b8848d403448e9e059006987bfc",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "9703103"
+    },
+    "M51-ENG-05": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1-importer/import-benchmark-sample-120k-at-9703103.json"
+      ],
+      "limitations": "Killed (exit −9) after 13 committed batches; resume read the remaining 1 421 143 rows; reconciliation PASS; deep verification after resume PASS (27 / 27).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase",
+      "seal": "ed0062eb44bb264532881afc3ac2a9feab0f729111f2af4472f868d8cbf01d51",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "9703103"
+    },
+    "M51-ENG-07": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1-importer/import-benchmark-sample-120k-at-9703103.json"
+      ],
+      "limitations": "`asset`, `asset_xref`, `identity_admission`, `wsp_identity_ledger`: 0 rows after all imports, repeats and replays.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase",
+      "seal": "8e34a1a0f8583ef0cffe5db5930075817fb38fcac8f7dfc9ef3f3aeb0fce5820",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "9703103"
+    },
+    "M51-ENG-09": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/m5-1c/stage1/migration/"
+      ],
+      "limitations": "3 fresh installs and 3 upgrades from version 5, 26 / 26 probes each, one final catalogue (register §3.2 C1 – C3: run 1 with the tool as written FAIL, kept; run 2 with the tool corrected at 82017e2 PASS); twin suite 584 / 584.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#21-importer-engineering--representative-real-data-verification-this-phase",
+      "seal": "16898b34234bcf139a7a3a866f96baa9f86b48f4e2f864aa9e4177921b80b68b",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "82017e2"
+    },
+    "M51-FULLSCALE": {
+      "date": "2026-12-02",
+      "evidence": [
+        "~/.local/share/pe-m5-identity/full-scale-closure-20261202T101623Z/import-benchmark-full.json"
+      ],
+      "limitations": "Original wording: 'Status: PASS (2026-12-02), awaiting the owner's acceptance' — every condition 1 – 14 PASS. Class DEV; condition 13 is 'recorded; a resumed import is not one continuous measurement'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#23-the-full-scale-population--its-acceptance-conditions-runbook-5",
+      "seal": "936fd7baf5b76582753038a26cc076cd831d323b00ac2b6bf340bfe3afeec6cc",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "1a7ef10 + uncommitted working tree"
+    },
+    "M51C-F": {
+      "date": "2026-12-01",
+      "limitations": "F1, F2: BLOCKED — needs the Stage II reports and the acceptance contract and builder (§3.1: the contract, build_acceptance.py and the Stage I evidence existed only in an ignored directory of an earlier checkout and were not found).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#33-stage-ii--representative-importer-comparison-and-concurrency-comparison",
+      "seal": "0db9b7d3490feadfea8eaefc3ec1e63192eca2e5f72fef9f52f84eda574468cd",
+      "source": "historical-record",
+      "status": "BLOCKED",
+      "tree": "82017e2"
+    },
+    "M51C-STAGE2": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-s2/out/"
+      ],
+      "limitations": "D1 – D8 NOT VERIFIED (two invocations of the one-importer level failed the 15 % repeatability limit in host slowdown windows; the seven other harness checks passed). E1 – E4 NOT VERIFIED (2 importers: all eight harness checks PASS; 4 importers NOT RUN to a result). Individual lettered gates also need the contract text.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#33-stage-ii--representative-importer-comparison-and-concurrency-comparison",
+      "seal": "33f47fb8ab4ca6fec8ec20f026a6c9cb5cd39669d8d0e6237e8d94e1eddc4793",
+      "source": "historical-record",
+      "status": "NOT VERIFIED",
+      "tree": "82017e2"
+    },
+    "PRIV-01": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/privacy/dwelling-access-matrix.json"
+      ],
+      "limitations": "13 actors, 100 asserted cells; PRIV-02 and PRIV-03 PASS in the same test. The row names no commit (the checkpoint run of §4 is at 8c7058f).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#6-privacy-and-access-control-cross-cutting-policy-docsprivacy",
+      "seal": "23ed6046e381d6078a8331001826ff25405a87eedd8ed799cb1fae0b307bf90a",
+      "source": "historical-record",
+      "status": "PASS"
+    },
+    "PRIV-04": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/reports/test-backend-twin/twin.junit.xml"
+      ],
+      "limitations": "Refused for `twin_worker` by INSERT, INSERT … SELECT, multi-row and COPY, for every real origin. Evidence as the register words it: 'twin suite report'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#6-privacy-and-access-control-cross-cutting-policy-docsprivacy",
+      "seal": "ecf0edc73639b4ea92dad7591cbb089175f1e252bc1dae1e3f2c197852a9ca12",
+      "source": "historical-record",
+      "status": "PASS"
+    },
+    "PRIV-05": {
+      "date": "2026-12-06",
+      "evidence": [
+        "~/.local/share/pe-evidence/m7-engineering-hardening-2026-12-05"
+      ],
+      "limitations": "Register §13 row M7E-PRIV-05: PASS — twin_api, twin_reviewer, twin_contributor read 0 dwelling rows on every path (twin migration 0018); supersedes the FAIL of §6 (2026-12-01) and §9.4 (2026-12-02), which measured the schema before 0018. The evidence directory of §13 is no longer on disk: a historical PASS, NOT VERIFIED on the current tree until `pe-audit run M5 --criterion PRIV-05`. The Owner's sub-decisions of OD-12 remain open (17 §3).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#13-m7-engineering-hardening-completion-and-verification-2026-12-05--06-tree-f5f7030--uncommitted-changes",
+      "seal": "c49a73a4ae30834b29934263fcbd5559f0c5b59a589186827ea91c87513d7f2a",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "f5f7030 + uncommitted"
+    }
+  },
+  "milestone": "M5",
+  "schema": "pe-audit-result/1"
+}

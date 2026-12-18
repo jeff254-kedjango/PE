@@ -206,7 +206,7 @@ describe("MyShopOrdersPage — the list", () => {
     renderPage();
     const note = await screen.findByTestId("my-orders-money-note");
     expect(note).toHaveAttribute("role", "note");
-    expect(note).toHaveTextContent("No payment is taken or recorded for these orders on Weespas. An order’s state here is about fulfilment only.");
+    expect(note).toHaveTextContent("An order’s state here is about fulfilment only — it says nothing about money. Whether a payment has been recorded is shown on the order itself, with its receipt.");
     await waitFor(() => expect(screen.getAllByTestId("my-order-row")).toHaveLength(8));
     expect(screen.getAllByTestId("my-order-row").map((r) => within(r).getAllByRole("cell")[2].textContent)).toEqual(
       ["Placed", "Accepted", "Prepared", "Ready", "Collected", "Dispatched", "Delivered", "Cancelled"],

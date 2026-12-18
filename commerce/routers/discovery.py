@@ -4,13 +4,18 @@
     GET /discovery/neighbourhoods               the neighbourhood filter values (NOT official wards; wards: unavailable)
     GET /discovery/shops                        shop cards: shop_category, product_category, neighbourhood, q, bbox
     GET /discovery/shops/{shop_id}              one shop card + published opening status and fulfilment options
-    GET /discovery/products                     product cards (published, in stock): the same filters
+    GET /discovery/products                     product cards (published, in stock): the same filters; ``shop_id`` (one
+                                                shop's catalogue); ``id=…&id=…`` (those products: a product comparison)
     GET /discovery/buildings?wsp_id=…           shop cards of up to 50 buildings — only shops the twin LINKED
     GET /discovery/street?line=lng,lat;…        shops along a client-supplied street centreline
     GET /discovery/compare/{shop_id}?with=…     the shop and up to 3 more, side by side
     GET /discovery/dev/placements?bbox=…        DEVELOPMENT ONLY (404 in production and unless
                                                 COMMERCE_DISCOVERY_DEV_PLACEMENTS=1): simulated development placements,
                                                 each labelled — never a building link or marker
+
+Every shop card and product card carries ``provenance.development_data`` (synthetic provenance). The tap is
+COMMERCE_ENV: production excludes development-generated shops and products from every answer and answers 503
+``provenance-unavailable`` when the provenance cannot be read (services/discovery.py).
 
 Every route declares ``discovery`` and requires the least-privilege ``read:feed`` scope (the Weespas session token of the
 trade app and the short-lived token Weespas mints server-side for the Twin's discovery door both carry it): any
@@ -113,13 +118,15 @@ def discovery_products(product_category: Optional[str] = Query(default=None, max
                        limit: Optional[int] = Query(default=None, ge=1),
                        cursor: Optional[str] = Query(default=None, max_length=400),
                        shop_id: Optional[str] = Query(default=None, max_length=64),
+                       product_ids: Optional[list[str]] = Query(default=None, alias="id", max_length=50),
                        db: Session = Depends(scoped_db),
                        _principal: CommercePrincipal = Depends(_reader)):
     """Published, active, in-stock catalogue items of discoverable shops — availability as a boolean only.
-    ``shop_id``: one shop's public catalogue."""
+    ``shop_id``: one shop's public catalogue. ``id`` (repeatable, 1 … 50): exactly those products, when discoverable —
+    a side-by-side product comparison."""
     return _run(db, lambda: discovery.search_products(
         db, product_category=product_category, shop_category=shop_category, neighbourhood=neighbourhood, ward=ward,
-        q=q, bbox=bbox, limit=limit, cursor=cursor, shop_id=shop_id))
+        q=q, bbox=bbox, limit=limit, cursor=cursor, shop_id=shop_id, ids=product_ids))
 
 
 @router.get("/buildings", response_model=schemas.BuildingsOut)

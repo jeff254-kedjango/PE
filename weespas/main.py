@@ -22,6 +22,7 @@ from PE.weespas.routers.admin import router as admin_router
 from PE.weespas.routers.staff import router as staff_router
 from PE.weespas.routers.media import router as media_router
 from PE.weespas.routers.property_documents import router as property_documents_router
+from PE.weespas.routers.property_condition import router as property_condition_router
 from PE.weespas.routers.analytics import router as analytics_router
 from PE.weespas.routers.favorites import router as favorites_router
 from PE.weespas.routers.dismissals import router as dismissals_router
@@ -38,6 +39,7 @@ from PE.weespas.routers.insar import router as insar_router
 from PE.weespas.routers.insar_telemetry import router as insar_telemetry_router
 # M11 / WP-C11: the Twin client's door to Commerce's public discovery contract (pe-commerce-discovery/1)
 from PE.weespas.routers.insar_discovery import router as insar_discovery_router
+from PE.weespas.routers.insar_discovery import trade_router as trade_discovery_router
 from PE.weespas.routers.notifications import router as notifications_router
 from PE.weespas.routers.flag_reviews import router as flag_reviews_router
 from PE.weespas.routers.commerce import router as commerce_router
@@ -187,6 +189,8 @@ app.include_router(admin_router, prefix="/api/v1", tags=["admin"])
 app.include_router(staff_router, prefix="/api/v1", tags=["staff"])
 app.include_router(media_router, prefix="/api/v1", tags=["media"])
 app.include_router(property_documents_router, prefix="/api/v1", tags=["property-documents"])
+# M12: building condition assertions and BIM (IFC) of a property, for its owner — proxied to the twin
+app.include_router(property_condition_router, prefix="/api/v1", tags=["property-condition"])
 app.include_router(analytics_router, prefix="/api/v1", tags=["analytics"])
 app.include_router(favorites_router, prefix="/api/v1", tags=["favorites"])
 app.include_router(dismissals_router, prefix="/api/v1", tags=["dismissals"])
@@ -202,6 +206,7 @@ app.include_router(policy_router, prefix="/api/v1", tags=["policy"])
 app.include_router(insar_router, prefix="/api/v1", tags=["insar"])
 app.include_router(insar_telemetry_router, prefix="/api/v1", tags=["insar-telemetry"])
 app.include_router(insar_discovery_router, prefix="/api/v1", tags=["insar"])
+app.include_router(trade_discovery_router, prefix="/api/v1", tags=["commerce"])
 app.include_router(notifications_router, prefix="/api/v1", tags=["notifications"])
 app.include_router(flag_reviews_router, prefix="/api/v1", tags=["flag-reviews"])
 app.include_router(commerce_router, prefix="/api/v1", tags=["commerce"])
@@ -212,6 +217,10 @@ app.include_router(internal_auth_router)
 # per receipt, idempotent; external channels off (routers/internal_commerce.py). Service-to-service, Commerce's secret.
 from PE.weespas.routers.internal_commerce import router as internal_commerce_router  # noqa: E402
 app.include_router(internal_commerce_router)
+# Commerce M12 / WP-C12: the digital shop floor — presence, quick prompts, conversations, attachments, voice notes and
+# call signalling (routers/shopfloor.py, weespas/shopfloor/**). Identity: the Weespas session; permissions: Commerce.
+from PE.weespas.routers.shopfloor import router as shopfloor_router  # noqa: E402
+app.include_router(shopfloor_router, prefix="/api/v1")
 
 # Serve uploaded files (images, videos)
 #

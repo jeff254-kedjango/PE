@@ -402,7 +402,8 @@ def test_the_revision_follows_the_previous_one_and_the_table_is_managed():
     while rev.revision != REVISION:
         following.append(rev.revision)
         rev = script.get_revision(rev.down_revision)
-    assert following[::-1] == ["a0b1c2d3e4f5", "b0c1d2e3f4a5", "c1d2e3f4a5b6", "d2e3f4a5b6c7"]
+    # … and the shop floor (e3f4a5b6c7d8, M12 / WP-C12).
+    assert following[::-1] == ["a0b1c2d3e4f5", "b0c1d2e3f4a5", "c1d2e3f4a5b6", "d2e3f4a5b6c7", "e3f4a5b6c7d8"]
     # The migration MODEL, not a count somebody has to remember to bump: one unbranched chain from one base to one
     # head, every revision file part of it (none omitted, duplicated or disconnected), no merge points.
     revisions = list(script.walk_revisions())
@@ -415,7 +416,7 @@ def test_the_revision_follows_the_previous_one_and_the_table_is_managed():
     while rev is not None:                                                              # head → base reaches them all
         walked += 1
         rev = script.get_revision(rev.down_revision) if rev.down_revision else None
-    assert walked == len(revisions) == 20, "a revision was added or removed: verify its parent, then update this pin"
+    assert walked == len(revisions) == 21, "a revision was added or removed: verify its parent, then update this pin"
 
     env = (WEESPAS / "migrations" / "env.py").read_text()
     managed = set(re.findall(r'"([a-z_]+)"', re.search(r"MANAGED_TABLES = \{(.*?)\}", env, re.S).group(1)))

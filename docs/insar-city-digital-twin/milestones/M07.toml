@@ -1,0 +1,610 @@
+# M7 — definition. Criteria are those of 07 §2 (M7 row), 05 §6.6 (InSAR quality table), 16 (the initial CSV data
+# contribution slice), the dated hardening records 17 / 18 (kind = "hardening") and 15 §5 (WP-C7: AC-C7-1 … 8).
+# Status is never written here: see STATUS.md / results/M07.json. [criteria.historical] blocks quote older records.
+id = "M7"
+title = "InSAR Ground Movement and Deformation Intelligence"
+objective = "County-wide frame stacks, real (not synthetic) generations, building summaries keyed by wsp_id; README / provenance corrections (01 §6 D1, D2, D4). Commerce WP-C7: business (business_id) / shop location (shop_id) / building (wsp_id) as three identities; floor, unit, entrance; many shops per building, many branches per business; duplicate rules; building-identity changes never merge businesses; tenant-isolation mechanism decided (OD-27, OD-28)."
+planning = "active"
+depends_on = ["M3", "M5"]
+mentions = ["M7", "WP-C7", "Milestone 7"]
+design_docs = [
+  "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+  "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md",
+  "docs/commerce/isolation-options.md",
+  "docs/commerce/tenant-isolation.md",
+  "InSAR-Final-main/docs/DATASETS.md",
+  "InSAR-Final-main/docs/COUNTY_FRAME_PLAN.md",
+  "InSAR-Final-main/docs/REAL_DATA_CHECKS.md",
+]
+# 16 is both the contract and its implementation record (it carries the STATUS.md pointer). The engineering acceptance
+# register (§12, §13) is quoted by the [criteria.historical] blocks; it is a cross-milestone register without a
+# per-milestone STATUS.md pointer, so it is not listed here.
+implementation_records = [
+  "docs/insar-city-digital-twin/16-m7-csv-data-contribution.md",
+  "docs/insar-city-digital-twin/17-m7-engineering-hardening-2026-12-05.md",
+  "docs/insar-city-digital-twin/18-m7-security-hardening-2026-12-06.md",
+  "docs/commerce/wp-c7-acceptance-record.md",
+]
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M7 row: key outputs and verification requirements (05 §6.6; per-ward measured-pixel fraction; \"not observed\" never shown as stable; AC-C7-1 … 8)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/05-performance-and-quality-specification.md"
+anchor = "66-insar-m7"
+note = "InSAR quality metrics and thresholds; status note of 2026-12-04"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/16-m7-csv-data-contribution.md"
+anchor = "1-what-it-is"
+note = "The initial professional CSV data contribution slice (Owner directive of 2026-12-04): contract, idempotency, trust boundary, least privilege"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+anchor = "5-wp-c7--m7-commerce-identity-foundation"
+note = "WP-C7 scope, acceptance criteria (item 10), verification (item 11), unresolved decisions (item 12); §5.1 record"
+
+[[work_packages]]
+id = "Core"
+title = "InSAR quality gates, building summaries by wsp_id, unmeasured buildings, CSV data contribution"
+
+[[work_packages]]
+id = "WP-C7"
+title = "Commerce identity foundation"
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+pattern = 'AC-C7-\d+'
+
+# ---- Core: InSAR quality (05 §6.6; 07 §2 M7 row) ------------------------------------------------------------------
+
+[[criteria]]
+id = "M7-INSAR-1"
+statement = "Epoch count per stack ≥ 24: enforced before a join, in the manifest validator and at the twin publication boundary."
+source = "05 §6.6 (table row 1; status note 2026-12-04); 07 §2 M7 row"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Exercised on synthetic stacks and contract fixtures only (05 §6.6 status note): not evidence of real county-scale quality — no real county-wide stack exists (M7-RD-GENERATIONS)."
+paths = ["InSAR-Final-main/backend/scripts/quality.py", "InSAR-Final-main/backend/scripts/_verify_prejoin.py", "InSAR-Final-main/backend/scripts/join_insar.py", "InSAR-Final-main/backend/scripts/datasets.py", "InSAR-Final-main/backend/tests/test_quality_gates.py", "twin/publish_insar.py"]
+[criteria.check]
+type = "command"
+argv = ["bash", "ci/test-backend.sh", "insar", "-k", "test_quality_gates"]
+cwd = ""
+threshold = "a stack of fewer than 24 epochs is refused (05 §6.6: ≥ 24); exit 0, 0 skipped"
+
+[[criteria]]
+id = "M7-INSAR-2"
+statement = "Maximum temporal gap ≤ 36 days (provisional), else flagged: the flag travels with the generation, the status and the API — never a refusal, never concealed."
+source = "05 §6.6 (table row 2; status note 2026-12-04)"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Exercised on synthetic stacks only (05 §6.6 status note). The 36-day value is provisional in the specification."
+paths = ["InSAR-Final-main/backend/scripts/quality.py", "InSAR-Final-main/backend/scripts/_verify_prejoin.py", "InSAR-Final-main/backend/scripts/datasets.py", "InSAR-Final-main/backend/tests/test_quality_gates.py"]
+[criteria.check]
+type = "command"
+argv = ["bash", "ci/test-backend.sh", "insar", "-k", "test_quality_gates"]
+cwd = ""
+threshold = "a gap > 36 days (provisional, 05 §6.6) is flagged and reported; exit 0, 0 skipped"
+
+[[criteria]]
+id = "M7-INSAR-3"
+statement = "The fraction of buildings with a measured (gated) pixel is reported per ward and never hidden: buildings in no ward and wards without buildings are reported."
+source = "05 §6.6 (table row 3); 07 §2 M7 row (per-ward measured-pixel fraction)"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Exercised on synthetic rasters and contract fixtures only. Use of the ward boundaries themselves (geoBoundaries KEN-ADM3) is not authorised: M7-OD-WARD-LICENCE."
+paths = ["InSAR-Final-main/backend/scripts/quality.py", "InSAR-Final-main/backend/tests/test_quality_gates.py"]
+[criteria.check]
+type = "command"
+argv = ["bash", "ci/test-backend.sh", "insar", "-k", "test_quality_gates"]
+cwd = ""
+threshold = "every building counted once; per-ward fractions reported, none hidden (05 §6.6 gives no minimum fraction); exit 0, 0 skipped"
+
+[[criteria]]
+id = "M7-INSAR-4"
+statement = "Velocity σ is reported per building (velocity_sigma_mm_yr): kept per building, summarised in the report, exposed by the building summaries; null means not measured."
+source = "05 §6.6 (table row 4; status note 2026-12-04)"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Exercised on synthetic rasters and contract fixtures only (05 §6.6 status note)."
+paths = ["InSAR-Final-main/backend/scripts/quality.py", "InSAR-Final-main/backend/scripts/building_summaries.py", "InSAR-Final-main/backend/scripts/postprocess.py", "InSAR-Final-main/backend/tests/test_quality_gates.py", "InSAR-Final-main/backend/tests/test_building_summaries.py", "InSAR-Final-main/backend/tests/test_unmeasured_sigma.py"]
+[criteria.check]
+type = "command"
+argv = ["bash", "ci/test-backend.sh", "insar", "-k", "test_quality_gates or test_building_summaries or test_unmeasured_sigma"]
+cwd = ""
+threshold = "σ reported per building (05 §6.6 sets no numeric limit); exit 0, 0 skipped"
+
+[[criteria]]
+id = "M7-INSAR-5"
+statement = "Closure / unwrapping residual: the existing closure_rms_rad is reported; its threshold is set in M7."
+source = "05 §6.6 (table row 5; status note 2026-12-04: the threshold is NOT set)"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "closure_rms_rad is kept and reported with no built-in threshold; a configurable limit (INSAR_CLOSURE_RMS_MAX_RAD) exists and is labelled an operator setting. The MVP network is a sequential chain (no triplets), so no real closure value exists to justify a threshold; final threshold validation is deferred to the real-data phase."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION — 05 §6.6 says \"threshold set in M7\" and gives no value; none is set"
+
+[[criteria]]
+id = "M7-INSAR-6"
+statement = "External validation against GNSS or levelling where available; no source identified — reported as NOT VALIDATED."
+source = "05 §6.6 (table row 6; status note 2026-12-04)"
+work_package = "Core"
+class = "external"
+gate = "release_gate"
+safe_default = "No GNSS / levelling reference data exists: every generation reports external validation as NOT VALIDATED. The comparison mechanism is implemented (reference file, operator-given radius and tolerance); a synthetic reference stays NOT VALIDATED."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION — 05 §6.6 names no reference source and no tolerance"
+
+[[criteria]]
+id = "M7-INSAR-7"
+statement = "\"Not observed\" is never shown as stable (data): a building without a measured pixel has no motion-derived tier or score — NULL / NO_DATA in storage, ranking, bundle and summaries, never a measured zero."
+source = "07 §2 M7 row (verification requirements); 17 §1 no. 15"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["InSAR-Final-main/backend/scripts/postprocess.py", "InSAR-Final-main/backend/scripts/join_insar.py", "InSAR-Final-main/backend/tests/test_unmeasured_buildings.py", "InSAR-Final-main/backend/tests/test_unmeasured_sigma.py"]
+[criteria.check]
+type = "command"
+argv = ["bash", "ci/test-backend.sh", "insar", "-k", "test_unmeasured_buildings or test_unmeasured_sigma"]
+cwd = ""
+threshold = "0 unmeasured buildings stored, ranked or served as stable / tier 0; exit 0, 0 skipped"
+
+[[criteria]]
+id = "M7-INSAR-8"
+statement = "\"Not observed\" is never shown as stable (Weespas presentation): an unmeasured, unflagged building resolves as not_monitored, never monitored / \"Stable\"."
+source = "07 §2 M7 row (verification requirements); register §12 M7H-IN-SUM"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["weespas/services/insar_resolver.py"]
+[criteria.check]
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_insar_unmeasured_buildings.py"]
+threshold = "all pass, 0 skipped"
+min_tests = 8
+[criteria.historical]
+status = "PASS"
+date = "2026-12-05"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#12-m7-integrated-hardening-2026-12-05-tree-3a43f04--uncommitted-changes--current-verification"
+tree = "3a43f04 + uncommitted"
+note = "Row M7H-IN-SUM: Weespas read an unmeasured building's stored tier 0 as monitored / \"Stable\" (reproduced on 3a43f04); corrected in weespas/services/insar_resolver.py (test_insar_unmeasured_buildings.py, 8 tests). §12 names no evidence path."
+
+[[criteria]]
+id = "M7-INSAR-9"
+statement = "Building summaries are keyed by wsp_id: summaries resolve wsp_id through the registry, report the rest unresolved, an ended identity as ended, and a building without a measured pixel as unobserved."
+source = "07 §2 M7 row (key outputs); 17 §1 nos. 16, 17"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Verified on synthetic generations built by the InSAR seeder: the standing data links no real InSAR record to a twin building (07 §2.1)."
+paths = ["twin/publish_insar.py", "twin/identity/references.py", "InSAR-Final-main/backend/scripts/building_summaries.py", "InSAR-Final-main/backend/scripts/building_references.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_insar_m7_quality.py", "twin/tests/test_insar_publication.py"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-05"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#12-m7-integrated-hardening-2026-12-05-tree-3a43f04--uncommitted-changes--current-verification"
+tree = "3a43f04 + uncommitted"
+note = "Row M7H-IN-SUM (InSAR building summaries: wsp_id, quality, freshness): InSAR suite; twin/tests/test_insar_m7_quality.py, test_insar_publication.py. The later complete twin run (register §13 M7E-TWIN, 958 / 958) is a suite-level PASS. §12 names no evidence path."
+
+[[criteria]]
+id = "M7-INSAR-10"
+statement = "README / provenance corrections (01 §6 D1, D2, D4): no synthetic generation is called real; provenance.json reads synthetic for the five AOIs; hyp3_pipeline has no NotImplementedError stage and its docstring states what each stage needs."
+source = "07 §2 M7 row (key outputs); 01 §6 D1, D2, D4 (and their correction rows)"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["InSAR-Final-main/README.md", "InSAR-Final-main/docs/DATASETS.md", "InSAR-Final-main/backend/scripts/hyp3_pipeline.py", "InSAR-Final-main/backend/tests/test_doc_claims.py", "InSAR-Final-main/backend/tests/test_hyp3_pipeline_stages.py"]
+[criteria.check]
+type = "command"
+argv = ["bash", "ci/test-backend.sh", "insar", "-k", "test_doc_claims or test_hyp3_pipeline_stages"]
+cwd = ""
+threshold = "exit 0, 0 skipped"
+
+[[criteria]]
+id = "M7-RD-GENERATIONS"
+statement = "County-wide frame stacks and real (not synthetic) generations exist for the three counties (incl. S1 frame planning for Nakuru), measured against 05 §6.6 on real data."
+source = "07 §2 M7 row (prerequisites, key outputs); 05 §6.6 status note; 07 §2.1 (M7 row)"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "The active generation is synthetic and is labelled synthetic everywhere (README, provenance, bundle, API, UI); county-wide acquisition, processing and real-data validation are NOT RUN — DEFERRED BY OWNER; the county frame plan exists from real catalogue metadata only. The twin refuses to activate a stale satellite-derived AOI without an explicit override."
+[criteria.check]
+type = "evidence"
+threshold = "real county-wide generations for Nairobi, Mombasa and Nakuru meeting 05 §6.6 (≥ 24 epochs per stack; gap ≤ 36 days provisional, else flagged)"
+[criteria.historical]
+status = "NOT RUN"
+date = "2026-12-06"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#13-m7-engineering-hardening-completion-and-verification-2026-12-05--06-tree-f5f7030--uncommitted-changes"
+tree = "f5f7030 + uncommitted"
+note = "Row M7E-REAL (real HyP3 / Sentinel-1 checks, D-3, phones): deliberately sequenced after engineering (InSAR-Final-main/docs/REAL_DATA_CHECKS.md). 05 §6.6 status note: NOT RUN — DEFERRED BY OWNER."
+
+[[criteria]]
+id = "M7-OD-WARD-LICENCE"
+statement = "Ward boundaries licence: may the project use geoBoundaries KEN-ADM3 wards (a) for internal engineering and (b) to show ward names and per-ward statistics to paying users?"
+source = "17 §3 (Ward boundaries licence); 05 §6.6 (per-ward reporting)"
+work_package = "Core"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "Ward data stays NOT VERIFIED and internal use is not authorised; attribution was added to the derived wards.csv. Nothing is approved for ADM3 (ADR-0012 covers ADM1)."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+# ---- Core: the initial CSV data contribution (16) ----------------------------------------------------------------
+
+[[criteria]]
+id = "M7-CSV-1"
+statement = "A contributed CSV file is stored verbatim with its SHA-256, validated against the contract of its declared purpose and accepted whole or not at all: accepted → an immutable dataset version with provenance; quarantined / rejected → the submission, the bytes and the reasons, nothing in any operational table."
+source = "16 §1, §5; register §12 M7H-CSV"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic engineering fixtures only: no real dataset was submitted and no figure is accuracy evidence (16 §11, §12)."
+paths = ["twin/contributions/*.py", "twin/api/contributions.py", "twin/migrations/0016_csv_contribution.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_contribution_contract.py", "twin/tests/test_contribution_contract_rules.py", "twin/tests/test_contributions.py"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-05"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#12-m7-integrated-hardening-2026-12-05-tree-3a43f04--uncommitted-changes--current-verification"
+tree = "3a43f04 + uncommitted"
+note = "Row M7H-CSV (CSV original, checksum, quarantine, versioning): test_contribution_contract.py, test_contributions.py, inside the complete twin run (945 passed). 16 §11a (2026-12-06) added test_contribution_contract_rules.py and names no status word. §12 names no evidence path."
+
+[[criteria]]
+id = "M7-CSV-2"
+statement = "Idempotency, duplicates and versions: the same contributor sending the same bytes and declaration gets the result on file (no second row); changed bytes for the same dataset_key make version N + 1 naming its predecessor, version N untouched; the database refuses non-consecutive versions."
+source = "16 §6"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/contributions/*.py", "twin/api/contributions.py", "twin/migrations/0016_csv_contribution.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_contributions.py", "twin/tests/test_contribution_contract_rules.py"]
+threshold = "0 duplicate rows from a replay (incl. eight identical submissions at once); all pass, 0 skipped"
+
+[[criteria]]
+id = "M7-CSV-3"
+statement = "Only an explicitly granted account contributes: the production grant is empty, no role implies it, and the database refuses a submission from an account that is not designated; rows are attributed to the Weespas-verified subject."
+source = "16 §3, §9; 17 §3 (CSV contributor authority); 18 §1 S6"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/contributions/*.py", "twin/api/contributions.py", "twin/api/config.py", "twin/migrations/0021_verified_reviewer_identity.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_contributions.py", "twin/tests/test_verified_reviewer_identity.py"]
+threshold = "0 submissions accepted from an account without the grant and the designation; all pass, 0 skipped"
+
+[[criteria]]
+id = "M7-CSV-4"
+statement = "Independent-reference trust boundary: a contributed label set is contributor_declared, never an independent reference; no calibration / evaluation on it is real_reference evidence, a production promotion on it is refused, and no runtime credential records an independent reference."
+source = "16 §8a; 17 §1 no. 2; 18 §1 S7"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Independence, licence and the contributor's credential are declared, not verified: no process verifies a contributed label set (D-3 deferred by the Owner; 16 §12)."
+paths = ["twin/contributions/*.py", "twin/migrations/0017_m7_authority_and_reference_trust.sql", "twin/migrations/0020_reference_label_set_trust.sql", "twin/migrations/0021_verified_reviewer_identity.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_contribution_reference_trust.py"]
+threshold = "0 contributed label sets read as real_reference; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-05"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#12-m7-integrated-hardening-2026-12-05-tree-3a43f04--uncommitted-changes--current-verification"
+tree = "3a43f04 + uncommitted"
+note = "Row M7H-REF: test_contribution_reference_trust.py (5 passed; 0 on 3a43f04): \"PASS; a verification process for contributed labels does not exist (D-3)\". Register §13 M7E-TWIN (958 / 958, incl. reference trust 0020) is the later suite-level PASS. §12 names no evidence path."
+
+[[criteria]]
+id = "M7-CSV-5"
+statement = "Least privilege of the contribution credential: it holds SELECT on 4 tables (two of them by row — only what the verified session filed), 0 views, 0 sequences, and nothing by default."
+source = "16 §9a (twin 0022)"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/migrations/0022_contribution_credential_least_privilege.sql", "ops/db/privileges.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_contribution_credential_least_privilege.py"]
+threshold = "SELECT on exactly 4 tables, 0 views, 0 sequences (16 §9a); all pass, 0 skipped"
+
+[[criteria]]
+id = "M7-OD-CSV-CONTRIBUTORS"
+statement = "CSV contributor authority: which accounts may contribute professional CSV data — (a) an explicit per-environment list of accounts, or (b) a verified professional-credential capability issued by Weespas."
+source = "16 §3; 17 §3 (CSV contributor authority); 18 §9 (twin reviewer / contributor designations)"
+work_package = "Core"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "The production grant is empty and twin_operator_designation is EMPTY: nobody can contribute in production (fail closed)."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+# ---- Core: dated hardening (17, 18) ------------------------------------------------------------------------------
+
+[[criteria]]
+id = "M7-HARD-1"
+statement = "The quality gates run inside the join and in the manifest record on every route (manual / resumed join, Celery join / rebuild, join_many); no Celery path publishes; the track is resolved per AOI."
+source = "17 §1 no. 14"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-05"
+kind = "hardening"
+paths = ["InSAR-Final-main/backend/scripts/join_insar.py", "InSAR-Final-main/backend/scripts/hyp3_pipeline.py", "InSAR-Final-main/backend/scripts/pipeline/*.py", "InSAR-Final-main/backend/tests/test_m7_route_gates.py"]
+[criteria.check]
+type = "command"
+argv = ["bash", "ci/test-backend.sh", "insar", "-k", "test_m7_route_gates"]
+cwd = ""
+threshold = "0 join routes bypass the gates; exit 0, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-06"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#13-m7-engineering-hardening-completion-and-verification-2026-12-05--06-tree-f5f7030--uncommitted-changes"
+tree = "f5f7030 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m7-engineering-hardening-2026-12-05/"
+note = "Row M7E-INS (ci/test-backend.sh insar, 696 / 696, 0 skipped; incl. route gates 18) — a complete-suite PASS that names this file."
+
+[[criteria]]
+id = "M7-HARD-2"
+statement = "The production mosaic / clip path is safe: content-hash currentness, grid identity, build-aside / verify / swap / recover, a build lock, NaN / ±inf and band / pixel-type mismatches refused — on real GDAL GeoTIFFs."
+source = "17 §1 no. 13; 18 §1 I1 – I7"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-05"
+kind = "hardening"
+limitations = "Real GDAL on synthetic GeoTIFFs; real two-slice HyP3 orders, seam overlap and phase-offset constancy are not run (17 §4; InSAR-Final-main/docs/REAL_DATA_CHECKS.md)."
+paths = ["InSAR-Final-main/backend/scripts/mosaic_slices.py", "InSAR-Final-main/backend/scripts/clip_to_common_grid.py", "InSAR-Final-main/backend/tests/test_mosaic_gdal.py", "InSAR-Final-main/backend/tests/test_mosaic_currentness.py", "InSAR-Final-main/backend/tests/test_mosaic_hardening_gdal.py", "InSAR-Final-main/backend/tests/gdal_mosaic_driver.py"]
+[criteria.check]
+type = "command"
+argv = ["bash", "ci/test-backend.sh", "insar", "-k", "test_mosaic_gdal or test_mosaic_currentness or test_mosaic_hardening_gdal"]
+cwd = ""
+threshold = "exit 0, 0 skipped (the GDAL tests are required: they fail, never skip, without GDAL)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-06"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#13-m7-engineering-hardening-completion-and-verification-2026-12-05--06-tree-f5f7030--uncommitted-changes"
+tree = "f5f7030 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m7-engineering-hardening-2026-12-05/"
+note = "Row M7E-INS (696 / 696; incl. real-GDAL mosaic 9, currentness 4). The I1 – I7 hardening of 2026-12-06 (test_mosaic_hardening_gdal.py) has no recorded result: 18 §4 – §8 are the placeholder line RESULTS-PLACEHOLDER."
+
+[[criteria]]
+id = "M7-HARD-3"
+statement = "The Commerce tenant principal cannot be forged by the runtime credential: PostgreSQL verifies an RS256 assertion of the Weespas session authority bound to the presenting process; a caller-set pe.principal opens nothing."
+source = "18 §1 S1, §2"
+work_package = "WP-C7"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-06"
+kind = "hardening"
+paths = ["ops/db/assertions.py", "commerce/core/rls.py", "commerce/core/tenancy.py", "weespas/routers/internal_auth.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_principal_authenticity_postgres.py"]
+threshold = "0 rows of another principal read or written with a forged principal; all pass, 0 skipped"
+
+# ---- WP-C7 (15 §5 item 10) ---------------------------------------------------------------------------------------
+
+[[criteria]]
+id = "AC-C7-1"
+statement = "One building holds ≥ 3 independent shop locations of ≥ 2 businesses; each keeps its own catalogue, staff placeholder, customers and finances (no row shared, no query of one returns another's private rows)."
+source = "15 §5 item 10"
+work_package = "WP-C7"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/models/business.py", "commerce/models/seller.py", "commerce/services/businesses.py", "commerce/routers/businesses.py", "commerce/schemas/business.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_business_identity.py"]
+args = ["-k", "test_ac_c7_1"]
+threshold = "≥ 3 shop locations of ≥ 2 businesses in one building; 0 private rows of another business returned; all pass, 0 skipped"
+min_tests = 2
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria"
+tree = "5310772 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+note = "Later complete Commerce runs that include WP-C7 are suite-level rows: register §12 M7H-C7-ID (2026-12-05) and §13 M7E-COM (2026-12-05 / 06), both PASS."
+
+[[criteria]]
+id = "AC-C7-2"
+statement = "One business operates ≥ 2 shop locations in ≥ 2 different buildings."
+source = "15 §5 item 10"
+work_package = "WP-C7"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/models/business.py", "commerce/models/seller.py", "commerce/services/businesses.py", "commerce/routers/businesses.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-sqlite"
+targets = ["commerce/tests/test_business_identity.py"]
+args = ["-k", "test_ac_c7_2"]
+threshold = "≥ 2 shop locations in ≥ 2 buildings for one business; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria"
+tree = "5310772 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+
+[[criteria]]
+id = "AC-C7-3"
+statement = "GET /insar/shops/by-building/{wsp_id} and the new business listing return every eligible shop of a multi-shop building as a separate item with its own business_id / shop_id. (15 §5.1: the route extended is GET /insar/shops/by-building?wsp_id=…; the path-parameter spelling never existed.)"
+source = "15 §5 item 10; 15 §5.1 (correction table)"
+work_package = "WP-C7"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/services/building_identity.py", "commerce/services/businesses.py", "commerce/routers/businesses.py", "commerce/routers/sellers.py", "weespas/routers/insar.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-sqlite"
+targets = ["commerce/tests/test_business_identity.py", "commerce/tests/test_building_identity.py"]
+args = ["-k", "test_ac_c7_3 or test_two_shops_in_one_building_are_both_returned or test_by_building_carries_no_coordinates_or_owner"]
+threshold = "every eligible shop a separate item with its own business_id and shop_id; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria"
+tree = "5310772 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+note = "The record also names weespas/tests/test_shops_by_building.py::test_m7_every_shop_is_a_separate_item_with_its_own_business_and_nothing_private (evidence weespas-shops-by-building-tests.log) and the WS2 e2e."
+
+[[criteria]]
+id = "AC-C7-4"
+statement = "A business with no shop location, and a shop location with no building, can be created; discovery excludes an unmapped location."
+source = "15 §5 item 10"
+work_package = "WP-C7"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/models/business.py", "commerce/models/seller.py", "commerce/services/businesses.py", "commerce/services/catalog.py", "commerce/services/building_identity.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-sqlite"
+targets = ["commerce/tests/test_business_identity.py", "commerce/tests/test_shop_location.py"]
+threshold = "0 unmapped shop locations in discovery; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria"
+tree = "5310772 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+
+[[criteria]]
+id = "AC-C7-5"
+statement = "A duplicate business or shop location is refused by its own key; two shops in one building are never treated as duplicates."
+source = "15 §5 item 10"
+work_package = "WP-C7"
+class = "engineering"
+gate = "blocking"
+limitations = "A business registered without a registration reference has no duplicate key, and registration references are not verified against any registry (WP-C7 record §5; 15 §5.1 known limits)."
+paths = ["commerce/models/business.py", "commerce/models/seller.py", "commerce/services/businesses.py", "commerce/core/database.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_business_identity.py"]
+args = ["-k", "test_ac_c7_5"]
+threshold = "every duplicate key refused by the API and by the database itself; all pass, 0 skipped"
+min_tests = 5
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria"
+tree = "5310772 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+
+[[criteria]]
+id = "AC-C7-6"
+statement = "A building merge or split in the registry changes no business_id and moves no shop silently: the apply step reports it for review (0 silent changes in the WS2 cross-service run)."
+source = "15 §5 item 10; 15 §5.1 (hardening 2026-12-05)"
+work_package = "WP-C7"
+class = "engineering"
+gate = "blocking"
+limitations = "This check runs the Commerce suites only: the WS2 cross-service run the criterion names (dev/e2e/ws2_identity_e2e.py, real processes) is not part of it, and a split is not driven end to end against the registry — unit level only (WP-C7 record §5)."
+paths = ["commerce/services/building_identity.py", "commerce/scripts/building_references.py", "commerce/services/reviewer_authority.py", "commerce/models/business.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_building_reviews.py", "commerce/tests/test_building_reference_binding.py"]
+threshold = "0 silent changes of a shop's building; 0 business_id changes; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria"
+tree = "5310772 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/ws2-e2e/ws2-identity-e2e.json"
+note = "WS2 cross-service check 124 / 124 (a real merge and a real retirement; a split is not driven in the e2e). Later: register §13 M7E-XS (2026-12-05 / 06) WS2 identity 127 / 127, PASS."
+
+[[criteria]]
+id = "AC-C7-7"
+statement = "Migration: every existing shop has a business; row counts and every existing Commerce test unchanged (floors 1 121 / 1 118 not lowered)."
+source = "15 §5 item 10"
+work_package = "WP-C7"
+class = "engineering"
+gate = "blocking"
+limitations = "This check runs the migration suites; \"every existing Commerce test unchanged\" is a property of the complete Commerce suite and its floor file (ci/baselines/test-floors.json), which this check does not run."
+paths = ["commerce/core/database.py", "commerce/scripts/db_migrate.py", "commerce/models/business.py", "commerce/models/seller.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_business_migration.py", "commerce/tests/test_schema_postgis.py"]
+threshold = "every existing shop has a business; counts of every pre-M7 table unchanged; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria"
+tree = "5310772 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/commerce-full-run.console.log"
+note = "Complete suite that day: 1 192 (SQLite) and 1 189 (PostgreSQL) passed, floors 1 121 / 1 118."
+
+[[criteria]]
+id = "AC-C7-8"
+statement = "OD-27 and OD-28 decided by the owner, with the spike's evidence. Corrected 2026-12-04: the isolation spike and the evidence the owner needs for OD-27 / OD-28 are delivered (measured options, a recommendation, the exact decisions requested)."
+source = "15 §5 item 10 (with its correction of 2026-12-04)"
+work_package = "WP-C7"
+class = "engineering"
+gate = "blocking"
+limitations = "The check establishes that the spike report is in the repository; it does not re-run the spike (dev/bench/commerce_isolation_spike.py, 31 expectations, needs a PostgreSQL URL). The decisions themselves are the criteria OD-27 and OD-28."
+[criteria.check]
+type = "doc"
+path = "docs/commerce/isolation-options.md"
+must_contain = ["OD-27", "OD-28", "Recommendation, and the decisions requested of the owner"]
+threshold = "the spike report exists with measured options, a recommendation and the decisions requested (15 §5 AC-C7-8 as corrected)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-04"
+record = "docs/commerce/wp-c7-acceptance-record.md#3-acceptance-criteria"
+tree = "5310772 + uncommitted"
+evidence = "~/.local/share/pe-evidence/m7-eng-2026-12-04-s0bde277a/commerce/spike/isolation-spike.json"
+note = "AC-C7-8 as corrected in 15 §5: dev/bench/commerce_isolation_spike.py 31 of 31 expectations, exit 0."
+
+[[criteria]]
+id = "OD-27"
+statement = "Database tenant-isolation mechanism for Commerce (the PRIV-SHOP-06 question)."
+source = "15 §5 item 12; 15 §16; 18 §9"
+work_package = "WP-C7"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-27"
+safe_default = "In force (15 §16 reconciliation of 2026-12-06): row-level security ENABLED and FORCED on every Commerce table with application authorisation and scoped repositories kept, fail closed, no general bypass for commerce_app. The direction is recorded as approved by the Owner \"on or before 2026-12-05\"; no separate approval document is in the repository. Awaiting the Owner: the operating model of the signed principal (per-environment keys, provisioning order, 120 s assertion lifetime — 18 §9)."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-28"
+statement = "commerce_app grants after isolation; cross-shop service identities and purposes."
+source = "15 §5 item 12; 15 §16"
+work_package = "WP-C7"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-28"
+safe_default = "In force (15 §16 reconciliation of 2026-12-06): cross-shop access only through explicitly authorised purposes — five purpose roles (commerce_sweeper, commerce_references, commerce_staff, commerce_ranking, commerce_weesstock), each recording its purpose. The implementation details the Owner did not separately rule on are engineering choices open to review; the purpose roles must be provisioned with credentials in each environment (17 §3)."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"

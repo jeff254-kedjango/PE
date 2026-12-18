@@ -1,0 +1,245 @@
+{
+  "criteria": {
+    "M3-ACC-1": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Original wording: 'technical ACCEPTED WITH LIMITATIONS — external distribution NOT CLEARED (legal review pending)'. Check totals of the record: PASS 236, PASS_WITH_LIMITATIONS 7, FAIL 3, INFORMATIONAL 15 (the FAIL / historical.* checks of the superseded WCS SoilGrids 'gate nothing'). The record names no commit of the final code (its baseline is 38915db).",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "979741538cff8694ad5e5c332685988b785502f79e71b64b90cb900ecf757bd3",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M3-GATE-boundaries": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Basis: boundary_authority_adr0012; internal_engineering_use_authorized.",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "d433de4bfb17f677767edee749c5f1f20d681bfc0e7239defbe64cb8bc38f22c",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M3-GATE-chirps_v3": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Basis: all checks PASS (550 months, 1981.01 – 2026.10 continuous; 100 % in all 9 zones).",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "384e0a40d0a3b7c28a7b8c10e54b77361785718dc3ab53cca116c0e9e87bade0",
+      "source": "historical-record",
+      "status": "PASS"
+    },
+    "M3-GATE-dem_glo30": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Basis: dem_vertical_accuracy_not_obtainable (owner-approved limitation); internal_engineering_use_authorized. Vertical accuracy was not measured — no benchmarks.",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "554caf027cb855296f71082a225e3068e98e4398467b2d129ddee4c22dd48c66",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M3-GATE-hydrobasins": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Basis: internal_engineering_use_authorized.",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "4b98f15372f3b2885cc5f06c5558589cf1bbc9ed5f524249eaf21a0ca62149b6",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M3-GATE-hydrorivers": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Basis: hydrorivers_unattributed_catchments (4 Nakuru catchments listed); internal_engineering_use_authorized.",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "6b79abcb1f76c3d53c43750d6bef7bd9ee8f7db911b05fb1079b4076f554b9bf",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M3-GATE-inventory_and_integrity": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Basis: all checks PASS.",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "763645c37f1c9981219dde0cc4f5646da61259adaac99498b3c38bbcf2af453d",
+      "source": "historical-record",
+      "status": "PASS"
+    },
+    "M3-GATE-phases_ran": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Basis: all checks PASS.",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "763645c37f1c9981219dde0cc4f5646da61259adaac99498b3c38bbcf2af453d",
+      "source": "historical-record",
+      "status": "PASS"
+    },
+    "M3-GATE-processing_extents": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Basis: own checks all PASS (max |error| 0.057 / 0.055 / 0.111 m); limitations inherited from boundaries, hydrobasins.",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "9a7f5163811962e4f3edd42d28e517c2aae798c6368878093903014eb6777f4f",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M3-GATE-slope_derivatives": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Basis: own checks all PASS; limitations inherited from boundaries, dem_glo30, hydrobasins.",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "d1f88fdc6e98dad0a02397c5a73c8735b926195354e7110eb83104ba45780790",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M3-GATE-soilgrids_2": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Basis: all checks PASS (252 / 252 outputs identical to the provider grid; provider masking 1.71 – 3.93 %).",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "b9600d08e2654bd888acfb0fd2ba1e92d31067440aed76ae0e997a02912d180e",
+      "source": "historical-record",
+      "status": "PASS"
+    },
+    "M3-GATE-worldcover_2021": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Basis: all checks PASS.",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "763645c37f1c9981219dde0cc4f5646da61259adaac99498b3c38bbcf2af453d",
+      "source": "historical-record",
+      "status": "PASS"
+    },
+    "M3-OD-DISTRIBUTION": {
+      "date": "2026-11-24",
+      "evidence": [
+        "dev/bench/results/m3/final/m3-final-acceptance.json"
+      ],
+      "limitations": "Original wording: 'external distribution NOT CLEARED (legal review pending)' — 'the owner-handled legal review (ADR-0008) is PENDING for every source'.",
+      "record": "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending",
+      "seal": "8845a7bf031f7e16bd4a1fab5147e7bfc009cd85fe0994dd9b0045791bc71a3d",
+      "source": "historical-record",
+      "status": "NEEDS OWNER DECISION"
+    },
+    "RAIN-01": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/suites/backend-twin.log"
+      ],
+      "limitations": "45 tests: 44 passed, 1 skipped (test_real_tamsat_file, run separately in RAIN-04), 0 failed. Evidence as the register words it: 'twin suite log, step rainfall-unittest'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013",
+      "seal": "7c86956933554ac41492cf15fd4613c64958c84e4ebe92b017c45ce539b10209",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "82017e2"
+    },
+    "RAIN-03": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-rainfall-a41c504f/acquire-tamsat-2020.log"
+      ],
+      "limitations": "Two independent acquisitions, each 12 / 12, 58 198 346 bytes, SHA-256-identical. Kind R (real acquired provider data).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013",
+      "seal": "32d67e3428293015d1769bd6b8cb35da9668c8669aad96e00de01c2c47bea7a7",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "82017e2"
+    },
+    "RAIN-05": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-rainfall-traj-a41c504f/reports/tamsat_v3_1_monthly/validation-2020-01_2020-12.json"
+      ],
+      "limitations": "The register's evidence cell names the continuation root's report with an elided path ('~/.local/share/pe-rainfall-continuation-92c4be6/reports/…/validation-2020-01_2020-12.json') 'and A's and B's reports'; the path given here is trajectory A's report as spelled out in register §1.1. Kind R.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013",
+      "seal": "440f2fa37e2e8bb0cb789c797d257ebcad848dc6a8c7a60a00c778c4b56e6b2f",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "82017e2"
+    },
+    "RAIN-06": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-rainfall-traj-a41c504f/reports/tamsat_v3_1_monthly/validation-2020-01_2020-12.json"
+      ],
+      "limitations": "Original wording: 'MEASURED — TARGET AWAITING OWNER APPROVAL (passes the proposal)'; measured 0.0 – 792.3 mm. Evidence cell of the register: 'same' as RAIN-05.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013",
+      "seal": "8a9b2960e871a643bab1ca23b58900992b4add726b2fed1b7a83782474788fc5",
+      "source": "historical-record",
+      "status": "NEEDS OWNER DECISION",
+      "tree": "82017e2"
+    },
+    "RAIN-07": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-rainfall-traj-a41c504f/reports/tamsat_v3_1_monthly/validation-2020-01_2020-12.json"
+      ],
+      "limitations": "Original wording: 'MEASURED — TARGET AWAITING OWNER APPROVAL (TAMSAT passes the proposal); IMERG BLOCKED'; TAMSAT worst 0.0652 % (2020-12). Evidence cell of the register: 'same' as RAIN-05.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013",
+      "seal": "466f170fc1fa44c8060a2065c7b995f6252e84d136ba07ed03fa20bd3b4f1c25",
+      "source": "historical-record",
+      "status": "NEEDS OWNER DECISION",
+      "tree": "82017e2"
+    },
+    "RAIN-08": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/rainfall/real-tamsat-2020-reprocess-1.2.0.json"
+      ],
+      "limitations": "12 / 12 crops byte-identical across four roots and three tool versions. Kind R.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013",
+      "seal": "6bfe8484a85d70220c09874f35ed8667363b274ae2eecca0f29b2d7e5070a330",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "82017e2"
+    },
+    "RAIN-09": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/rainfall/twin-ingest-real-tamsat-2020-tool-1.2.0.json"
+      ],
+      "limitations": "Kind T (disposable database, schema 12): 'no operational twin database exists; nothing was ingested into one'.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013",
+      "seal": "106799bd6f12f2ff2b6f6ee91084349595cf852f22a36418a0d1cd0a520b4d7a",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "82017e2"
+    },
+    "RAIN-12": {
+      "date": "2026-12-01",
+      "evidence": [
+        "~/.local/share/pe-evidence/engineering-phase-2026-12-01/rainfall/imerg-acquire-blocked.log"
+      ],
+      "limitations": "BLOCKED — a NASA Earthdata Login account with the GES DISC application approved.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#5-rainfall--tamsat-31-and-nasa-gpm-imerg-v07b-adr-0013",
+      "seal": "f6ec59fc4fdfe1ceeaa248f065db19dcd5bc156af4f77848a0b09b9babdfefa7",
+      "source": "historical-record",
+      "status": "BLOCKED",
+      "tree": "82017e2"
+    }
+  },
+  "milestone": "M3",
+  "schema": "pe-audit-result/1"
+}

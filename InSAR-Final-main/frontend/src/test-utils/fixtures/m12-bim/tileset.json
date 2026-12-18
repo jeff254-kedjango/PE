@@ -1,0 +1,83 @@
+{
+ "asset": {
+  "extras": {
+   "content_classes": {
+    "interior.glb": "interior_c3_not_public",
+    "shell.glb": "exterior_shell"
+   },
+   "format": "pe-bim-ifc-tileset/1",
+   "height_reference": "ifc_declared_unverified",
+   "product_id": "synthetic-fixture-1",
+   "profile": "pe-bim-ifc-profile/1"
+  },
+  "tilesetVersion": "synthetic-fixture-1",
+  "version": "1.1"
+ },
+ "geometricError": 15.37,
+ "root": {
+  "boundingVolume": {
+   "region": [
+    0.6425639069549073,
+    -0.022563933417479396,
+    0.6425654777668919,
+    -0.022562667746699277,
+    1699.6899999862164,
+    1708.2100001687556
+   ]
+  },
+  "children": [
+   {
+    "boundingVolume": {
+     "region": [
+      0.6425639069549073,
+      -0.022563933417479396,
+      0.6425654777668919,
+      -0.022562667746699277,
+      1699.6899999862164,
+      1708.2100001687556
+     ]
+    },
+    "content": {
+     "uri": "shell.glb"
+    },
+    "geometricError": 0.0
+   },
+   {
+    "boundingVolume": {
+     "region": [
+      0.6425639383365416,
+      -0.022563901832498068,
+      0.6425654463852668,
+      -0.022562699331682312,
+      1699.99,
+      1706.010000236556
+     ]
+    },
+    "content": {
+     "uri": "interior.glb"
+    },
+    "geometricError": 0.0
+   }
+  ],
+  "geometricError": 15.37,
+  "refine": "ADD",
+  "transform": [
+   -0.5992499759354523,
+   0.8005619690825688,
+   0.0,
+   0.0,
+   0.01806229230976976,
+   0.01352028781028977,
+   0.999745445307976,
+   0.0,
+   0.8003581822770829,
+   0.5990974340423827,
+   -0.02256201644261075,
+   0.0,
+   5106163.442466507,
+   3822150.4870223855,
+   -142978.88525363308,
+   1.0
+  ]
+ }
+}

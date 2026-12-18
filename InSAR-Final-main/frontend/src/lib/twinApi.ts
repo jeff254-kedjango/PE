@@ -223,6 +223,59 @@ export interface InfraExport {
   count: number; next_cursor: string | null; crs?: string; restricted?: { class: string; exported: boolean }; note?: string;
 }
 
+/** M12 building condition and owner BIM (PE/twin/api/condition.py; texts in PE/twin/condition/vocabulary.py). */
+export interface ConditionProvenance {
+  state: string; present: boolean; source_id?: string; source_name?: string | null; source_version?: string; method?: string | null;
+  review_state?: string | null; access_class?: string | null; rests_on_simulation?: boolean | null; limitations?: string[];
+  processing_run?: string | null;
+}
+export interface ConditionAssertion {
+  attribute: string; value: unknown; unit: string | null;
+  /** null = UNKNOWN (never a default): `confidence_label` is then "unknown". */
+  confidence: number | null; confidence_label: string;
+  evidence_state: string | null; evidence_state_label: string | null; verified: boolean;
+  source_category: string; source_category_label: string; origin_class: string | null; precedence_tier: number | null;
+  valid_from: string | null; valid_to: string | null; recorded_at: string | null; superseded_at: string | null; live?: boolean;
+  provenance: ConditionProvenance; provenance_state: string; limitations: string[];
+  assertion_uid?: string | null; submission?: unknown;
+}
+export interface ConditionAttribute {
+  attribute: string; label: string; unit: string | null; value_kind: string; allowed_values: unknown; data_class: string;
+  owner_submittable: boolean; note: string | null; state: "recorded" | "not_recorded"; current: ConditionAssertion | null;
+  has_conflict: boolean; conflicts: ConditionAssertion[]; history?: ConditionAssertion[];
+}
+export interface ConditionEnvelope {
+  contract: string; wsp_id: string; scope: "public" | "owner";
+  building: { eligible: boolean; environment: string; development_data: boolean; origin_class: string | null; reasons: unknown[] };
+  development_data: boolean; development_label: string | null; development_note: string | null; disclaimer: string;
+  precedence: { tier: number; name: string; rule: string }[]; recency_rule: string;
+  professional_verification: { available: boolean; reason: string }; unknown_confidence: string; provenance_missing_label: string;
+}
+export interface ConditionInsar {
+  state: "no_linked_measurement" | "synthetic_only" | "measured"; detail: string; measured_observations: number;
+  simulated_observations: number; dependency: string; rule: string;
+}
+export interface ConditionView extends ConditionEnvelope {
+  remote_sensing: { insar: ConditionInsar }; attributes: ConditionAttribute[]; note: string;
+  /** owner scope only */
+  submissions?: unknown[]; audited?: boolean;
+}
+export interface BimReason { code?: string; message?: string }
+export interface BimProduct {
+  product_uid: string; status: string; reasons: BimReason[] | null; ifc_sha256: string | null; profile: string | null;
+  converter: string | null; converter_version: string | null;
+  facts: {
+    schema?: string; storeys?: unknown; element_counts?: Record<string, number>; exterior_elements?: number; interior_elements?: number;
+    triangle_count?: number; anchor?: unknown; footprint_lonlat_bbox?: number[]; [k: string]: unknown;
+  } | null;
+  recorded_at: string | null; current: boolean; published: boolean; development_data?: boolean;
+  provenance: ConditionProvenance | null;
+}
+export interface BimView extends ConditionEnvelope {
+  current_product_uid: string | null; current: BimProduct | null; products: BimProduct[]; access: string;
+  tiles: { tileset: string | null; files: string[] } | null; note: string; configured: boolean; audited?: boolean;
+}
+
 // ---- calls ---------------------------------------------------------------------------------------------------------
 export const twinApi = {
   me: () => get<Me>("/v1/me"),
@@ -251,6 +304,15 @@ export const twinApi = {
   /** [reviewer] The quality report over the public records (the API answers 403 to anyone else). */
   infrastructureQuality: () => get<Record<string, unknown>>("/v1/infrastructure/quality"),
   hierarchy: (wspId: string) => get<Hierarchy>(`/v1/assets/${encodeURIComponent(wspId)}/hierarchy`),
+  /** M12 building condition. `public` (default): public-class values only. `owner`: the verified owner's records —
+   *  an AUDITED read that answers 403 to anyone else, so it is asked for only on an explicit user action. */
+  condition: (wspId: string, scope: "public" | "owner" = "public") =>
+    get<ConditionView>(`/v1/assets/${encodeURIComponent(wspId)}/condition`, scope === "owner" ? { scope } : undefined),
+  /** [owner link, audited] The building's IFC submissions and its current BIM product. 403 to anyone else. */
+  bim: (wspId: string) => get<BimView>(`/v1/assets/${encodeURIComponent(wspId)}/bim`),
+  /** [owner link, audited] One file of the current BIM product (tileset.json, shell.glb, interior.glb), as bytes. */
+  bimTile: async (wspId: string, name: string, signal?: AbortSignal): Promise<ArrayBuffer> =>
+    (await twinFetch(twinUrl(`/v1/assets/${encodeURIComponent(wspId)}/bim/tiles/${encodeURIComponent(name)}`), signal)).arrayBuffer(),
   assetDecisions: (wspId: string) => get<{ decisions: DecisionHistoryItem[] }>(`/v1/assets/${encodeURIComponent(wspId)}/adjudications`),
   queue: (opts: { band?: Band | null; cursor?: string | null; limit?: number } = {}) =>
     get<QueuePage>("/v1/review-queue", { band: opts.band, cursor: opts.cursor, limit: opts.limit ?? 25 }),

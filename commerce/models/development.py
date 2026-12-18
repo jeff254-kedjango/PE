@@ -1,16 +1,21 @@
 """Development-data contract (2026-12-16; owned by the development seeder, dev/seed/ — docs/commerce/development-seed.md).
 
 Three tables that exist in EVERY Commerce database (so every reader can rely on their shape) and hold rows ONLY in a
-database positively marked disposable (``COMMENT ON DATABASE … IS 'pe-demo-seed:disposable…'``):
+database positively marked for development data (``COMMENT ON DATABASE … IS 'pe-demo-seed:disposable…'``, or — the
+standing development environment — ``'pe-demo-seed:development'``); a production database never carries either:
 
   synthetic_provenance   one row per development-generated record (account, business, shop, placement, listing,
-                         order, simulated sale, review, browsing session, view event): WHAT was generated, by which
-                         seed namespace and run. UNIQUE (entity_kind, entity_id). Append-only for every role. Readable
-                         by commerce_app so rating aggregates and reports can EXCLUDE synthetic data (WP-C11).
+                         order, simulated sale, review, browsing session, view event, shop building link): WHAT was
+                         generated, by which seed namespace and run. UNIQUE (entity_kind, entity_id). Append-only for
+                         every role. Readable by commerce_app so rating aggregates and reports can EXCLUDE synthetic
+                         data (WP-C11). ``shop_building_link`` (2026-12-17, the two-tap rule): the seeded shop
+                         ``entity_id`` was linked to a DEVELOPMENT building identity by the reference workflow
+                         (services/building_identity.py apply_result) — a development link, never a genuine one.
   dev_shop_placements    the SIMULATED development placement of a seeded shop at an interior point of a genuine M4
                          candidate footprint (taken from the M6 LoD1 leaf tiles). It is NOT a building link: it never
                          sets shops.wsp_id / building_identity_status, carries no wsp_id, and the reference workflow
-                         never reads it. label = 'simulated_development_placement'.
+                         never reads it (the workflow reads the shop's own point; a shop becomes linked only through
+                         export → twin → apply). label = 'simulated_development_placement'.
   dev_simulated_sales    a simulated "paid" outcome of a seeded shop order. NOT money: no financial record, receipt,
                          settlement, commission or WeeStock row is written, and the order itself is never changed
                          (it does not appear paid anywhere). outcome = 'simulated_paid'.
@@ -37,7 +42,7 @@ from sqlalchemy import (
 from sqlalchemy.sql import func
 
 ENTITY_KINDS = ("account", "business", "shop", "shop_placement", "listing", "order", "simulated_sale", "review",
-                "browsing_session", "view_event")
+                "browsing_session", "view_event", "shop_building_link")
 PLACEMENT_LABEL = "simulated_development_placement"
 SIMULATED_OUTCOME = "simulated_paid"
 
@@ -55,7 +60,7 @@ class SyntheticProvenance(Base):
     __table_args__ = (
         UniqueConstraint("entity_kind", "entity_id", name="uq_synthetic_provenance_entity"),
         CheckConstraint("entity_kind IN ('account', 'business', 'shop', 'shop_placement', 'listing', 'order', "
-                        "'simulated_sale', 'review', 'browsing_session', 'view_event')",
+                        "'simulated_sale', 'review', 'browsing_session', 'view_event', 'shop_building_link')",
                         name="ck_synthetic_provenance_kind"),
         Index("ix_synthetic_provenance_run", "seed_run_id"),
     )

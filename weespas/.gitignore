@@ -103,3 +103,4 @@ private_documents/
 .mypy_cache/
 .dmypy.json
 dmypy.json
+private_shopfloor/

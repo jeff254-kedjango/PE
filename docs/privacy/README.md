@@ -17,6 +17,11 @@
 | [access-matrix.md](access-matrix.md) | who may do what to which data category, with the authorisation rule and the test that proves it |
 | [retention-schedule.md](retention-schedule.md) | recommended category-specific retention (awaiting owner and legal approval; nothing is deleted automatically, except under the one rule the owner established on 2026-12-02 — floor plans never made available, R-13) |
 
+> **Impact assessments.** [M12 — building condition, BIM and the digital shop floor](dpia-m12-building-condition-and-shop-floor.md):
+> **DRAFT — not approved** (2026-12-17); AC-C12-8 is not met until Owner and counsel review is recorded. Its data
+> inventory is in the [traceability record](privacy-traceability.md) (section "M12") and the
+> [retention schedule](retention-schedule.md) (§3.1, R-19 … R-27 — recommended, not approved).
+
 ## 1. How the policy is applied (read this first)
 
 1. **It is a cross-cutting requirement, not a milestone.** There is no "privacy milestone". Each requirement is

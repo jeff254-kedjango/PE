@@ -122,6 +122,23 @@ def mint(body: Mint):
     return {"token": token, "sub": body.sub, "role": body.role}
 
 
+class Attest(BaseModel):
+    sub: str
+    wsp: str
+    prop: str = "e2e-property-0001"
+
+
+@app.post("/__test/ownership-attestation")
+def ownership_attestation(body: Attest):
+    """TEST ONLY (M12): the ownership attestation the Weespas API signs AFTER its own ownership check, for the owner of a
+    property linked to `wsp` (twin/condition/attestation.py). This stand-in signs it for whoever the spec names — it
+    proves the twin's side of the journey, never Weespas's ownership rule (weespas/tests/test_property_condition.py)."""
+    now = dt.datetime.now(dt.timezone.utc)
+    token = jwt.encode({"scope": "twin:property_owner", "sub": body.sub, "wsp": body.wsp, "prop": body.prop, "iat": now,
+                        "exp": now + dt.timedelta(seconds=120), "jti": uuid.uuid4().hex}, PRIVATE, algorithm="RS256")
+    return {"attestation": token}
+
+
 @app.post("/__test/account")
 def account(body: Account):
     acc = ACCOUNTS.get(body.sub)

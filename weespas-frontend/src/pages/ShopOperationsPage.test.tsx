@@ -104,7 +104,7 @@ describe("ShopOperationsPage", () => {
   it("an Owner: the shop named, the role as returned, the tabs, and the branch read from the member route", async () => {
     renderPage();
     expect(await screen.findByTestId("shop-ops-role")).toHaveTextContent("Mama Mboga Kiambu · your role: Owner");
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Branch", "Hours", "Catalogue", "Offers", "Stock", "Transfers", "Orders"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Branch", "Hours", "Catalogue", "Offers", "Stock", "Transfers", "Orders", "Money"]);
     expect(screen.getByRole("tab", { name: "Branch" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByTestId("branch-panel")).toBeInTheDocument();
     expect(vi.mocked(ops.getBranch)).toHaveBeenCalledWith(SESSION, SHOP);

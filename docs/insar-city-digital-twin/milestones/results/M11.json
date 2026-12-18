@@ -1,0 +1,589 @@
+{
+  "criteria": {
+    "AC-C11-1": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-1-221324.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-1-221324.junit.xml tests/test_discovery_contract.py",
+      "counts": {
+        "collected": 24,
+        "failed": 0,
+        "passed": 24,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:13:24+03:00",
+      "duration_s": 402.3,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-1-221324.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-1-221324.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-1-221324.meta"
+      ],
+      "exit_code": 0,
+      "files": 4,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Fixture / development identities only — never genuine linked-shop evidence (no admitted real-data identity and no genuine linked shop exists: wp-c11 record R6). This check is the discovery contract; marker and popup rendering are component-tested under H-C11-4 / H-C11-6 and browser-tested in the journey of H-C11-7.",
+      "paths_sha256": "f009d5a689d2fc833f27ab253c9ee389f6bea48844891b484893fafe2bdd96f5",
+      "seal": "b138ffd09f8cb8f8515bd630fe8a1e044779b20fb6d245ef64fc18925e4e024a",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "AC-C11-2": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-sqlite /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-2-222006.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-2-222006.junit.xml tests/test_discovery_contract.py::test_ac_c11_2_a_card_opens_the_shop_its_catalogue_and_an_order_is_placed_by_the_existing_path tests/test_discovery_contract.py::test_products_of_one_shop_are_its_published_in_stock_items_only",
+      "counts": {
+        "collected": 2,
+        "failed": 0,
+        "passed": 2,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:20:06+03:00",
+      "duration_s": 37.0,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-2-222006.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-2-222006.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-2-222006.meta"
+      ],
+      "exit_code": 0,
+      "files": 7,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Synthetic fixture shops; the API path only — the browser path (card → Weespas shop page → basket → checkout) is part of the journey of H-C11-7.",
+      "paths_sha256": "08cc7b76443b335e9b57a660cf7e8d0261c43e9eaf26bdf1b14c7fb2d2d24b84",
+      "seal": "4d4dc8ae31daa9aa9117a04813e0516d1e660f76a5414270043d0497f879be6d",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "AC-C11-3": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-3-222044.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-3-222044.junit.xml tests/test_area_filters.py",
+      "counts": {
+        "collected": 9,
+        "failed": 0,
+        "passed": 9,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:20:44+03:00",
+      "duration_s": 179.9,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-3-222044.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-3-222044.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-3-222044.meta"
+      ],
+      "exit_code": 0,
+      "files": 5,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Areas are the existing approximate neighbourhood rectangles, never wards: the official-ward filter is unavailable (no admitted boundary — M11-URBAN-7).",
+      "paths_sha256": "e578647e15ddfb2b2bd8138c7277a21827edfa765c0b44d3628fde25df1accd0",
+      "seal": "872f63ef023344a67d81ff94d2abd4da00d638d20dede5efd3e20fe86f15f20c",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "AC-C11-4": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-4-222343.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-4-222343.junit.xml tests/test_discovery_public_fields.py tests/test_public_discovery_fields.py tests/test_discovery_postgres.py",
+      "counts": {
+        "collected": 12,
+        "failed": 0,
+        "passed": 12,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:23:43+03:00",
+      "duration_s": 162.7,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-4-222343.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-4-222343.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/AC-C11-4-222343.meta"
+      ],
+      "exit_code": 0,
+      "files": 6,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "paths_sha256": "4afd4b50440f55afeb612b1cf52da4326432727268aa58bf8f883609f3ccbb83",
+      "seal": "6fe9329a05187b1729c40d2b9e7a1a02122d5e09e6a83f840ca41e82c99e2a9c",
+      "source": "run",
+      "status": "PASS"
+    },
+    "AC-C11-5": {
+      "date": "2026-12-16",
+      "limitations": "Record R7: \"P-07 / P-08: NOT RUN (no reference hardware) — no frame-timing claim\"; register §15 R3-PERF NOT RUN. §5: markers PASS (MapLibre + deck.gl only, by direction); the exploratory software-WebGL timing test FAILED its own sampling floor — no performance statement.",
+      "record": "docs/commerce/wp-c11-acceptance-record.md#r7-acceptance-round-3",
+      "seal": "cd2cc4b4ffb6912ac16b613756b236e2cfc96e7962b422a0d7d7cc57c5d863d0",
+      "source": "historical-record",
+      "status": "NOT RUN",
+      "tree": "8199009 + uncommitted"
+    },
+    "H-C11-1": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-1-210503.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-1-210503.junit.xml tests/test_discovery_eligibility.py tests/test_discovery_admission_record.py",
+      "counts": {
+        "collected": 45,
+        "failed": 0,
+        "passed": 45,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:05:03+03:00",
+      "duration_s": 123.3,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-1-210503.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-1-210503.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-1-210503.meta"
+      ],
+      "exit_code": 0,
+      "files": 5,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Fixture / development identities only — never genuine linked-shop evidence: the real-data positive path is unit-only (no real-data identity exists in any test registry).",
+      "paths_sha256": "a3235d45aa04f66b53e83cf51c873ef412fc5a6ac30a0d823a51e3152d31c59e",
+      "seal": "7d5a30234b4559830298db788e585cb780cd098abb5b64e0c6221d5ee5ebda55",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C11-2": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh weespas /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-2-210719.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-2-210719.junit.xml tests/test_discovery_identity_verification.py::test_every_missing_failed_or_malformed_condition_is_ineligible_on_both_taps tests/test_discovery_identity_verification.py::test_a_candidate_id_presented_as_a_permanent_identity_is_refused tests/test_discovery_identity_verification.py::test_origin_classes_per_tap tests/test_discovery_identity_verification.py::test_production_tap_refuses_development_identities_and_development_shops",
+      "counts": {
+        "collected": 73,
+        "failed": 0,
+        "passed": 73,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:07:19+03:00",
+      "duration_s": 11.9,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-2-210719.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-2-210719.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-2-210719.meta"
+      ],
+      "exit_code": 0,
+      "files": 4,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Synthetic twin answers (stand-ins) only — component evidence, never genuine linked-shop evidence.",
+      "paths_sha256": "a4a3d3d2c6729222e2c997298ccf727c981852c1a5eeb4bce19fb1eb9003fec0",
+      "seal": "67179b527cb97c01d36c2937a9aa09b314d885f26b7a03cc8c462bb87cc35a84",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C11-3": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh weespas /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-3-210743.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-3-210743.junit.xml tests/test_discovery_identity_verification.py::test_twin_outage_timeout_errors_and_malformed_answers_fail_closed tests/test_discovery_identity_verification.py::test_a_malformed_answer_is_never_a_yes tests/test_discovery_identity_verification.py::test_one_deadline_bounds_a_whole_batch tests/test_discovery_identity_verification.py::test_a_twin_outage_withholds_every_building_as_unverified",
+      "counts": {
+        "collected": 8,
+        "failed": 0,
+        "passed": 8,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:07:43+03:00",
+      "duration_s": 13.6,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-3-210743.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-3-210743.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-3-210743.meta"
+      ],
+      "exit_code": 0,
+      "files": 4,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "A throwaway local HTTP server stands in for the twin API; real-process outages (SIGSTOP of the twin and of Commerce) are exercised by the journey of H-C11-7.",
+      "paths_sha256": "dc3137505a519030bddf26af0fd770f69fab950e4f8f6b78afa5b8ccd37f40af",
+      "seal": "5f36225679eeeadc76fb961a7c6dd587bd3565846a689ea04d78f394f79dc625",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C11-4": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh weespas /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-4-210808.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-4-210808.junit.xml tests/test_insar_discovery.py",
+      "counts": {
+        "collected": 32,
+        "failed": 0,
+        "passed": 32,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:08:08+03:00",
+      "duration_s": 32.2,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-4-210808.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-4-210808.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-4-210808.meta"
+      ],
+      "exit_code": 0,
+      "files": 5,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "This check is the server half (token claims and lifetime, session binding, bounded single attempt, allow-list). The client half — session-keyed cache, revalidation, stale-answer handling, visible-feature markers, standalone points, collision spreading — is the vitest file wired under H-C11-6 (commerceDiscovery.test.ts); pointer targets are browser-only (H-C11-7).",
+      "paths_sha256": "6995eca9eb1096d96239c0c002332685350546d33a12a3d5b77c510bc4b1085c",
+      "seal": "742cc077042d115617c630255cf69148c04f43b84abacd88686245023b5eefa4",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C11-5": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-5-210851.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-5-210851.junit.xml tests/test_discovery_provenance.py tests/test_discovery_contract.py::test_a_review_resting_on_any_synthetic_record_is_not_counted_durable_provenance tests/test_discovery_contract.py::test_dev_placements_are_refused_unless_development_and_enabled",
+      "counts": {
+        "collected": 15,
+        "failed": 0,
+        "passed": 15,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:08:51+03:00",
+      "duration_s": 266.9,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-5-210851.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-5-210851.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-5-210851.meta"
+      ],
+      "exit_code": 0,
+      "files": 6,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "This check is the Commerce side. The Weespas allow-list hop is in weespas/tests/test_discovery_identity_verification.py (layer D) and the client / card hop in the frontend tests of H-C11-6; the whole chain across running services is the journey of H-C11-7.",
+      "paths_sha256": "88f25026805af2a99dbea41fb34401a9eb6262400bd2191adac53ee23654b8e9",
+      "seal": "69dc6807c1cb8bf073fdc85087a2820fcb6d9b45142d39e11ec21bb6ba7517fb",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C11-6": {
+      "changed_paths": 245,
+      "command": "npx --no-install vitest run src/lib/workspace/commerceDiscovery.test.ts src/components/workspace/DiscoveryWorkbench.test.tsx src/components/workspace/DiscoveryPopup.test.tsx src/components/workspace/TwinBuildingInsarShops.test.tsx --reporter=default --reporter=junit --outputFile.junit=/home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-6-211329.junit.xml",
+      "counts": {
+        "collected": 76,
+        "failed": 0,
+        "passed": 76,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:13:29+03:00",
+      "duration_s": 29.8,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-6-211329.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-6-211329.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-C11-6-211329.meta"
+      ],
+      "exit_code": 0,
+      "files": 12,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Component tests (jsdom, mocked services) of the Twin client — not browser evidence: responsive layout, touch and real keyboard use are shown only by the journey of H-C11-7; the Weespas trade page (weespas-frontend DiscoverPage.test.tsx) is a second app outside this check; ward filtering is unavailable (no admitted boundary).",
+      "paths_sha256": "bfb1dd83aacaf9fdb97e214fd6e16aa456675f3c5489dba42f6afd8c59d2bb35",
+      "seal": "4bc04e764482779c2c26496ac87207a4905bd2dcfcec7632b47df78d84bdaed3",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C11-7": {
+      "changed_paths": 245,
+      "counts": {
+        "collected": 15,
+        "failed": 0,
+        "passed": 15,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:00:58+03:00",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/wp-c11/live-iter-6/results.junit.xml"
+      ],
+      "files": 22,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Live full-stack journey (real Weespas, Commerce and Twin processes, disposable databases, headless Chromium): 15/15 in live-iter-6 on the corrected spec; earlier runs this round were 12/15 and lower (spec faults and host load). Development identities and synthetic shops only - never genuine linked-shop evidence. Production tap proven per service only; no production-configured browser journey. P-07/P-08 not run (no reference hardware).",
+      "paths_sha256": "18ce10eb6b0f965cc0c95f35c5f73e1248da145b30a6a62765076352443c8804",
+      "seal": "37d0558056d5a4bc02418806f0b4b76ee9cb2710592dbdb9a7263f9f384056e2",
+      "source": "record",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-SEED-1": {
+      "changed_paths": 247,
+      "date": "2026-12-18T04:05:19+03:00",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/devdata/volume-default-m12a-r7-facts.json"
+      ],
+      "files": 19,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Exact database counts of the completed default-profile run on a disposable cluster: owners 1,000; managers 5,000; staff 10,000; customers 20,000 (36,000 accounts); businesses 1,000; shop locations 5,000; published listings 25,000; checkout orders 40,000; simulated sales 20,000 - all equal to the threshold. Limitations: completed in seven resumed invocations (15 h 37 min seeding); the last 6 orders and 2 simulated sales were created only after a seeder fix (basket-resume id collision), the rest on earlier seeder code of the same day; 4,998 of 5,000 shops linked and 4,499 of 4,501 candidates identified (Twin guards, not forced); standing environment not seeded; synthetic development data only.",
+      "paths_sha256": "da93fe90d05be8658c033be25ff6f4df8738075c913e535ed2f4f3445bdb0d59",
+      "seal": "0979a84d8937428dd46ee1687d73195a8b89fb1f3aeaab8e320252330a63756d",
+      "source": "record",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-SEED-2": {
+      "changed_paths": 247,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh seed /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-2-040520.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-2-040520.junit.xml dev/seed/tests/test_seed.py::test_interrupted_run_resumes_without_duplicates dev/seed/tests/test_seed.py::test_rerun_creates_no_duplicates_and_changes_nothing dev/seed/tests/test_seed.py::test_determinism_two_stacks_same_ids dev/seed/tests/test_seed_geo.py::test_commerce_phase_resumes_after_a_kill_without_duplicates",
+      "counts": {
+        "collected": 4,
+        "failed": 0,
+        "passed": 4,
+        "skipped": 0
+      },
+      "date": "2026-12-18T04:05:20+03:00",
+      "duration_s": 133.1,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-2-040520.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-2-040520.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-2-040520.meta"
+      ],
+      "exit_code": 0,
+      "files": 21,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL + Redis at the TEST profile scale; the default-profile volume is H-SEED-1. These tests establish resume, idempotence and determinism; batch bounds, worker utilisation, phase timing and measured throughput are properties of the volume run (H-SEED-1 evidence), not of a named test.",
+      "paths_sha256": "027a380ad275410fa7599365f614a12cf8091a4126b8138edbec49fe7337c90b",
+      "seal": "ab82355d6b785dfd3e3957143eb6eaabd4f8d6543d777e1b220649baa897189e",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-SEED-3": {
+      "changed_paths": 247,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh seed /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-3-040734.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-3-040734.junit.xml dev/seed/tests/test_seed_geo.py::test_geographic_population_through_the_platform dev/seed/tests/test_seed_geo.py::test_location_source_refusals",
+      "counts": {
+        "collected": 2,
+        "failed": 0,
+        "passed": 2,
+        "skipped": 0
+      },
+      "date": "2026-12-18T04:07:34+03:00",
+      "duration_s": 95.2,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-3-040734.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-3-040734.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-3-040734.meta"
+      ],
+      "exit_code": 0,
+      "files": 20,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL + Redis at the TEST profile scale; the default-profile volume is H-SEED-1. Footprints are genuine M4 candidate footprints read from the M6 tiles (a partial leaf scan in the test); candidate geometry, not admitted identities.",
+      "paths_sha256": "aab2b2f86f98df6d1c195f2f27127357976159a558b8f57d56d01d8d15b89254",
+      "seal": "c31ce34f9a5983d138995082a9d4286d7f3a80ae1ac1b4a8975c2dae92f0162c",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-SEED-4": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-4-212322.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-4-212322.junit.xml tests/test_identity_development.py",
+      "counts": {
+        "collected": 9,
+        "failed": 0,
+        "passed": 9,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:23:22+03:00",
+      "duration_s": 92.3,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-4-212322.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-4-212322.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-4-212322.meta"
+      ],
+      "exit_code": 0,
+      "files": 4,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable twin registries with synthetic fixtures. The \"no genuine financial record\" half is verified under H-SEED-5 (seeder suite: every financial table at 0).",
+      "paths_sha256": "6bc7520f115517635d7f0386ceeb7a488630b8468bd4a40207de379ab5992f8e",
+      "seal": "4c02a35b5823debe2af4f3e40016317f6a7d66a93ed701e752b25cb55150a351",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-SEED-5": {
+      "changed_paths": 247,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh seed /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-5-040909.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-5-040909.junit.xml dev/seed/tests/test_seed.py::test_orders_and_the_financial_gate dev/seed/tests/test_seed_geo.py::test_geographic_population_through_the_platform dev/seed/tests/test_seed_geo.py::test_development_tables_refuse_runtime_writers_production_databases_and_rewrites",
+      "counts": {
+        "collected": 3,
+        "failed": 0,
+        "passed": 3,
+        "skipped": 0
+      },
+      "date": "2026-12-18T04:09:09+03:00",
+      "duration_s": 141.9,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-5-040909.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-5-040909.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-5-040909.meta"
+      ],
+      "exit_code": 0,
+      "files": 22,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL + Redis at the TEST profile scale; the default-profile volume is H-SEED-1.",
+      "paths_sha256": "857de7029cfd0f683c84a1ed35e7dc2a708271068c828d98259f769c0b08c3a0",
+      "seal": "d354bcf5fceb209cd8f111fa94b3467c285dc24d52b61f8552e9fd000689b9a9",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-SEED-6": {
+      "changed_paths": 247,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh seed /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-6-041131.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-6-041131.junit.xml dev/seed/tests/test_seed.py::test_production_is_refused_before_anything dev/seed/tests/test_seed.py::test_remote_or_unexpected_hosts_are_refused_before_any_write dev/seed/tests/test_seed.py::test_apply_refuses_without_opt_in_marker_or_with_a_privileged_login dev/seed/tests/test_seed.py::test_network_guard_refuses_non_loopback dev/seed/tests/test_seed.py::test_dry_run_writes_nothing",
+      "counts": {
+        "collected": 10,
+        "failed": 0,
+        "passed": 10,
+        "skipped": 0
+      },
+      "date": "2026-12-18T04:11:31+03:00",
+      "duration_s": 40.6,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-6-041131.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-6-041131.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/H-SEED-6-041131.meta"
+      ],
+      "exit_code": 0,
+      "files": 20,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "paths_sha256": "5f0140e5d2f93bedfc0d8e8eefd8c2935a2372eaf879a9cd847c81386dc78cf5",
+      "seal": "2a21a3b9dd83f6c0d9edca168f939eda6a1b094d0046b01cddc5280b9396d5f4",
+      "source": "run",
+      "status": "PASS"
+    },
+    "M11-RD-LINKED-SHOP": {
+      "date": "2026-12-16",
+      "limitations": "Record R6 / R7 wording: \"DATA-BLOCKED\" for Nairobi (KE-30), Mombasa (KE-28) and Nakuru (KE-31): no admitted building identity (standing twin: asset 0, identity_admission 0) and no genuine shop with an applied linked reference (64 shops, 0 linked).",
+      "record": "docs/commerce/wp-c11-acceptance-record.md#r6-genuine-linked-shop-markers-per-county",
+      "seal": "6af1320d2e2fb18267e574f84ece4ae3c15e613e7bfea287f6c4b46204e9b2de",
+      "source": "historical-record",
+      "status": "BLOCKED",
+      "tree": "8199009 + uncommitted"
+    },
+    "M11-URBAN-1": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-1-220202.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-1-220202.junit.xml tests/test_m11_quality.py tests/test_m11_api.py",
+      "counts": {
+        "collected": 36,
+        "failed": 0,
+        "passed": 36,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:02:02+03:00",
+      "duration_s": 232.0,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-1-220202.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-1-220202.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-1-220202.meta"
+      ],
+      "exit_code": 0,
+      "files": 11,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "TEST-ONLY fixtures and unadmitted M4 candidate geometry: software verification, never real-world accuracy — on real data every output is at best not_verified, indicative, data_blocked or unavailable (25 §2).",
+      "paths_sha256": "e7209ab3075224dc550b9e7800a67575f9060a98ab5347fd0e3996c75fc09154",
+      "seal": "30769af78be3df53311affc2740430c69a3c05505d38bd52cef210e7e5e4a399",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M11-URBAN-2": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-2-220555.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-2-220555.junit.xml tests/test_m11_quality.py tests/test_m11_inputs.py",
+      "counts": {
+        "collected": 31,
+        "failed": 0,
+        "passed": 31,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:05:55+03:00",
+      "duration_s": 8.1,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-2-220555.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-2-220555.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-2-220555.meta"
+      ],
+      "exit_code": 0,
+      "files": 11,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "TEST-ONLY fixtures and unadmitted M4 candidate geometry: software verification, never real-world accuracy — on real data every output is at best not_verified, indicative, data_blocked or unavailable (25 §2).",
+      "paths_sha256": "fe1cf80bd928e0b365b2e79324f9616ea8e9e813504231ef2d2647088a9628b8",
+      "seal": "b8d68d9de194fbfd02f1e9a754334f1f56c23958bb82650ddd32e4910094bed2",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M11-URBAN-3": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-3-220603.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-3-220603.junit.xml tests/test_m11_quality.py tests/test_m11_geometry_shadow.py",
+      "counts": {
+        "collected": 31,
+        "failed": 0,
+        "passed": 31,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:06:03+03:00",
+      "duration_s": 6.7,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-3-220603.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-3-220603.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-3-220603.meta"
+      ],
+      "exit_code": 0,
+      "files": 11,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "TEST-ONLY fixtures and unadmitted M4 candidate geometry: software verification, never real-world accuracy — on real data every output is at best not_verified, indicative, data_blocked or unavailable (25 §2).",
+      "paths_sha256": "ea77f664be5d0b6e4747581ae2e5dde3f4053b96238b4a35eef4767386b9ca3e",
+      "seal": "fdd047cd92711a20088a31fa86e59df399f4b164c6f3dd1f88f2b6a149d73c74",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M11-URBAN-4": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-4-220609.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-4-220609.junit.xml tests/test_m11_solar.py",
+      "counts": {
+        "collected": 7,
+        "failed": 0,
+        "passed": 7,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:06:09+03:00",
+      "duration_s": 4.5,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-4-220609.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-4-220609.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-4-220609.meta"
+      ],
+      "exit_code": 0,
+      "files": 2,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "paths_sha256": "dd9db906d8104dc897f90702f58680668b762aebfeb761256d582e4dc7fa1621",
+      "seal": "0a5fc7e8535bc57610610e994c01a89cde6b34741759a468da229f4724110f2f",
+      "source": "run",
+      "status": "PASS"
+    },
+    "M11-URBAN-5": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-5-220614.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-5-220614.junit.xml tests/test_m11_geometry_shadow.py tests/test_m11_inputs.py tests/test_m11_candidates.py",
+      "counts": {
+        "collected": 33,
+        "failed": 0,
+        "passed": 33,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:06:14+03:00",
+      "duration_s": 17.0,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-5-220614.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-5-220614.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-5-220614.meta"
+      ],
+      "exit_code": 0,
+      "files": 12,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "TEST-ONLY fixtures and unadmitted M4 candidate geometry: software verification, never real-world accuracy — on real data every output is at best not_verified, indicative, data_blocked or unavailable (25 §2).",
+      "paths_sha256": "16e4e2b2efc19d9a8c48ab1c765097da6452d9024b34f5d36d94a218364ebc71",
+      "seal": "e12c3d82be1852ca44217133da6c97467c27cea38838da02ea4d7162be6b78f0",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M11-URBAN-6": {
+      "changed_paths": 246,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-6-230114.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-6-230114.junit.xml tests/test_m11_api.py tests/test_twin_api_residual_hardening.py",
+      "counts": {
+        "collected": 44,
+        "failed": 0,
+        "passed": 44,
+        "skipped": 0
+      },
+      "date": "2026-12-17T23:01:14+03:00",
+      "duration_s": 386.2,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-6-230114.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-6-230114.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M11/M11-URBAN-6-230114.meta"
+      ],
+      "exit_code": 0,
+      "files": 12,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "TEST-ONLY fixtures and unadmitted M4 candidate geometry: software verification, never real-world accuracy — on real data every output is at best not_verified, indicative, data_blocked or unavailable (25 §2).",
+      "paths_sha256": "13c0878e03374568e01de476074d6884f960f44f3a567ec653c0b75a27f005da",
+      "seal": "0015eed94002c30a6c2cde05013756ff3e97e21ba5475c62717bfba5fdb77d11",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M11-URBAN-7": {
+      "date": "2026-12-16",
+      "limitations": "wp-c11 record §5 (AC-C11-3 row): \"official wards BLOCKED (no admitted boundary — unavailable, not zero)\"; 25 status block: \"wards unavailable (never zero)\".",
+      "record": "docs/commerce/wp-c11-acceptance-record.md#5-acceptance",
+      "seal": "e66cc4effe6aa8a6f6b99bc6f8642de2c0acc81f4dd2329db6ef215ffd7d2ae5",
+      "source": "historical-record",
+      "status": "BLOCKED",
+      "tree": "00be017 + uncommitted"
+    }
+  },
+  "milestone": "M11",
+  "schema": "pe-audit-result/1"
+}

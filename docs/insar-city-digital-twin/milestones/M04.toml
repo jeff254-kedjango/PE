@@ -1,0 +1,357 @@
+# M4 — definition. Criteria are those of 07 §2 (M4 row), 05 §6.1 (the footprint quality metrics — all PROVISIONAL)
+# and the M4 record twin/inventory/README.md ("Rules the code enforces", Stage 3, Stage 3 hardening, 1.3.1, Tests).
+# The planned 10-m4-building-inventory.md was never written: that README is the M4 design and record document.
+# Status is never written here: see STATUS.md / results/M04.json.
+id = "M4"
+title = "County-Wide Building Inventory"
+objective = "A traceable, multi-source candidate footprint inventory for Nairobi, Nakuru and Mombasa counties (batch pipeline, DuckDB over GeoParquet) and the 05 §6.1 quality assessment against an independent QC reference sample of ≥ 300 buildings per county."
+planning = "active"
+depends_on = ["M2"]
+mentions = ["M4", "Milestone 4"]
+design_docs = [
+  "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+  "docs/insar-city-digital-twin/04-spatial-asset-data-model.md",
+]
+implementation_records = [
+  "twin/inventory/README.md",
+]
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M4 row: prerequisites (VHR reference imagery R-03, ODbL strategy ADR-0008), outputs, verification (05 §6.1 by stratum and county)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/05-performance-and-quality-specification.md"
+anchor = "61-building-footprints-m4"
+note = "Reference sample, reviewers and the metric table — thresholds PROVISIONAL"
+
+[[sources]]
+doc = "twin/inventory/README.md"
+anchor = "rules-the-code-enforces"
+note = "The M4 record: rules, remediations, the Stage 3 real-data execution, what acceptance still needs (§F)"
+
+[[work_packages]]
+id = "Pipeline"
+title = "The inventory pipeline (twin/inventory): ingestion, matching, candidates, reports, run identity"
+
+[[work_packages]]
+id = "Quality"
+title = "05 §6.1 quality assessment against an independent reference sample (Stage 4)"
+
+[[criteria]]
+id = "M4-ACC-1"
+statement = "Every input record is included, excluded with a reason, outside the extent, a counted exact duplicate or a counted same-key variant; a run with one unaccounted record fails — checked from the bucket counts and from the per-occurrence table."
+source = "twin/inventory/README.md 'Rules the code enforces' (rule 1)"
+work_package = "Pipeline"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/inventory/*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_inventory.py"]
+args = ["-k", "every_input_record_is_accounted_for or rejected_records_are_listed or source_accounting or element_accounting or elements_and_members_reconcile or below_minimum_area"]
+threshold = "0 unaccounted records; all pass, 0 skipped (artificial fixtures)"
+
+[[criteria]]
+id = "M4-INT-1"
+statement = "A file whose SHA-256 differs from the acquisition manifest is never ingested; the raw acquisition is never written to and a run fails if any raw file differs after it."
+source = "twin/inventory/README.md 'Rules the code enforces' (rule 2); 'Commands' (raw data)"
+work_package = "Pipeline"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/inventory/*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_inventory.py"]
+args = ["-k", "checksum_mismatch or raw_directory_is_untouched or osm_is_verified_independently or raw_inputs_of_the_remediation"]
+threshold = "all pass, 0 skipped (artificial fixtures)"
+
+[[criteria]]
+id = "M4-GEO-1"
+statement = "Source geometry is kept verbatim next to the normalised geometry; stored geometry is valid WGS 84; unknown values stay NULL; every footprint has complete lineage; a boundary straddler is kept whole and flagged, not clipped."
+source = "twin/inventory/README.md 'Rules the code enforces' (rule 3); Stage 3 (Geometry, County assignment)"
+work_package = "Pipeline"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/inventory/*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_inventory.py"]
+args = ["-k", "source_geometry_is_kept or unknown_values_stay_unknown or complete_lineage or straddler or axis_order"]
+threshold = "all pass, 0 skipped (artificial fixtures)"
+
+[[criteria]]
+id = "M4-SRC-1"
+statement = "Multi-source candidate footprints for the three counties: all three counties are processed and reported separately; sources stay separate with their licence records; a catalogue file that was not acquired is reported as a gap; the boundary is never described as authoritative."
+source = "07 §2 M4 row (key outputs); twin/inventory/README.md (module table, Stage 3 'Sources used', 'Coverage')"
+work_package = "Pipeline"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/inventory/*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_inventory.py"]
+args = ["-k", "all_three_counties or sources_stay_separate or not_acquired_is_reported or never_described_as_authoritative or source_subset_run"]
+threshold = "all pass, 0 skipped (artificial fixtures)"
+
+[[criteria]]
+id = "M4-MRG-1"
+statement = "Nothing is merged: candidates are run-scoped groupings of source footprints, not permanent identities; anything short of an unambiguous one-per-source agreement is labelled for review; review-band links never group footprints; a shared-origin signal never merges, deletes or regroups."
+source = "twin/inventory/README.md 'Rules the code enforces' (rule 4)"
+work_package = "Pipeline"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/inventory/*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_inventory.py"]
+args = ["-k", "possible_merged_footprint or ambiguous_grouping or review_band_links or candidates_are_run_scoped or shared_origin_never_merges or likely_duplicates_within_a_source"]
+threshold = "all pass, 0 skipped (artificial fixtures)"
+
+[[criteria]]
+id = "M4-RUN-1"
+statement = "An execution never overwrites another; equal inputs, parameters, engine versions and pipeline MAJOR version give the same `processing_run_id` and the same rows; a failed execution is diagnosable and resumes to the same result."
+source = "twin/inventory/README.md 'Rules the code enforces' (rule 5); 'R2 follow-up' B"
+work_package = "Pipeline"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/inventory/*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_inventory.py"]
+args = ["-k", "second_execution_reproduces or changed_parameters or failed_run_is_diagnosable or processing_run_id or patch_release or identical_rows"]
+threshold = "identical rows across executions; all pass, 0 skipped (artificial fixtures)"
+
+[[criteria]]
+id = "M4-QST-1"
+statement = "Quality statuses are PASS / FAIL only on a sufficient, independent, approved reference sample: no reference → NOT_VERIFIED; a contract violation → BLOCKED; an artificial fixture → NOT_VERIFIED; the metrics on an artificial fixture match hand calculation."
+source = "twin/inventory/README.md 'Rules the code enforces' (rule 6); reference contract pe-m4-reference-sample/1 (quality.py)"
+work_package = "Quality"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/inventory/quality.py", "twin/inventory/assignment.py", "twin/inventory/reports.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_inventory.py"]
+args = ["-k", "no_reference_data_is_not_verified or contract_violations_are_blocked or status_logic or incompletely_reviewed or metrics_on_an_artificial_fixture or mismatch_blocks_the_reference_contract or sample_design"]
+threshold = "all pass, 0 skipped (artificial fixtures — software verification, never an accuracy result)"
+
+[[criteria]]
+id = "M4-S3-1"
+statement = "The two Stage 3 memory fixes (consolidate_occurrences, build_candidates) give exactly the rows of the statements they replaced and complete a bounded-memory workload."
+source = "twin/inventory/README.md 'Stage 3 hardening' A – C; 'Tests' (test_s3_*)"
+work_package = "Pipeline"
+class = "engineering"
+gate = "blocking"
+limitations = "Artificial inputs — regression evidence, not a county-scale proof; any extent larger than the three counties is NOT VERIFIED (README Stage 3 hardening C)."
+paths = ["twin/inventory/ingest.py", "twin/inventory/matching.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_inventory.py"]
+args = ["-k", "test_s3_"]
+threshold = "0 differing rows against the reference statements; the bounded-memory workloads complete (256 MB / 384 MB fixtures); all pass, 0 skipped"
+
+[[criteria]]
+id = "M4-PRIV-1"
+statement = "The project data contract at the reader boundary: of a project-held document only the geometry, `height` and `confidence` are kept; every other property is dropped at the reader and no line excerpt of a project record is stored — through the run, the twin import and admission, the API, the 3D tiles and every log."
+source = "twin/inventory/README.md '1.3.1 (2026-12-05): the project data contract at the reader boundary (privacy)'"
+work_package = "Pipeline"
+class = "engineering"
+gate = "blocking"
+limitations = "A synthetic document full of invented personal data; no real project-held document has been ingested."
+paths = ["twin/inventory/ingest.py", "twin/identity/importer.py", "twin/tiles3d/identity.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_project_source_privacy.py"]
+threshold = "0 occurrences of the invented personal data in any stored row, served response, tile or log; all pass, 0 skipped"
+
+[[criteria]]
+id = "M4-RD-COV-1"
+statement = "On the acquired real data, the acquired tiles' footprints cover each county's processing extent."
+source = "twin/inventory/README.md Stage 3 (Coverage)"
+work_package = "Pipeline"
+class = "real_data"
+gate = "release_gate"
+safe_default = "A cell without source footprints is an observation about the sources, not about buildings; coverage is reported in three dimensions kept apart."
+[criteria.check]
+type = "evidence"
+threshold = "100 % of each processing extent covered by the acquired tiles' footprints (README Stage 3)"
+[criteria.historical]
+status = "PASS"
+date = "2026-11-27"
+record = "twin/inventory/README.md#stage-3--first-real-data-execution-nairobi-nakuru-mombasa-pipeline-122--two-memory-fixes"
+tree = "5bff617"
+evidence = "~/.local/share/pe-m4-building-inventory-stage3/trajectory-unresolved-e72daafb/evidence/"
+note = "'The acquired tiles' footprints cover 100 % of each processing extent (PASS).' A real-data execution record on a developer machine — not an acceptance of M4."
+
+[[criteria]]
+id = "M4-RD-ACQ-1"
+statement = "Acquisition completeness of the footprint sources for the three counties (the Microsoft catalogue lists a second file for quadkey 300111202, RegionName=Africa, intersecting Mombasa, that was not acquired)."
+source = "twin/inventory/README.md Stage 3 (Coverage); Stage 3 hardening D.3"
+work_package = "Pipeline"
+class = "real_data"
+gate = "release_gate"
+safe_default = "The gap is reported, not hidden; no accepted record changes; the Microsoft acquisition is stated complete for RegionName=Kenya only, not for Mombasa."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION — acquire the one file and decide whether its footprints warrant a new execution (README Stage 3 hardening D.3: 'smallest next action (owner)')"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-11-27"
+record = "twin/inventory/README.md#stage-3--first-real-data-execution-nairobi-nakuru-mombasa-pipeline-122--two-memory-fixes"
+tree = "5bff617"
+evidence = "~/.local/share/pe-m4-building-inventory-stage3/trajectory-unresolved-e72daafb/evidence/"
+note = "'Acquisition completeness is NOT_VERIFIED'; the hardening pass of the same date (tree e9c698b, D.3) labels the Microsoft index completeness UNRESOLVED."
+
+[[criteria]]
+id = "M4-Q-REF"
+statement = "An independent QC reference sample exists: ≥ 300 independently reviewed buildings per county (≥ 900 total), stratified urban / peri-urban / rural with ≥ 75 per stratum where the stratum exists, sampled by random H3 res-9 cells, two independent reviewers and a third for disagreements, from imagery newer than and independent of the source."
+source = "05 §6.1 (Reference sample, Reviewers); 07 §2 M4 row ('QC reference sample ≥ 300 / county')"
+work_package = "Quality"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No reference sample exists: every quality status of the inventory is NOT_VERIFIED and M4 is not accepted (README §F; 07 §2.1)."
+[criteria.check]
+type = "evidence"
+threshold = "≥ 300 reviewed buildings per county, ≥ 75 per stratum (05 §6.1 — PROVISIONAL)"
+
+[[criteria]]
+id = "M4-Q-PRECISION"
+statement = "Precision: matched candidates ÷ all candidate polygons in sampled cells (match = IoU ≥ 0.5), by stratum and county."
+source = "05 §6.1 (metric table); 07 §2 M4 row"
+work_package = "Quality"
+class = "real_data"
+gate = "release_gate"
+safe_default = "`assess` without an independent reference reports NOT_VERIFIED; no precision figure is claimed."
+[criteria.check]
+type = "evidence"
+threshold = "≥ 0.90 urban; ≥ 0.85 peri-urban / rural (05 §6.1 — PROVISIONAL, not Owner-approved)"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-11-27"
+record = "twin/inventory/README.md#d-the-stage-3-record-reconciled-against-the-files"
+tree = "e9c698b"
+evidence = "~/.local/share/pe-m4-building-inventory-stage3/hardening-484744e1-77c6dec8/evidence/stage3-reconciliation.json"
+note = "D.5: 'Stage 4 precision, recall and positional accuracy (NOT VERIFIED)' — no independent reference data exists."
+
+[[criteria]]
+id = "M4-Q-RECALL"
+statement = "Recall (completeness): matched reference ÷ all reference buildings, by stratum and county."
+source = "05 §6.1 (metric table); 07 §2 M4 row"
+work_package = "Quality"
+class = "real_data"
+gate = "release_gate"
+safe_default = "`assess` without an independent reference reports NOT_VERIFIED; no recall or completeness figure is claimed."
+[criteria.check]
+type = "evidence"
+threshold = "≥ 0.85 urban; ≥ 0.75 rural (05 §6.1 — PROVISIONAL, not Owner-approved)"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-11-27"
+record = "twin/inventory/README.md#d-the-stage-3-record-reconciled-against-the-files"
+tree = "e9c698b"
+evidence = "~/.local/share/pe-m4-building-inventory-stage3/hardening-484744e1-77c6dec8/evidence/stage3-reconciliation.json"
+note = "D.5: 'Stage 4 precision, recall and positional accuracy (NOT VERIFIED)' — no independent reference data exists."
+
+[[criteria]]
+id = "M4-Q-DUP"
+statement = "Duplicate rate: candidate pairs with IoU ≥ 0.5 representing one structure ÷ candidates."
+source = "05 §6.1 (metric table); 07 §2 M4 row"
+work_package = "Quality"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Likely duplicates within a source are reported and flagged for review, never removed; no duplicate rate against a reference is claimed."
+[criteria.check]
+type = "evidence"
+threshold = "≤ 1.0 % (05 §6.1 — PROVISIONAL, not Owner-approved)"
+
+[[criteria]]
+id = "M4-Q-POS"
+statement = "Positional accuracy: centroid offset of matched candidates to the reference, by stratum and county."
+source = "05 §6.1 (metric table); 07 §2 M4 row"
+work_package = "Quality"
+class = "real_data"
+gate = "release_gate"
+safe_default = "`assess` without an independent reference reports NOT_VERIFIED; no positional accuracy is claimed."
+[criteria.check]
+type = "evidence"
+threshold = "median ≤ 2 m; P90 ≤ 5 m (05 §6.1 — PROVISIONAL, not Owner-approved)"
+[criteria.historical]
+status = "NOT VERIFIED"
+date = "2026-11-27"
+record = "twin/inventory/README.md#d-the-stage-3-record-reconciled-against-the-files"
+tree = "e9c698b"
+evidence = "~/.local/share/pe-m4-building-inventory-stage3/hardening-484744e1-77c6dec8/evidence/stage3-reconciliation.json"
+note = "D.5: 'Stage 4 precision, recall and positional accuracy (NOT VERIFIED)' — no independent reference data exists."
+
+[[criteria]]
+id = "M4-Q-SHAPE"
+statement = "Shape agreement: IoU of matched candidate – reference pairs."
+source = "05 §6.1 (metric table)"
+work_package = "Quality"
+class = "real_data"
+gate = "release_gate"
+safe_default = "`assess` without an independent reference reports NOT_VERIFIED; candidate geometry is the representative member's, unmodified."
+[criteria.check]
+type = "evidence"
+threshold = "median IoU ≥ 0.6 (05 §6.1 — PROVISIONAL, not Owner-approved)"
+
+[[criteria]]
+id = "M4-Q-MERGE"
+statement = "Merge errors: candidate polygons covering ≥ 2 reference buildings ÷ candidates (informal-settlement merging is a known ML failure mode, R-06)."
+source = "05 §6.1 (metric table); 07 §4 R-06"
+work_package = "Quality"
+class = "real_data"
+gate = "release_gate"
+safe_default = "A possible merged footprint is flagged, not resolved; confidence is labelled; no merge-error rate is claimed."
+[criteria.check]
+type = "evidence"
+threshold = "≤ 3 % urban (05 §6.1 — PROVISIONAL, not Owner-approved)"
+
+[[criteria]]
+id = "M4-EXT-VHR"
+statement = "Independent very-high-resolution reference imagery (DS-RS-006) or a survey reference for footprint QC is available (prerequisite of the M4 row; risk R-03)."
+source = "07 §2 M4 row (prerequisites); 07 §4 R-03; 05 §6.1 (Reviewers: 'currently UNAVAILABLE'); 03 DS-RS-006"
+work_package = "Quality"
+class = "external"
+gate = "release_gate"
+safe_default = "No reference imagery is acquired: the reference sample cannot be digitised and every §6.1 status stays NOT_VERIFIED (field sampling is the documented fallback)."
+default_status = "BLOCKED"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (imagery purchase or partner agreement — R-03)"
+
+[[criteria]]
+id = "M4-OD-THRESHOLDS"
+statement = "Approved thresholds and parameters in place of the PROVISIONAL / PROPOSED ones (the 05 §6.1 thresholds; the pipeline's matching parameters; a real-data performance budget)."
+source = "twin/inventory/README.md 'Stage 3 hardening' F and D.5; 05 §6 ('All thresholds are PROVISIONAL')"
+work_package = "Quality"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "Every parameter is labelled PROVISIONAL or PROPOSED in config.py; performance figures are measured baselines with the acceptance threshold NOT_APPROVED; no proposed threshold becomes an approved one."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M4-OD-LICENCE"
+statement = "The ODbL / licensing strategy for the footprint sources (Google Open Buildings, Microsoft, OSM): legal review before any distribution (ADR-0008, Q-08, D-4)."
+source = "07 §2 M4 row (prerequisites: 'ODbL strategy (ADR-0008)'); 07 §3 Q-08; twin/inventory/README.md 'Stage 3 hardening' D.5 and F"
+work_package = "Pipeline"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "D-4"
+safe_default = "Sources stay separate with their licence records; the inventory is for internal engineering use only; ADR-0008 is OPEN and no authorisation is recorded for the M4 sources."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (legal review; ADR-0008 OPEN)"

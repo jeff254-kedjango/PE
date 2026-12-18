@@ -1,0 +1,592 @@
+# M11 — definition. Criteria are those of 07 §2 (M11 row), 02 §7.4 / 25 §4 (Core gates), 15 §9 (AC-C11-1 … 5) and the Owner
+# assignment of 2026-12-17 (docs/insar-city-digital-twin/m12/assignment-2026-12-17.md, Part A §A3: H-C11-1 … 7; §A5: H-SEED-1 … 6).
+# Status is never written here: see STATUS.md / results/M11.json. [criteria.historical] blocks quote older records only.
+id = "M11"
+title = "Urban Planning and Living-Conditions Intelligence"
+objective = "Sunlight / shadow / separation as geometric measures; ward indicators (geometric-vs-legal labelling review; height σ gating). Commerce WP-C11: the public discovery contract; Social Commerce (profile → shop → basket → order); Twin City Commerce — a basket marker per building with discoverable shops, multi-shop popup cards, filters by shop / product category and area, street exploration, comparison; verified ratings."
+planning = "active"
+depends_on = ["M5", "M6"]
+mentions = ["M11", "WP-C11", "Milestone 11"]
+design_docs = [
+  "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md",
+  "docs/insar-city-digital-twin/m12/assignment-2026-12-17.md",
+  "docs/commerce/public-discovery-contract.md",
+  "docs/product/two-tap-data-pathways.md",
+]
+implementation_records = [
+  "docs/insar-city-digital-twin/25-m11-urban-planning-and-commerce-discovery.md",
+  "docs/commerce/wp-c11-acceptance-record.md",
+  "docs/insar-city-digital-twin/engineering-acceptance-register.md",
+]
+generators = ["commerce-permission-docs"]
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M11 row: outputs and verification requirements (geometric-vs-legal labelling review; height σ gating; AC-C11-1 … 5; P-07 / P-08 repeated with markers, thresholds unchanged)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/25-m11-urban-planning-and-commerce-discovery.md"
+anchor = "4-quality-rules-the-envelope"
+note = "M11 Core: §1 approved scope (02 §7.4 gates), §4 quality rules, §5 tests, §7 limitations"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/05-performance-and-quality-specification.md"
+anchor = "32-client"
+note = "P-07 / P-08 (approved M6 targets; repeated with markers, thresholds unchanged)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+anchor = "9-wp-c11--m11-social-commerce-and-twin-city-commerce-discovery"
+note = "WP-C11 scope, acceptance criteria (item 10, with the reconciliation of 2026-12-16), verification (item 11)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/m12/assignment-2026-12-17.md"
+anchor = "a3-wp-c11-identity-verification-and-building-discovery"
+note = "Owner assignment of 2026-12-17, Part A §A3 (H-C11-1 … 7), §A5 (H-SEED-1 … 6), Part E (verification)"
+
+[[sources]]
+doc = "docs/commerce/development-seed.md"
+anchor = "5-profiles-and-counting-definitions"
+note = "the development seeder: profiles and counting definitions, safety gates, round-3 results (not listed as a design document: it names neither M11 nor the assignment)"
+
+[[work_packages]]
+id = "Core"
+title = "Urban planning and living-conditions measures (solar, shadow, sunlight, separation, setbacks, wards, privacy gate)"
+
+[[work_packages]]
+id = "WP-C11"
+title = "Social Commerce and Twin City Commerce discovery"
+
+[[work_packages]]
+id = "DEV-SEED"
+title = "Development seeder (default profile)"
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+pattern = 'AC-C11-\d+'
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/m12/assignment-2026-12-17.md"
+pattern = 'H-C11-\d+'
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/m12/assignment-2026-12-17.md"
+pattern = 'H-SEED-\d+'
+
+[[criteria]]
+id = "M11-URBAN-1"
+statement = "Geometric-vs-legal labelling: every output carries measurement_kind \"geometric\", the legal status \"not a statutory/legal determination\" and its quality with reasons; no field or word states compliance."
+source = "07 §2 M11 row (geometric-vs-legal labelling review); 02 §7.4; 25 §4"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "TEST-ONLY fixtures and unadmitted M4 candidate geometry: software verification, never real-world accuracy — on real data every output is at best not_verified, indicative, data_blocked or unavailable (25 §2)."
+paths = ["twin/urban/*.py", "twin/api/urban.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m11_quality.py", "twin/tests/test_m11_api.py"]
+threshold = "0 outputs without the geometric / not-legal envelope; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-16"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#15-round-3-on-8199009-2026-12-16--c10-integration-three-county-seed-m11-geography-wp-c11"
+tree = "8199009 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-16-r3/m11/m11-r1.log"
+note = "Register row R3-M11: \"PASS WITH LIMITATIONS (no real-world accuracy)\" — 102 / 102, 0 skipped (25 §6.1 run m11-r1). "
+
+[[criteria]]
+id = "M11-URBAN-2"
+statement = "Height σ gating: no assertion / nominal / unusable height → data_blocked; σ missing or above the gate, source-reported or conflicting → indicative; only σ within the gate → verified."
+source = "07 §2 M11 row (height σ gating); 02 §7.4; 25 §4"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "TEST-ONLY fixtures and unadmitted M4 candidate geometry: software verification, never real-world accuracy — on real data every output is at best not_verified, indicative, data_blocked or unavailable (25 §2)."
+paths = ["twin/urban/*.py", "twin/api/urban.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m11_quality.py", "twin/tests/test_m11_inputs.py"]
+threshold = "σ ≤ 1.5 m (provisional — 02 §7.4; not an Owner-approved threshold) or flagged indicative; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-16"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#15-round-3-on-8199009-2026-12-16--c10-integration-three-county-seed-m11-geography-wp-c11"
+tree = "8199009 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-16-r3/m11/m11-r1.log"
+note = "Register row R3-M11: \"PASS WITH LIMITATIONS (no real-world accuracy)\" — 102 / 102, 0 skipped (25 §6.1 run m11-r1). "
+
+[[criteria]]
+id = "M11-URBAN-3"
+statement = "Positional gate for separation: metre-level claims only with a stated RMSE basis; otherwise whole metres, indicative; pair uncertainty reported."
+source = "02 §7.4; 25 §4"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "TEST-ONLY fixtures and unadmitted M4 candidate geometry: software verification, never real-world accuracy — on real data every output is at best not_verified, indicative, data_blocked or unavailable (25 §2)."
+paths = ["twin/urban/*.py", "twin/api/urban.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m11_quality.py", "twin/tests/test_m11_geometry_shadow.py"]
+threshold = "RMSE ≤ 1 m for metre-level claims (provisional — 02 §7.4; not an Owner-approved threshold); all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-16"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#15-round-3-on-8199009-2026-12-16--c10-integration-three-county-seed-m11-geography-wp-c11"
+tree = "8199009 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-16-r3/m11/m11-r1.log"
+note = "Register row R3-M11: \"PASS WITH LIMITATIONS (no real-world accuracy)\" — 102 / 102, 0 skipped (25 §6.1 run m11-r1). "
+
+[[criteria]]
+id = "M11-URBAN-4"
+statement = "Solar position (sun ephemeris) agrees with the published references (Meeus worked examples, the NREL SPA example); UTC only."
+source = "02 §7.4 (sun ephemeris); 25 §3, §5"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/urban/solar.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m11_solar.py"]
+threshold = "zenith and azimuth within 0.0167° of the NREL SPA worked example (25 §5); all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-16"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#15-round-3-on-8199009-2026-12-16--c10-integration-three-county-seed-m11-geography-wp-c11"
+tree = "8199009 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-16-r3/m11/m11-r1.log"
+note = "Register row R3-M11: \"PASS WITH LIMITATIONS (no real-world accuracy)\" — 102 / 102, 0 skipped (25 §6.1 run m11-r1). 25: solar position verified against published references."
+
+[[criteria]]
+id = "M11-URBAN-5"
+statement = "Sunlight, shadow and separation are computed as geometric measures on LoD1 prisms: DSM never used as bare earth (flat plane stated), no LoD2 claim, each product limited only by its own inputs, never computed on a truncated set."
+source = "07 §2 M11 row (key outputs); 25 §3, §4, §4.1"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "TEST-ONLY fixtures and unadmitted M4 candidate geometry: software verification, never real-world accuracy — on real data every output is at best not_verified, indicative, data_blocked or unavailable (25 §2)."
+paths = ["twin/urban/*.py", "twin/api/urban.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m11_geometry_shadow.py", "twin/tests/test_m11_inputs.py", "twin/tests/test_m11_candidates.py"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-16"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#15-round-3-on-8199009-2026-12-16--c10-integration-three-county-seed-m11-geography-wp-c11"
+tree = "8199009 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-16-r3/m11/m11-r1.log"
+note = "Register row R3-M11: \"PASS WITH LIMITATIONS (no real-world accuracy)\" — 102 / 102, 0 skipped (25 §6.1 run m11-r1). "
+
+[[criteria]]
+id = "M11-URBAN-6"
+statement = "The eight urban routes require the Weespas session, are read-only, bounded (bbox limit; > 1,000 footprints refused with 413, never truncated) and answer data_blocked / unavailable — never zero — where an input is missing (setbacks without parcels, privacy without window / floor evidence, wards without admitted boundaries)."
+source = "25 §3 (API), §4, §5"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "TEST-ONLY fixtures and unadmitted M4 candidate geometry: software verification, never real-world accuracy — on real data every output is at best not_verified, indicative, data_blocked or unavailable (25 §2)."
+paths = ["twin/urban/*.py", "twin/api/urban.py", "twin/api/app.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m11_api.py", "twin/tests/test_twin_api_residual_hardening.py"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-16"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#15-round-3-on-8199009-2026-12-16--c10-integration-three-county-seed-m11-geography-wp-c11"
+tree = "8199009 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-16-r3/m11/m11-r1.log"
+note = "Register row R3-M11: \"PASS WITH LIMITATIONS (no real-world accuracy)\" — 102 / 102, 0 skipped (25 §6.1 run m11-r1). "
+
+[[criteria]]
+id = "M11-URBAN-7"
+statement = "Ward indicators from genuine, admitted ward boundaries (DS-ADM-001 ADM3: licence / authorisation open)."
+source = "07 §2 M11 row (key outputs: ward indicators); 25 §1, §2, §4 (Wards)"
+work_package = "Core"
+class = "external"
+gate = "release_gate"
+safe_default = "Ward indicators are unavailable (never zero): the geoBoundaries ADM3 file on disk is not authorised, not admitted and not used; answers are county level with \"wards unavailable\"; the existing neighbourhoods are never labelled as wards."
+default_status = "BLOCKED"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (authorisation and admission of a ward-boundary source; no indicator target is specified)"
+[criteria.historical]
+status = "BLOCKED"
+date = "2026-12-16"
+record = "docs/commerce/wp-c11-acceptance-record.md#5-acceptance"
+tree = "00be017 + uncommitted"
+note = "wp-c11 record §5 (AC-C11-3 row): \"official wards BLOCKED (no admitted boundary — unavailable, not zero)\"; 25 status block: \"wards unavailable (never zero)\"."
+
+[[criteria]]
+id = "M11-URBAN-8"
+statement = "Real-data quality: sunlight / shadow / separation outputs reach quality \"verified\" — genuine admitted identities, measured heights with σ, assessed footprint RMSE, a DTM."
+source = "02 §7.4; 25 §2, §4 (quality table), §7"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No output is labelled verified on real data: 0 admitted identities → not_verified; 1,018 source-reported heights → indicative; nominal 3 m heights → data_blocked per building; RMSE not assessed → whole metres; DSM only (dsm_not_dtm) → indicative. Real-data runs are processing evidence, never accuracy validation."
+default_status = "NOT VERIFIED"
+[criteria.check]
+type = "evidence"
+threshold = "σ ≤ 1.5 m and RMSE ≤ 1 m (both provisional — 02 §7.4; not Owner-approved thresholds) on genuine admitted identities with a DTM"
+
+[[criteria]]
+id = "AC-C11-1"
+statement = "A building with N eligible shops shows one marker and a popup with exactly N separate cards (tested with N = 1, 3, 8, including two businesses); a building with none shows no marker."
+source = "15 §9 item 10 (reconciled 2026-12-16)"
+work_package = "WP-C11"
+class = "engineering"
+gate = "blocking"
+limitations = "Fixture / development identities only — never genuine linked-shop evidence (no admitted real-data identity and no genuine linked shop exists: wp-c11 record R6). This check is the discovery contract; marker and popup rendering are component-tested under H-C11-4 / H-C11-6 and browser-tested in the journey of H-C11-7."
+paths = ["commerce/services/discovery.py", "commerce/routers/discovery.py", "commerce/schemas/discovery.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_discovery_contract.py"]
+threshold = "exactly N separate cards for N = 1, 3, 8 (≥ 2 businesses); 0 for none; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-16"
+record = "docs/commerce/wp-c11-acceptance-record.md#r7-acceptance-round-3"
+tree = "8199009 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-16-r3/wp-c11/live-iter-6/"
+note = "Record R7 wording: \"Marker UX: one per building, 1 / 3 / 8 cards, several businesses … PASS (TEST-FIXTURE)\"; genuine linked-shop marker in real data DATA-BLOCKED (R6). The round-2 table (§5, same day, 00be017) reads AC-C11-1 PASS (contract, client, real browser with the identity answer stubbed)."
+
+[[criteria]]
+id = "AC-C11-2"
+statement = "A card opens that shop's profile / catalogue; a product can be put in a basket and ordered from it."
+source = "15 §9 item 10 (reconciled 2026-12-16)"
+work_package = "WP-C11"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic fixture shops; the API path only — the browser path (card → Weespas shop page → basket → checkout) is part of the journey of H-C11-7."
+paths = ["commerce/services/discovery.py", "commerce/routers/discovery.py", "commerce/schemas/discovery.py", "commerce/routers/baskets.py", "commerce/services/baskets.py", "commerce/services/shop_orders.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-sqlite"
+targets = ["commerce/tests/test_discovery_contract.py::test_ac_c11_2_a_card_opens_the_shop_its_catalogue_and_an_order_is_placed_by_the_existing_path", "commerce/tests/test_discovery_contract.py::test_products_of_one_shop_are_its_published_in_stock_items_only"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-16"
+record = "docs/commerce/wp-c11-acceptance-record.md#r7-acceptance-round-3"
+tree = "8199009 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-16-r3/wp-c11/live-iter-6/"
+note = "Record R7: \"Workbench + Weespas /trade/discover → shop → catalogue → basket → checkout: PASS\" (live J04–J11, synthetic development accounts and shops). Round-2 §5: \"PASS (API); browser: card link verified\"."
+
+[[criteria]]
+id = "AC-C11-3"
+statement = "\"Butchers in Kilimani\" (shop category × area) returns exactly the fixture's matching shops; product-category and combined filters likewise."
+source = "15 §9 item 10 (reconciled 2026-12-16)"
+work_package = "WP-C11"
+class = "engineering"
+gate = "blocking"
+limitations = "Areas are the existing approximate neighbourhood rectangles, never wards: the official-ward filter is unavailable (no admitted boundary — M11-URBAN-7)."
+paths = ["commerce/services/discovery.py", "commerce/routers/discovery.py", "commerce/schemas/discovery.py", "commerce/models/neighbourhood.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_area_filters.py"]
+threshold = "exactly the fixture's matching shops; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-16"
+record = "docs/commerce/wp-c11-acceptance-record.md#5-acceptance"
+tree = "00be017 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-16-c10-seed-m11/wp-c11/"
+note = "Record §5 wording: \"PASS (neighbourhood areas); official wards BLOCKED (no admitted boundary — unavailable, not zero)\". Round 3 (R7): \"Neighbourhoods ≠ wards; ward filter 409: PASS\"; test_area_filters re-run in wc11-commerce-pg-2 (169 / 169)."
+
+[[criteria]]
+id = "AC-C11-4"
+statement = "0 private fields in any discovery response (schema allow-list test over every route); PRIV-SHOP-04 / OD-25 (M11 scope): no credit or financial figure in discovery."
+source = "15 §9 item 10 (reconciled 2026-12-16); 15 §14.2"
+work_package = "WP-C11"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/services/discovery.py", "commerce/routers/discovery.py", "commerce/schemas/discovery.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_discovery_public_fields.py", "commerce/tests/test_public_discovery_fields.py", "commerce/tests/test_discovery_postgres.py"]
+threshold = "0 private fields or values in any discovery response over every route; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-16"
+record = "docs/commerce/wp-c11-acceptance-record.md#5-acceptance"
+tree = "00be017 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-16-c10-seed-m11/wp-c11/"
+note = "Record §5: AC-C11-4 / OD-25 PASS; RLS public reads as commerce_app PASS. Re-run in round 3 (R4 wc11-commerce-pg-2: 169 / 169 on PostgreSQL as commerce_app, 9 routes + dev placements)."
+
+[[criteria]]
+id = "AC-C11-5"
+statement = "Markers in the production renderer (MapLibre + deck.gl; CesiumJS is a benchmark path, not an acceptance target); the 3D view's P-07 / P-08 measurements repeated with markers on, under the same thresholds (no threshold changed)."
+source = "15 §9 item 10 (reconciled 2026-12-16); 07 §2 M11 row; 05 §3.2 P-07, P-08"
+work_package = "WP-C11"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No frame-timing or performance statement is made and no threshold is changed: P-07 / P-08 with markers are measured only on the reference environment, otherwise NOT VERIFIED. The markers themselves are engineering-verified under H-C11-6 (component tests) and H-C11-7 (browser journey)."
+default_status = "NOT RUN"
+[criteria.check]
+type = "evidence"
+threshold = "P-07: P75 ≤ 5 s and P95 ≤ 8 s (≥ 100 per profile, LC and SC); P-08: median ≥ 30 FPS and P95 frame time ≤ 33.3 ms (≥ 20 runs per profile) — 05 §3.2, unchanged, with markers on, on the reference environment"
+[criteria.historical]
+status = "NOT RUN"
+date = "2026-12-16"
+record = "docs/commerce/wp-c11-acceptance-record.md#r7-acceptance-round-3"
+tree = "8199009 + uncommitted"
+note = "Record R7: \"P-07 / P-08: NOT RUN (no reference hardware) — no frame-timing claim\"; register §15 R3-PERF NOT RUN. §5: markers PASS (MapLibre + deck.gl only, by direction); the exploratory software-WebGL timing test FAILED its own sampling floor — no performance statement."
+
+[[criteria]]
+id = "M11-RD-LINKED-SHOP"
+statement = "Genuine linked-shop markers and multi-shop popups in real data: a genuine Commerce shop with an applied identity reference to an admitted real-data building identity, per county (Nairobi, Mombasa, Nakuru)."
+source = "wp-c11-acceptance-record.md R5 (points 15, 16), R6, R7; m12/assignment-2026-12-17.md §A3 H-C11-7 (fixture positives are never genuine linked-shop evidence)"
+work_package = "WP-C11"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No marker can appear in production: the production tap accepts only genuine, active, admitted, real-data identities with an allowlisted origin and refuses development identities server-side; positive markers exist only in labelled fixture / development runs."
+default_status = "BLOCKED"
+[criteria.check]
+type = "evidence"
+threshold = "a marker and a multi-shop popup on a genuine admitted identity with a genuinely linked shop, in each county — needs M5.2 registration of real identities (the M4 run directory is gone) and the reference workflow on genuine shops"
+[criteria.historical]
+status = "BLOCKED"
+date = "2026-12-16"
+record = "docs/commerce/wp-c11-acceptance-record.md#r6-genuine-linked-shop-markers-per-county"
+tree = "8199009 + uncommitted"
+note = "Record R6 / R7 wording: \"DATA-BLOCKED\" for Nairobi (KE-30), Mombasa (KE-28) and Nakuru (KE-31): no admitted building identity (standing twin: asset 0, identity_admission 0) and no genuine shop with an applied linked reference (64 shops, 0 linked)."
+
+[[criteria]]
+id = "OD-39"
+statement = "Relation of the Commerce workstream to M14 \"Neighbourhood and Commerce Intelligence\"."
+source = "15 §9 item 12, §16; m5-2/owner-decision-register.md \"Update — 2026-12-16\""
+work_package = "WP-C11"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "M14 unchanged: WP-C11 serves only PE's own Commerce businesses and shop locations through pe-commerce-discovery/1; no third-party place is served and no M14 data is a prerequisite."
+owner_decision = "OD-39"
+[criteria.check]
+type = "evidence"
+threshold = "the Owner's recorded decision — the owner-decision register records \"Option A adopted … DECIDED (Owner direction, 2026-12-16)\"; it becomes a result here only through `pe-audit record` with that record as evidence"
+
+[[criteria]]
+id = "H-C11-1"
+statement = "A shop is shown as belonging to a Twin building only when: canonical wsp_id from the authoritative registry; identity active and permanent; validity period not expired; exactly one unambiguous current identity; admission record exists; origin on the explicit origin allowlist (per tap); publication / eligibility conditions satisfied."
+source = "m12/assignment-2026-12-17.md Part A §A3"
+work_package = "WP-C11"
+class = "engineering"
+gate = "blocking"
+limitations = "Fixture / development identities only — never genuine linked-shop evidence: the real-data positive path is unit-only (no real-data identity exists in any test registry)."
+paths = ["twin/api/discovery_eligibility.py", "twin/api/app.py", "twin/identity/admission.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_discovery_eligibility.py", "twin/tests/test_discovery_admission_record.py"]
+threshold = "0 eligible answers with any condition missing, on both taps; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C11-2"
+statement = "Missing, provisional, retired, expired, ambiguous, synthetic-in-production or unverifiable identities are rejected / withheld; appearing in a current-identity response is not sufficient."
+source = "m12/assignment-2026-12-17.md Part A §A3"
+work_package = "WP-C11"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic twin answers (stand-ins) only — component evidence, never genuine linked-shop evidence."
+paths = ["weespas/services/commerce_discovery_client.py", "weespas/services/twin_identity_client.py", "weespas/routers/insar_discovery.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_discovery_identity_verification.py::test_every_missing_failed_or_malformed_condition_is_ineligible_on_both_taps", "weespas/tests/test_discovery_identity_verification.py::test_a_candidate_id_presented_as_a_permanent_identity_is_refused", "weespas/tests/test_discovery_identity_verification.py::test_origin_classes_per_tap", "weespas/tests/test_discovery_identity_verification.py::test_production_tap_refuses_development_identities_and_development_shops"]
+threshold = "0 cards under an identity that fails any condition; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C11-3"
+statement = "Failures, timeouts, malformed responses and unavailable identity services fail closed; no generated association."
+source = "m12/assignment-2026-12-17.md Part A §A3"
+work_package = "WP-C11"
+class = "engineering"
+gate = "blocking"
+limitations = "A throwaway local HTTP server stands in for the twin API; real-process outages (SIGSTOP of the twin and of Commerce) are exercised by the journey of H-C11-7."
+paths = ["weespas/services/commerce_discovery_client.py", "weespas/services/twin_identity_client.py", "weespas/routers/insar_discovery.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_discovery_identity_verification.py::test_twin_outage_timeout_errors_and_malformed_answers_fail_closed", "weespas/tests/test_discovery_identity_verification.py::test_a_malformed_answer_is_never_a_yes", "weespas/tests/test_discovery_identity_verification.py::test_one_deadline_bounds_a_whole_batch", "weespas/tests/test_discovery_identity_verification.py::test_a_twin_outage_withholds_every_building_as_unverified"]
+threshold = "0 associations produced under any failure; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C11-4"
+statement = "Retained: Weespas-minted short-lived purpose-scoped Commerce tokens; device-session binding; bounded requests / timeouts; session-aware cache and revalidation; no stale result overwrites a newer one; markers only from eligible shops on visible Twin features; standalone shop points; marker collision spreading and usable pointer targets."
+source = "m12/assignment-2026-12-17.md Part A §A3"
+work_package = "WP-C11"
+class = "engineering"
+gate = "blocking"
+limitations = "This check is the server half (token claims and lifetime, session binding, bounded single attempt, allow-list). The client half — session-keyed cache, revalidation, stale-answer handling, visible-feature markers, standalone points, collision spreading — is the vitest file wired under H-C11-6 (commerceDiscovery.test.ts); pointer targets are browser-only (H-C11-7)."
+paths = ["weespas/services/commerce_discovery_client.py", "weespas/services/twin_identity_client.py", "weespas/routers/insar_discovery.py", "weespas/services/auth_service.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_insar_discovery.py"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C11-5"
+statement = "Synthetic provenance survives Commerce response → Weespas allowlist → frontend client → every card; synthetic shops / products are visibly development-generated; synthetic reviews / orders / accounts / sales never count in genuine ratings; simulated placements are development-only, labelled, unavailable in production regardless of flags."
+source = "m12/assignment-2026-12-17.md Part A §A3"
+work_package = "WP-C11"
+class = "engineering"
+gate = "blocking"
+limitations = "This check is the Commerce side. The Weespas allow-list hop is in weespas/tests/test_discovery_identity_verification.py (layer D) and the client / card hop in the frontend tests of H-C11-6; the whole chain across running services is the journey of H-C11-7."
+paths = ["commerce/services/discovery.py", "commerce/routers/discovery.py", "commerce/schemas/discovery.py", "commerce/models/development.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_discovery_provenance.py", "commerce/tests/test_discovery_contract.py::test_a_review_resting_on_any_synthetic_record_is_not_counted_durable_provenance", "commerce/tests/test_discovery_contract.py::test_dev_placements_are_refused_unless_development_and_enabled"]
+threshold = "0 development records in any production-tap answer; 0 synthetic reviews in a verified rating; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C11-6"
+statement = "Discovery experience: map-based and everywhere discovery; search by shop, product, category, area, street; area and ward filtering where data exists; street-exploration entry and navigation; business / shop profiles; shop catalogues; product discovery; comparison of shops and products; pagination; synchronised map / list selection; building popups listing each eligible shop separately; loading / unavailable / withheld / empty / unverified states; responsive, accessible, keyboard and touch; the journey connects to the catalogue and the existing shopping / order functionality."
+source = "m12/assignment-2026-12-17.md Part A §A3"
+work_package = "WP-C11"
+class = "engineering"
+gate = "blocking"
+limitations = "Component tests (jsdom, mocked services) of the Twin client — not browser evidence: responsive layout, touch and real keyboard use are shown only by the journey of H-C11-7; the Weespas trade page (weespas-frontend DiscoverPage.test.tsx) is a second app outside this check; ward filtering is unavailable (no admitted boundary)."
+paths = ["InSAR-Final-main/frontend/src/lib/workspace/commerceDiscovery.ts", "InSAR-Final-main/frontend/src/components/workspace/Discovery*.tsx", "InSAR-Final-main/frontend/src/components/workspace/StreetExplorer.tsx", "InSAR-Final-main/frontend/src/components/workspace/BuildingShops.tsx", "InSAR-Final-main/frontend/src/components/workspace/WorkspaceMap.tsx", "InSAR-Final-main/frontend/src/components/workspace/CityWorkspace.tsx"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "vitest"
+app = "InSAR-Final-main/frontend"
+targets = ["InSAR-Final-main/frontend/src/lib/workspace/commerceDiscovery.test.ts", "InSAR-Final-main/frontend/src/components/workspace/DiscoveryWorkbench.test.tsx", "InSAR-Final-main/frontend/src/components/workspace/DiscoveryPopup.test.tsx", "InSAR-Final-main/frontend/src/components/workspace/TwinBuildingInsarShops.test.tsx"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "H-C11-7"
+statement = "Tests cover: active / permanent / expired; zero / one / multiple current identities; missing / invalid admission; disallowed origins; candidate ids as permanent identities; Twin outage / malformed; cache expiry / revalidation / stale races; provenance across services; real markers vs development placements; multiple shops per building; street / area filters; discovery → profile → catalogue; comparison / pagination; marker visibility / collision; the multi-service browser journey on real services and disposable databases. Fixture positives are never genuine linked-shop evidence."
+source = "m12/assignment-2026-12-17.md Part A §A3; Part E (discovery frontend unit + browser + full-stack journey)"
+work_package = "WP-C11"
+class = "engineering"
+gate = "blocking"
+limitations = "Fixture / development identities only — never genuine linked-shop evidence (no admitted real-data identity and no genuine linked shop exists: wp-c11 record R6). The orchestrator needs an output directory outside the repository and the project virtualenvs, so it is an external run, not a command this tool executes."
+paths = ["commerce/services/discovery.py", "commerce/routers/discovery.py", "commerce/schemas/discovery.py", "weespas/services/commerce_discovery_client.py", "weespas/services/twin_identity_client.py", "weespas/routers/insar_discovery.py", "twin/api/discovery_eligibility.py", "twin/api/app.py", "InSAR-Final-main/frontend/src/lib/workspace/commerceDiscovery.ts", "InSAR-Final-main/frontend/src/components/workspace/Discovery*.tsx", "InSAR-Final-main/frontend/src/components/workspace/StreetExplorer.tsx", "InSAR-Final-main/frontend/src/components/workspace/BuildingShops.tsx", "InSAR-Final-main/frontend/src/components/workspace/WorkspaceMap.tsx", "InSAR-Final-main/frontend/src/components/workspace/CityWorkspace.tsx", "twin/e2e/discovery_fullstack.py", "twin/e2e/discovery-fullstack.live.cjs", "twin/e2e/playwright.discovery.config.cjs", "weespas-frontend/src/pages/DiscoverPage.tsx"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "evidence"
+threshold = "the live full-stack journey — `python -m PE.twin.e2e.discovery_fullstack --output <dir>` (real Weespas, Commerce and Twin processes on disposable databases, headless Chromium; twin/e2e/discovery-fullstack.live.cjs) — exits 0 with every Playwright test passed and 0 skipped; recorded with `pe-audit record` and the run's evidence. The unit / component layers of the list are the checks of H-C11-1 … 6."
+
+[[criteria]]
+id = "H-SEED-1"
+statement = "The default profile completes: 1,000 owners; 5,000 managers; 10,000 staff; 20,000 customers (36,000 accounts); 1,000 businesses; 5,000 shop locations; 25,000 published listings; 40,000 checkout orders; 20,000 simulated sales."
+source = "m12/assignment-2026-12-17.md Part A §A5"
+work_package = "DEV-SEED"
+class = "engineering"
+gate = "blocking"
+limitations = "A long external run on a disposable / development environment: synthetic development data only — it proves no real-world occupancy, revenue or rating."
+paths = ["dev/seed/*.py", "commerce/models/development.py", "commerce/core/rls_development.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "evidence"
+threshold = "exact database counts of a completed default-profile run: 1,000 owners; 5,000 managers; 10,000 staff; 20,000 customers (36,000 accounts); 1,000 businesses; 5,000 shop locations; 25,000 published listings; 40,000 checkout orders; 20,000 simulated sales — recorded with `pe-audit record` and the run's evidence file"
+
+[[criteria]]
+id = "H-SEED-2"
+statement = "Bounded batches; worker utilisation; efficient API / database access; progress and phase timing; bulk verification; recovery from interruption; deterministic resume without duplicating accounts, shops, listings, orders, fulfilment actions or simulated sales; planned / created / already-present / skipped / blocked reporting; measured (not invented) throughput."
+source = "m12/assignment-2026-12-17.md Part A §A5"
+work_package = "DEV-SEED"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL + Redis at the TEST profile scale; the default-profile volume is H-SEED-1. These tests establish resume, idempotence and determinism; batch bounds, worker utilisation, phase timing and measured throughput are properties of the volume run (H-SEED-1 evidence), not of a named test."
+paths = ["dev/seed/*.py", "commerce/models/development.py", "commerce/core/rls_development.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "seed"
+targets = ["dev/seed/tests/test_seed.py::test_interrupted_run_resumes_without_duplicates", "dev/seed/tests/test_seed.py::test_rerun_creates_no_duplicates_and_changes_nothing", "dev/seed/tests/test_seed.py::test_determinism_two_stacks_same_ids", "dev/seed/tests/test_seed_geo.py::test_commerce_phase_resumes_after_a_kill_without_duplicates"]
+threshold = "0 duplicates after an interrupted and resumed run; a rerun creates nothing; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-SEED-3"
+statement = "Every mapped shop has a verified point inside its candidate footprint and correct county; the same verified interior point is used for the shop location and the development-placement record; shared footprints get independently verified points."
+source = "m12/assignment-2026-12-17.md Part A §A5"
+work_package = "DEV-SEED"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL + Redis at the TEST profile scale; the default-profile volume is H-SEED-1. Footprints are genuine M4 candidate footprints read from the M6 tiles (a partial leaf scan in the test); candidate geometry, not admitted identities."
+paths = ["dev/seed/*.py", "commerce/models/development.py", "commerce/core/rls_development.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "seed"
+targets = ["dev/seed/tests/test_seed_geo.py::test_geographic_population_through_the_platform", "dev/seed/tests/test_seed_geo.py::test_location_source_refusals"]
+threshold = "0 points outside their footprint or county; 0 shared points on a shared footprint; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-SEED-4"
+statement = "No genuine wsp_id, real-data admission or genuine financial record is created or modified by seeding; development identities and links exist only on the development pathway, labelled."
+source = "m12/assignment-2026-12-17.md Part A §A5"
+work_package = "DEV-SEED"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable twin registries with synthetic fixtures. The \"no genuine financial record\" half is verified under H-SEED-5 (seeder suite: every financial table at 0)."
+paths = ["twin/identity/development.py", "twin/identity/registration.py", "twin/identity/admission.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_identity_development.py"]
+threshold = "0 writes to a production, unmarked or real-evidence database; every development identity carries the non-real classes; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-SEED-5"
+statement = "Simulated sales live only in the development-data store, linked to synthetic orders that reached collected; they create / modify no payments, financial records, receipts, settlements, commissions, eTIMS submissions, WeeStock revenue records or Owner decisions; terminology cannot be mistaken for real transactions."
+source = "m12/assignment-2026-12-17.md Part A §A5"
+work_package = "DEV-SEED"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL + Redis at the TEST profile scale; the default-profile volume is H-SEED-1."
+paths = ["dev/seed/*.py", "commerce/models/development.py", "commerce/core/rls_development.py", "commerce/models/finance.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "seed"
+targets = ["dev/seed/tests/test_seed.py::test_orders_and_the_financial_gate", "dev/seed/tests/test_seed_geo.py::test_geographic_population_through_the_platform", "dev/seed/tests/test_seed_geo.py::test_development_tables_refuse_runtime_writers_production_databases_and_rewrites"]
+threshold = "0 rows in any financial table after seeding; every simulated sale equals its collected synthetic order; all pass, 0 skipped"
+
+[[criteria]]
+id = "H-SEED-6"
+statement = "The default profile runs against a disposable / development environment only."
+source = "m12/assignment-2026-12-17.md Part A §A5"
+work_package = "DEV-SEED"
+class = "engineering"
+gate = "blocking"
+paths = ["dev/seed/*.py", "commerce/models/development.py", "commerce/core/rls_development.py"]
+added = "2026-12-17"
+kind = "hardening"
+[criteria.check]
+type = "pytest"
+profile = "seed"
+targets = ["dev/seed/tests/test_seed.py::test_production_is_refused_before_anything", "dev/seed/tests/test_seed.py::test_remote_or_unexpected_hosts_are_refused_before_any_write", "dev/seed/tests/test_seed.py::test_apply_refuses_without_opt_in_marker_or_with_a_privileged_login", "dev/seed/tests/test_seed.py::test_network_guard_refuses_non_loopback", "dev/seed/tests/test_seed.py::test_dry_run_writes_nothing"]
+threshold = "0 writes to a production, remote, unmarked or privileged target; all pass, 0 skipped"

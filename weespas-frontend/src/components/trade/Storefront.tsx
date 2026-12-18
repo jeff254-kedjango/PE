@@ -19,6 +19,8 @@ import useSuccessFeedback from '../../hooks/useSuccessFeedback';
 import { useStorefront, useStorefrontByHandle } from '../../hooks/useStorefront';
 import { useSellerReviews } from '../../hooks/useSellerReviews';
 import { useShopHeartbeat } from '../../hooks/useShopHeartbeat';
+import { useShopFloorPresence } from '../../hooks/useShopFloorPresence';
+import ShopFloorLauncher from '../shopfloor/ShopFloorLauncher';
 import { trustedMediaUrl } from '../../utils/media';
 import { CATEGORY_META, CATEGORY_NEUTRAL_VAR } from '../../utils/categories';
 import ShopAvatar from './ShopAvatar';
@@ -296,6 +298,9 @@ const Storefront: React.FC<StorefrontProps> = ({ session, entry, onSelectListing
     // §8 Chunk C+: forward the currently-open listing so the seller sees "viewing X" per row.
     viewingListingId,
   });
+  // WP-C12: the same open page puts a signed-in customer on this shop's digital floor (Weespas
+  // presence, keyed by the Commerce shop id) for as long as it stays open.
+  useShopFloorPresence(session ? shopId : null);
 
   // Tab state — Catalogue by default; buyer flips to Reviews. Deliberately in-component state, not
   // URL-linked: a review-tab deep-link is a small enhancement, not core to the storefront.
@@ -338,6 +343,7 @@ const Storefront: React.FC<StorefrontProps> = ({ session, entry, onSelectListing
         followPending={toggleFollow.isPending}
         followConfirmed={followFeedback.active}
       />
+      {session && <ShopFloorLauncher shopId={shopId} className="storefront__chat" />}
       {/* Tab strip — Catalogue / Reviews. role=tablist for screen-readers; the panels below
           declare their tab via aria-labelledby so the association survives when the buyer
           navigates by keyboard. Only two tabs today (§8.4: shops are a catalogue), so no arrow

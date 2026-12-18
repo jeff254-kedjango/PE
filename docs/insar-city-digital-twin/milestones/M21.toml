@@ -1,0 +1,255 @@
+# M21 — PROPOSED EXTENSION, integrated at the Owner's instruction of 2026-12-17; not started.
+# Criteria are the roadmap's PROPOSED acceptance ids (docs/product/roadmap-m13-m23.md#m21); they require Owner approval. While `planning` is
+# "proposed" the gate answers BLOCKED. Classes / gates / checks are confirmed when the Owner approves the criteria.
+id = "M21"
+title = "Mobility: Fleet, Intelligent Dispatch, Multi-Stop Delivery and Delivery Assurance"
+objective = "Proposed extension — scope, work packages and design decisions: docs/product/roadmap-m13-m23.md#m21. Not started."
+planning = "proposed"
+depends_on = ["M18", "M20"]
+mentions = ["M21"]
+design_docs = ["docs/product/roadmap-m13-m23.md"]
+implementation_records = []
+criteria_spec = "docs/product/roadmap-m13-m23.md#m21 — Acceptance approach (PROPOSED, requires Owner approval)"
+
+[[sources]]
+doc = "docs/product/roadmap-m13-m23.md"
+anchor = "m21"
+note = "M21 section: objective, work packages, design decisions, proposed acceptance"
+
+[[sources]]
+doc = "docs/product/source/04-mobility-vision.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[sources]]
+doc = "docs/product/source/06-m13-m22-programme-proposal.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[work_packages]]
+id = "M21-A1"
+title = "Foundations"
+
+[[work_packages]]
+id = "M21-A2"
+title = "Fleet Connect and Fleet Dashboard"
+
+[[work_packages]]
+id = "M21-A3"
+title = "Intelligent Dispatch and pricing"
+
+[[work_packages]]
+id = "M21-B1"
+title = "Multi-stop delivery sessions"
+
+[[work_packages]]
+id = "M21-B2"
+title = "Dynamic Delivery Admission and Blocked Deliveries"
+
+[[work_packages]]
+id = "M21-B3"
+title = "Delivery Assurance"
+
+[[work_packages]]
+id = "M21-B4"
+title = "Owl View (2D)"
+
+[[work_packages]]
+id = "M21-B5"
+title = "Mobility finance"
+
+[[work_packages]]
+id = "M21-C"
+title = "Twin City Mobility view and advanced optimisation — last stage"
+
+[[spec_ids]]
+doc = "docs/product/roadmap-m13-m23.md"
+pattern = 'AC-21-\d+'
+
+[[criteria]]
+id = "AC-21-1"
+statement = "Session start (Mobility §8): A session starts at the first successful collection — not at acceptance"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-2"
+statement = "Session end (Mobility §8): A session ends at the last successful delivery; one with an unresolved failed delivery, return, dispute or exception closes only through the authorised exception workflow"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-3"
+statement = "Listing / Order sequencing (Mobility §7): New deliveries are appended; the recorded order is preserved; an unauthorised reorder is prevented and recorded"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-4"
+statement = "Proximity sequencing (Mobility §7): Reordering allowed; every delivery window preserved; no recommended order foreseeably breaches a promise when a feasible alternative exists"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-5"
+statement = "Method lock (Mobility §7): The method cannot be changed unilaterally after the first collection; an attempt is recorded with the evidence set of §7; no financial deduction occurs until OD-50"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-6"
+statement = "Admission (Mobility §9): No opportunity is presented when a mandatory capacity, verification, permission or safety condition fails; admission evaluates all outstanding commitments; there is no fixed package-count cap"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-7"
+statement = "Blocked notification (Mobility §10): Non-blocking, visible for five seconds, deferred or minimal for an actively riding driver; carries a reason; exposes no other customer's data"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-8"
+statement = "Blocked Deliveries list and reassessment (Mobility §10): Each entry inspectable with its reason; reassessment passes the full admission rules again and is linked to the original block event"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-9"
+statement = "Owl View window (Mobility §11, §18): The five-second window is enforced server-side; authorisation is checked on every request; order-specific; ends on completion, cancellation or reassignment"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-10"
+statement = "Owl View audit (Mobility §11): Every request has an access-event record — buyer, order, rider, timestamp, allow / deny, policy outcome, duration — and the exact location shown is not retained per view"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-11"
+statement = "Owl View limits: Per-order limit and cooldown hold — values to be set from pilot evidence and privacy assessment and approved by the Owner (OD-49)"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-12"
+statement = "Reservation concurrency (Mobility §5): Two buyers can never confirm incompatible work against the same rider / vehicle"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-13"
+statement = "Eligibility before ranking (Mobility §4): A failed mandatory condition is never overridden by score; ranking is explainable"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-14"
+statement = "Fee integrity (Mobility §6): No additional charge after payment without explicit buyer approval; checkout amount, accepted fee, adjustment, earnings, platform charge and settlement reconcile"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-15"
+statement = "Handover (Mobility §12): GPS arrival alone never completes a delivery; pickup and delivery each need their confirmation; every package keeps its own state"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-16"
+statement = "Location quality (Mobility §13): Stale data is never labelled live; every update keeps timestamp, source and quality"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-17"
+statement = "Purpose separation (Mobility §13): A fleet permission never grants a driver's whole movement history; a buyer's order permission never grants other journeys; candidate drivers never receive exact buyer details"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-18"
+statement = "Twin independence (Mobility §11, §15): Every journey completes in 2D with the Twin unavailable"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-21-19"
+statement = "Journeys (Mobility §16): Each role completes its journey on its surface"
+source = "roadmap-m13-m23.md#m21 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"

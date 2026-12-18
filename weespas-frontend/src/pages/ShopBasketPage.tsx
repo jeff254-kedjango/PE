@@ -25,6 +25,8 @@ import { MY_ORDERS_PATH, myOrderPath } from '../components/trade/ops/opsPaths';
 import { basketProblemLabel, formatMoney, methodLabel, offerTerms, weekdayName } from '../components/trade/ops/opsText';
 import '../components/trade/ops/ops.css';
 import RadarLoader from '../components/ui/RadarLoader';
+import { useShopFloorPresence } from '../hooks/useShopFloorPresence';
+import ShopFloorLauncher from '../components/shopfloor/ShopFloorLauncher';
 
 const CustomerNav: React.FC = () => (
   <nav className="team-nav" aria-label="Shopping">
@@ -132,6 +134,7 @@ const ShopFront: React.FC<{ session: CommerceSession; shopId: string }> = ({ ses
   const { toast } = useToast();
   const navigate = useNavigate();
   const hours = usePublicHours(session, shopId);
+  useShopFloorPresence(shopId);   // WP-C12: this open shop page puts the customer on the shop's digital floor
   const found = !!hours.data;
   const items = usePublicItems(session, shopId, undefined, found);
   const basket = useBasket(session, shopId, found);
@@ -180,6 +183,7 @@ const ShopFront: React.FC<{ session: CommerceSession; shopId: string }> = ({ ses
 
   return (
     <>
+      <ShopFloorLauncher shopId={shopId} />
       <section className="team__panel" aria-labelledby="shop-hours-h" data-testid="shop-hours">
         <div className="team__panel-head"><h2 id="shop-hours-h">Opening hours</h2></div>
         <OpenStatus status={hours.data.status} />

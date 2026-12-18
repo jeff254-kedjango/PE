@@ -29,6 +29,7 @@ from PE.weespas.main import app
 from PE.weespas.models.user import User, UserRole
 from PE.weespas.services import auth_service, commerce_discovery_client as cdc
 from PE.weespas.services import entitlement_service, session_service
+from PE.weespas.services import twin_identity_client as tic
 from PE.weespas.services.auth_service import TelemetryPrincipal, require_insar_telemetry_principal
 
 from tests.auth_helpers import device_token, make_user
@@ -41,8 +42,20 @@ C_SECRET = "commerce-introspection-secret-for-tests-0123456789"
 
 
 def _card(shop_id, building, **extra):
+    # a GENUINE card as Commerce publishes it (provenance: not development data) — this module's fixtures run under
+    # whichever tap the auth fixtures set, and the production tap passes on nothing that is not positively genuine
     return {"shop_id": shop_id, "business_id": "biz-" + shop_id, "name": shop_id, "trading_name": "T",
-            "building": {"wsp_id": building} if building else None, **extra}
+            "building": {"wsp_id": building} if building else None,
+            "provenance": {"development_data": False, "basis": "synthetic_provenance"}, **extra}
+
+
+def _twin_confirms_everything(monkeypatch):
+    """This module is about the COMMERCE side of the door. The server-side identity verification at the Twin registry
+    (2026-12-17; tests/test_discovery_identity_verification.py) is stood in here by a registry that confirms every
+    asked identity as a genuine eligible building — SYNTHETIC."""
+    monkeypatch.setattr(tic, "verify_identities", lambda ids, sub, *, sid, epoch, cached=False, deadline_s=None: {
+        w: tic.verdict(w, tic.ELIGIBLE, "confirmed", development_data=False, origin_class="external_reference")
+        for w in ids})
 
 
 # =============================== A. the route (Commerce read monkeypatched) ===============================
@@ -69,6 +82,7 @@ def env(monkeypatch):
         return {"format": FORMAT, "shops": [_card("s3", None)], "truncated": False}
 
     monkeypatch.setattr(cdc, "discovery_get", discovery_get)
+    _twin_confirms_everything(monkeypatch)
     monkeypatch.setattr(entitlement_service, "check_rate_limit", lambda *a, **k: state["allow"])
     app.dependency_overrides[require_insar_telemetry_principal] = \
         lambda: TelemetryPrincipal(sub="user-1", sid="sid-1", epoch=3)
@@ -227,6 +241,7 @@ def live(ctx, monkeypatch):
     monkeypatch.setattr(settings, "commerce_read_timeout_s", 0.6)
     monkeypatch.setattr(settings, "commerce_introspection_secret", C_SECRET)
     monkeypatch.setattr(settings, "commerce_discovery_token_ttl_s", 60)
+    _twin_confirms_everything(monkeypatch)
     # the per-user rate limit counts in the test's private Redis
     monkeypatch.setattr(entitlement_service, "redis_client", ctx.redis)
     with ctx.SM() as db:
@@ -362,7 +377,11 @@ def test_the_defensive_allow_list_drops_every_unpublished_key(live):
         "shop_id": "s1", "business_id": "biz-s1", "name": "s1", "trading_name": "T", "building": {"wsp_id": B1},
         "rating": {"average": 4.5, "count": 2, "available": True, "basis": "verified_purchase", "scope": "seller"},
         "location": {"status": "mapped", "lat": -1.29, "lng": 36.78, "basis": "shop_published_point"},
-        "media": {"avatar_url": "https://img/x", "banner_url": None}}]
+        "media": {"avatar_url": "https://img/x", "banner_url": None},
+        # the synthetic-provenance indicator survives the allow-list
+        "provenance": {"development_data": False, "basis": "synthetic_provenance"},
+        # the registry (stood in above) confirmed the building of this card
+        "building_identity": {"state": "eligible", "development_data": False}}]
     for private in ("SELLER-PRIVATE", "7321", "PRIVATE LTD", "rating_count", "+254199000001", "credit_limit",
                     "exposure", "internal"):
         assert private not in r.text

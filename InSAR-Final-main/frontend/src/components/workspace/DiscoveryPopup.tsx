@@ -9,7 +9,8 @@ import { useEffect, useRef, useState } from "react";
 import { CartIcon } from "./BuildingShops";
 import { SHOP_CART_COLOUR } from "../../lib/workspace/twinShops";
 import {
-  fetchCompare, formatPrice, formatRating, shopPageUrl, type CompareAnswer, type DiscoveryCard,
+  DEVELOPMENT_LABEL, fetchCompare, formatPrice, formatRating, provenanceLabel, shopPageUrl, whereNote,
+  type CompareAnswer, type DiscoveryCard, type ProductCard, type Provenance,
 } from "../../lib/workspace/commerceDiscovery";
 
 const COMPARE_MAX = 4;
@@ -21,14 +22,33 @@ function where(c: DiscoveryCard): string {
           b.entrance ? `entrance: ${b.entrance}` : null].filter(Boolean).join(" · ");
 }
 
-export function ShopCard({ card, selected, onToggle, compareFull, note, testId = "discovery-card" }: {
+/** The visible synthetic-provenance label of a card / product / panel: "Development data", or "Provenance
+ *  unavailable" when it is unknown. Nothing for a record positively not development data. */
+export function ProvenanceBadge({ provenance, testId = "provenance-label" }: { provenance: Provenance | null | undefined; testId?: string }) {
+  const label = provenanceLabel(provenance);
+  if (!label) return null;
+  return (
+    <span data-testid={testId} data-development={provenance?.development_data === true ? "yes" : "unknown"}
+      title={provenance?.development_data === true ? "Generated development data — not a real business, shop or product" : "The provenance of this record could not be read: it is not shown as genuine"}
+      className="inline-block rounded border border-dashed border-fuchsia-300 px-1 text-[10px] font-bold uppercase tracking-wider text-fuchsia-200">{label}</span>
+  );
+}
+
+export function ShopCard({ card, selected, onToggle, compareFull, note, testId = "discovery-card", current, onSelect, onProfile }: {
   card: DiscoveryCard; selected?: boolean; onToggle?: (shopId: string) => void; compareFull?: boolean; note?: string; testId?: string;
+  /** The shop selected on the map / in the list (map ↔ list selection). */
+  current?: boolean;
+  onSelect?: (card: DiscoveryCard) => void;
+  /** Open the shop's profile and catalogue in the workbench. */
+  onProfile?: (shopId: string) => void;
 }) {
   const place = where(card);
   return (
-    <li className="rounded border border-wire-700 px-2.5 py-2" data-testid={testId} data-shop={card.shop_id} data-business={card.business_id}
-      data-linked={card.building ? "yes" : "no"}>
+    <li className={`rounded border px-2.5 py-2 ${current ? "border-signal-cyan bg-signal-cyan/10" : "border-wire-700"}`} data-testid={testId} data-shop={card.shop_id} data-business={card.business_id}
+      data-linked={card.building ? "yes" : "no"} data-link-state={card.link?.state ?? "none"} data-development={card.provenance.development_data === true ? "yes" : card.provenance.development_data === false ? "no" : "unknown"}
+      data-current={current ? "yes" : "no"} aria-current={current ? "true" : undefined}>
       {note && <div className="mb-0.5 text-[10px] text-slate-500" data-testid="discovery-card-note">{note}</div>}
+      <ProvenanceBadge provenance={card.provenance} />
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="font-semibold text-slate-100" data-testid="discovery-card-name">{card.name}</div>
@@ -49,11 +69,15 @@ export function ShopCard({ card, selected, onToggle, compareFull, note, testId =
       <div className="mt-0.5 text-[11px] text-slate-300" data-testid="discovery-card-rating" title="The existing verified-purchase rating (a review per settled order), per seller">
         {formatRating(card.rating)}
       </div>
-      <a href={shopPageUrl(card.shop_id)} target="_blank" rel="noopener noreferrer" data-testid="discovery-card-open"
-        className="mt-2 inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-semibold text-white hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-signal-cyan"
-        style={{ background: SHOP_CART_COLOUR }}>
-        Open the shop and its catalogue <span aria-hidden="true">↗</span>
-      </a>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <a href={shopPageUrl(card.shop_id)} target="_blank" rel="noopener noreferrer" data-testid="discovery-card-open"
+          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-semibold text-white hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-signal-cyan"
+          style={{ background: SHOP_CART_COLOUR }}>
+          Open the shop and its catalogue <span aria-hidden="true">↗</span>
+        </a>
+        {onProfile && <button type="button" className="text-[11px] text-signal-cyan hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-cyan" onClick={() => onProfile(card.shop_id)} data-testid="discovery-card-profile">Profile and catalogue</button>}
+        {onSelect && card.location.status === "mapped" && <button type="button" className="text-[11px] text-signal-cyan hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-cyan" onClick={() => onSelect(card)} data-testid="discovery-card-show" aria-pressed={!!current}>Show on map</button>}
+      </div>
     </li>
   );
 }
@@ -69,7 +93,8 @@ export function CompareTable({ answer }: { answer: CompareAnswer }) {
     ["Product categories", (s) => s.catalogue.product_categories.join(", ") || "—"],
     ["Price range", (s) => (s.catalogue.price_range_cents ? `${formatPrice(s.catalogue.price_range_cents.min, s.catalogue.currency)} – ${formatPrice(s.catalogue.price_range_cents.max, s.catalogue.currency)}` : "—")],
     ["Verified rating", (s) => formatRating(s.rating)],
-    ["Building", (s) => (s.building ? s.building.wsp_id : "not linked to a building")],
+    ["Building", (s) => (s.building ? s.building.wsp_id : whereNote(s))],
+    ["Data", (s) => provenanceLabel(s.provenance) ?? "not recorded as development data"],
   ];
   return (
     <div className="overflow-x-auto" data-testid="discovery-compare-table">
@@ -88,10 +113,46 @@ export function CompareTable({ answer }: { answer: CompareAnswer }) {
   );
 }
 
+/** Up to four PRODUCTS side by side: published fields only (name, shop, category, public price, availability). */
+export function ProductCompareTable({ products }: { products: readonly ProductCard[] }) {
+  const rows: [string, (p: ProductCard) => string][] = [
+    ["Shop", (p) => p.shop.name],
+    ["Business", (p) => p.shop.trading_name ?? "—"],
+    ["Category", (p) => p.product_category ?? "—"],
+    ["Price", (p) => formatPrice(p.effective_price_cents, p.currency)],
+    ["Listed price", (p) => (p.effective_price_cents !== p.price_cents ? formatPrice(p.price_cents, p.currency) : "—")],
+    ["Available", (p) => (p.in_stock ? "in stock" : "out of stock")],
+    ["Variants", (p) => (p.has_variants ? "yes" : "no")],
+    ["Area", (p) => p.shop.neighbourhood?.name ?? "—"],
+    ["Shop's verified rating", (p) => formatRating(p.shop.rating)],
+    ["Data", (p) => provenanceLabel(p.provenance) ?? "not recorded as development data"],
+  ];
+  return (
+    <div className="overflow-x-auto" data-testid="discovery-product-compare-table">
+      <table className="w-full border-collapse text-[11px]">
+        <caption className="sr-only">The chosen products side by side</caption>
+        <thead><tr><th className="p-1 text-left text-slate-400" />{products.map((p) => <th key={p.id} scope="col" className="p-1 text-left text-slate-100" data-item={p.id}>{p.title}</th>)}</tr></thead>
+        <tbody>
+          {rows.map(([label, value]) => (
+            <tr key={label} className="border-t border-wire-800">
+              <th scope="row" className="p-1 text-left font-normal text-slate-400">{label}</th>
+              {products.map((p) => <td key={p.id} className="p-1 text-slate-200">{value(p)}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /** The popup over a building: its shops (the contract's cards), a comparison of chosen ones. */
-export function DiscoveryPopup({ wspId, cards, onClose, onSelectBuilding, compare = fetchCompare }: {
+export function DiscoveryPopup({ wspId, cards, onClose, onSelectBuilding, compare = fetchCompare, development = false, onProfile }: {
   wspId: string; cards: readonly DiscoveryCard[]; onClose: () => void; onSelectBuilding?: (wspId: string) => void;
   compare?: typeof fetchCompare;
+  /** The building is a DEVELOPMENT identity (development tap): the popup says so. */
+  development?: boolean;
+  /** Open a shop's profile and catalogue in the workbench. */
+  onProfile?: (shopId: string) => void;
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -107,7 +168,7 @@ export function DiscoveryPopup({ wspId, cards, onClose, onSelectBuilding, compar
   const businesses = new Set(cards.map((c) => c.business_id)).size;
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/40 p-3" onClick={onClose} data-testid="discovery-popup-backdrop">
-      <div role="dialog" aria-modal="true" aria-labelledby="discovery-popup-title" data-testid="discovery-popup" data-wsp={wspId}
+      <div role="dialog" aria-modal="true" aria-labelledby="discovery-popup-title" data-testid="discovery-popup" data-wsp={wspId} data-development={development ? "yes" : "no"}
         onClick={(e) => e.stopPropagation()}
         className="flex max-h-[85%] w-full max-w-md flex-col overflow-hidden rounded-lg border border-wire-600 bg-ink-900 text-sm text-slate-200 shadow-2xl shadow-black/60">
         <div className="flex items-start justify-between gap-2 border-b border-wire-800 px-3 py-2.5">
@@ -117,8 +178,14 @@ export function DiscoveryPopup({ wspId, cards, onClose, onSelectBuilding, compar
             </div>
             <h2 id="discovery-popup-title" className="m-0 mt-1 break-all text-sm font-semibold text-slate-100" data-testid="discovery-popup-building">Building {wspId}</h2>
             <p className="m-0 mt-0.5 text-[11px] text-slate-400" data-testid="discovery-popup-summary">
-              {cards.length} shop{cards.length === 1 ? "" : "s"} of {businesses} business{businesses === 1 ? "" : "es"} · linked to this permanent building identity by the twin; identity confirmed active and admitted
+              {cards.length} shop{cards.length === 1 ? "" : "s"} of {businesses} business{businesses === 1 ? "" : "es"} · linked to this permanent building identity by the twin; identity confirmed active, current and admitted
             </p>
+            {development && (
+              <p className="m-0 mt-1 rounded border border-dashed border-fuchsia-300 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-fuchsia-200" data-testid="discovery-popup-development"
+                title="A development building identity: issued by the twin's identity authority in a development database for a candidate footprint. Not a real-data admission.">
+                {DEVELOPMENT_LABEL} — a development building identity, not a real-data admission
+              </p>
+            )}
           </div>
           <button ref={closeRef} type="button" onClick={onClose} aria-label="Close the list of shops" data-testid="discovery-popup-close"
             className="shrink-0 rounded border border-wire-600 px-2 py-0.5 text-xs text-slate-300 hover:border-signal-cyan focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-cyan">
@@ -126,7 +193,8 @@ export function DiscoveryPopup({ wspId, cards, onClose, onSelectBuilding, compar
           </button>
         </div>
         <ul className="m-0 flex min-h-0 list-none flex-col gap-2 overflow-y-auto p-3" data-testid="discovery-popup-list">
-          {cards.map((c) => <ShopCard key={c.shop_id} card={c} selected={chosen.includes(c.shop_id)} onToggle={cards.length > 1 ? toggle : undefined} compareFull={chosen.length >= COMPARE_MAX} />)}
+          {cards.map((c) => <ShopCard key={c.shop_id} card={c} selected={chosen.includes(c.shop_id)} onToggle={cards.length > 1 ? toggle : undefined} compareFull={chosen.length >= COMPARE_MAX}
+            onProfile={onProfile ? (id) => { onClose(); onProfile(id); } : undefined} />)}
         </ul>
         {cards.length > 1 && (
           <div className="border-t border-wire-800 px-3 py-2">

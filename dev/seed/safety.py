@@ -11,10 +11,15 @@ Order of the gates (each refuses with exit status 3 and writes nothing):
      port; the login is not a superuser / BYPASSRLS / CREATEROLE role; the database IS what it claims (Weespas:
      ``users`` + ``auth_sessions``; Commerce: ``businesses`` + ``shops`` + ``memberships`` + the ``pe_auth`` verifier;
      Twin: ``twin_database_identity`` purpose ``weespas-twin-spatial-core``) and is not one of the others;
-  4. for --apply only: PE_DEMO_SEED_ALLOW=1, the port is not a standing cluster's (5432 / 5433), and every database
-     carries the disposable marker ``COMMENT ON DATABASE <db> IS 'pe-demo-seed:disposable'`` — a marker only the
-     person who created the throwaway database sets. A target that cannot be proven disposable is refused (fail
-     closed).
+  4. for --apply only: PE_DEMO_SEED_ALLOW=1, and every database is POSITIVELY marked for development data by
+     whoever owns it (``COMMENT ON DATABASE <db> IS …``) — a target that cannot be proven so is refused (fail closed):
+       * a DISPOSABLE database: marker ``pe-demo-seed:disposable`` (or ``…:test-fixture``), on any port that is not a
+         standing cluster's (5432 / 5433);
+       * the STANDING DEVELOPMENT environment (the cluster on 127.0.0.1:5433 — the Owner seeds his own development
+         databases): marker ``pe-demo-seed:development`` on every target database AND the operator's explicit
+         ``PE_DEMO_SEED_STANDING_DEVELOPMENT=1``. Neither alone is enough; a disposable marker is not accepted on a
+         standing port, and the development marker is not accepted without the flag. Port 5432 (the system cluster)
+         is never a target. Production stays refused by gate 1 whatever the markers say.
 
 Tripwires (both phases): a ``sys.addaudithook`` hook refuses every Python socket connection / name lookup that is not
 loopback and counts attempts; the Weespas phase replaces every SMS / e-mail / WhatsApp / M-Pesa send function with
@@ -30,10 +35,13 @@ import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from PE.dev.seed.config import STANDING_PORTS
+from PE.dev.seed.config import STANDING_DEVELOPMENT_PORTS, STANDING_PORTS
 
 DISPOSABLE_MARKER = "pe-demo-seed:disposable"
 TEST_FIXTURE_MARKER = "pe-demo-seed:disposable:test-fixture"
+# The STANDING development environment: set by the operator on each of HIS development databases, never by the seeder.
+DEVELOPMENT_MARKER = "pe-demo-seed:development"
+STANDING_FLAG = "PE_DEMO_SEED_STANDING_DEVELOPMENT"
 LOOPBACK_NAMES = frozenset({"127.0.0.1", "::1", "localhost"})
 _ALLOWED_QUERY = frozenset({"sslmode", "connect_timeout", "application_name"})
 READ_ONLY_OPTIONS = "-c default_transaction_read_only=on -c statement_timeout=60000"
@@ -122,10 +130,43 @@ def parse_targets(env, kinds=("weespas", "commerce", "twin")) -> dict[str, Targe
     return specs
 
 
-def refuse_for_apply(spec: TargetSpec) -> None:
-    if spec.port in STANDING_PORTS:
-        raise Refused(f"{spec.label}: port {spec.port} is a standing cluster — --apply only ever targets a "
-                      "disposable cluster")
+def standing_opt_in(env=None) -> bool:
+    """The operator's explicit opt-in for the standing development environment (an Environment, or os.environ)."""
+    if env is None:
+        return (os.environ.get(STANDING_FLAG) or "").strip() == "1"
+    return bool(getattr(env, "standing_development", False))
+
+
+def refuse_for_apply(spec: TargetSpec, env=None) -> None:
+    """Before ANY connection: a standing cluster's port is a target only for the standing DEVELOPMENT cluster and
+    only with the operator's explicit opt-in (the marker is checked after the read-only probe: apply_refusals)."""
+    if spec.port not in STANDING_PORTS:
+        return
+    if spec.port in STANDING_DEVELOPMENT_PORTS and standing_opt_in(env):
+        return
+    if spec.port in STANDING_DEVELOPMENT_PORTS:
+        raise Refused(f"{spec.label}: port {spec.port} is a standing cluster — --apply targets it only as the standing "
+                      f"DEVELOPMENT environment, with the operator's explicit opt-in ({STANDING_FLAG}=1) and the "
+                      f"marker '{DEVELOPMENT_MARKER}' on every target database")
+    raise Refused(f"{spec.label}: port {spec.port} is a standing cluster — --apply never targets it")
+
+
+def marker_refusal(spec: TargetSpec, marker, env=None) -> str | None:
+    """Why the database's marker does not permit development data here (None = it does)."""
+    standing = spec.port in STANDING_PORTS
+    if marker == DEVELOPMENT_MARKER:
+        if not standing_opt_in(env):
+            return (f"database {spec.database} is marked '{DEVELOPMENT_MARKER}' (a standing development database) but "
+                    f"{STANDING_FLAG}=1 is not set — the operator opts in explicitly")
+        return None
+    if standing:
+        return (f"database {spec.database} on standing port {spec.port} is not marked '{DEVELOPMENT_MARKER}' "
+                f"(COMMENT ON DATABASE {spec.database} IS '{DEVELOPMENT_MARKER}') — a standing database is seeded "
+                "only when its owner marked it for development data")
+    if marker in (DISPOSABLE_MARKER, TEST_FIXTURE_MARKER):
+        return None
+    return (f"database {spec.database} carries no disposable marker (COMMENT ON DATABASE … IS "
+            f"'{DISPOSABLE_MARKER}') — cannot be proven disposable")
 
 
 # ----------------------------- tripwires -----------------------------
@@ -284,6 +325,15 @@ SELECT count(*) FROM identity_admission ia
 """
 
 
+# Development identities (twin/identity/development.py): simulated, admitted from an artificial run, carrying the
+# development attribute. Never counted as genuine admitted identities (the query above excludes simulated origins).
+DEVELOPMENT_IDENTITIES_SQL = """
+SELECT count(DISTINCT a.asset_uid) FROM asset a
+  JOIN attribute_assertion x ON x.asset_uid = a.asset_uid AND x.attribute = 'development_m4_candidate'
+ WHERE a.kind = 'building' AND a.origin_class = 'simulated'
+"""
+
+
 def probe(spec: TargetSpec, *, authority_kid: str = "", schema_check: bool = False) -> dict:
     """Everything the plan needs to know about one target — read-only. Raises Refused only for facts that make
     even a dry run meaningless (not reachable as described, not the database it claims to be)."""
@@ -337,6 +387,7 @@ def probe(spec: TargetSpec, *, authority_kid: str = "", schema_check: bool = Fal
             out["twin_instance_uid"] = ident[0]
             out["schema_version"] = r.try_scalar("SELECT max(version) FROM twin_schema_migrations")
             out["admitted_building_identities"] = r.try_scalar(ADMITTED_IDENTITIES_SQL)
+            out["development_building_identities"] = r.try_scalar(DEVELOPMENT_IDENTITIES_SQL)
             out["admin_units"] = r.try_scalar("SELECT count(*) FROM admin_unit")
             out["admin_boundary_versions"] = r.try_scalar("SELECT count(*) FROM admin_boundary_version")
             out["counties_admitted"] = _admitted_counties(r)
@@ -383,16 +434,18 @@ def apply_refusals(spec: TargetSpec, facts: dict, env) -> list[str]:
     out = []
     if not env.allow:
         out.append("PE_DEMO_SEED_ALLOW=1 is not set (explicit opt-in)")
-    if spec.port in STANDING_PORTS:
-        out.append(f"port {spec.port} is a standing cluster")
+    try:
+        refuse_for_apply(spec, env)
+    except Refused as exc:
+        out.append(str(exc))
     login = facts.get("login", {})
     for flag in ("superuser", "bypassrls", "createrole"):
         if login.get(flag):
             out.append(f"the login {login.get('session_user')} is {flag.upper()} — the seeder never bypasses the "
                        "application's controls; use the service's runtime role")
-    if facts.get("marker") not in (DISPOSABLE_MARKER, TEST_FIXTURE_MARKER):
-        out.append(f"database {spec.database} carries no disposable marker (COMMENT ON DATABASE … IS "
-                   f"'{DISPOSABLE_MARKER}') — cannot be proven disposable")
+    why = marker_refusal(spec, facts.get("marker"), env)
+    if why:
+        out.append(why)
     return out
 
 

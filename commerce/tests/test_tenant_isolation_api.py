@@ -324,7 +324,12 @@ def test_ac_c8_1_counter_proof_the_owner_of_b_reads_and_writes_its_own_records_o
              and "/permissions/mine" not in t
              # M10 / WP-C10: this world holds no shop receipt and no financial delegation of B to read by id (the
              # Owner's reads of real ones: tests/test_financial_permissions.py, tests/test_financial_delegation.py)
-             and not t.endswith(("/shop-receipts/{receipt_id}", "/financial-delegations/{delegation_id}"))]
+             and not t.endswith(("/shop-receipts/{receipt_id}", "/financial-delegations/{delegation_id}"))
+             # WP-C12: the shop-floor door answers only a token carrying its own scope (`shop-floor:authority`,
+             # minted by Weespas); the session token of this sweep is refused there for its scope, not for the tenant.
+             # The Owner's and Manager's reads through that door, and the scope rule itself:
+             # tests/test_shop_floor_authority.py.
+             and "/shop-floor/authority/" not in t]
     assert len(reads) >= 20
     for method, template, declared in reads:
         response, _params = _request(client, BOB, method, template, b)

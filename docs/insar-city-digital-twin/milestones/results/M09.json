@@ -1,0 +1,219 @@
+{
+  "criteria": {
+    "AC-C9-1": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+      ],
+      "limitations": "Evidence kinds S, P, D (runs 05, 06, 07). Runs 05 and 06 as a whole exited 1: 120 passed, 1 failed — the failure is the AC-C9-5 guard test, not a test of this criterion; run 07 (database, real roles): 37 passed.",
+      "record": "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points",
+      "seal": "e499a11ea94530eb880015986a0e60954b0c74731061c913f70aa13d4f016ec0",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "10b4fa9 + uncommitted (published as e2b7e038)"
+    },
+    "AC-C9-2": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+      ],
+      "limitations": "Evidence kinds S, P, D (runs 05, 06, 07; see AC-C9-1 for the exit code of runs 05 / 06).",
+      "record": "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points",
+      "seal": "587d03b75463bd28f517ef6527e4e14bd5a1fd3091b59ee2c916ac8e3f2c3088",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "10b4fa9 + uncommitted (published as e2b7e038)"
+    },
+    "AC-C9-3": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+      ],
+      "limitations": "Evidence kinds S, P, D (runs 05, 06, 07; see AC-C9-1 for the exit code of runs 05 / 06).",
+      "record": "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points",
+      "seal": "587d03b75463bd28f517ef6527e4e14bd5a1fd3091b59ee2c916ac8e3f2c3088",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "10b4fa9 + uncommitted (published as e2b7e038)"
+    },
+    "AC-C9-4": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+      ],
+      "limitations": "Evidence kinds S, P, D (runs 05, 06, 07; see AC-C9-1 for the exit code of runs 05 / 06). An M9 shop order carries financial_state \"none\": money is WP-C10.",
+      "record": "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points",
+      "seal": "b82e5705b7e192d98cecf3771b68d0380b010f5c04c36543fc35d8d26d8db0f8",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "10b4fa9 + uncommitted (published as e2b7e038)"
+    },
+    "AC-C9-5": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+      ],
+      "limitations": "§7.4 records PASS WITH LIMITATIONS although one of the criterion's five tests — test_ac_c9_5_the_test_grid_is_not_loaded_in_production — FAILED on that working tree in runs 05 and 06 (a textual guard matched the word TEST-ONLY in another workstream's docstring). The test was corrected in the second pass (record §8: r2-c9ops-01 / -02, 6 / 6 each, PASS; register §14 R2-C9 PASS); the limitation — no approved duty-profile content — is unchanged.",
+      "record": "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points",
+      "seal": "7dd2dd8288cd433338fc601f17b69f412e9ffc2def9e70a59cda54307d85576f",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS",
+      "tree": "10b4fa9 + uncommitted (published as e2b7e038)"
+    },
+    "AC-C9-6": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+      ],
+      "limitations": "PASS for the M9 responses, for every discovery / public response model and for GET /me/saves; the pre-existing public fields outside plan §14.2 are unchanged and not claimed. test_public_discovery_fields.py has been modified in the working tree since (later discovery work).",
+      "record": "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points",
+      "seal": "64b77c695d5548564b66e3ab7020986eb359f0c220df7ba6b4ab2aac11037209",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS",
+      "tree": "10b4fa9 + uncommitted (published as e2b7e038)"
+    },
+    "CW-C9-OD30": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/03-governance-database-realroles.log"
+      ],
+      "limitations": "Row CW-C9-OD30: 175 + 175 API tests; 160 direct-SQL tests as real roles; 12 upgrade tests — \"PASS (disposable PostgreSQL, SQLite); not applied to the standing database\". The API and database parts were repeated in the second pass (register §14 R2-C9: 175 + 175, 160 — PASS).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#112-m9-completion-and-m10--rows-added-2026-12-15",
+      "seal": "e634f31b21a4c0e6462c9e0980618d634a7dba965171f3deb9f33decf30a69e1",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "10b4fa9 + uncommitted (published as e2b7e038)"
+    },
+    "CW-C9-UI": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/r2-c9ops-14-e2e-shop-operations-attempt5.log"
+      ],
+      "limitations": "Browser journeys, real stack: team-governance 7, team-od30 5, basket-orders 5, shop-operations 10 = 27 / 27, but across attempts 3 and 5; attempts 2 – 4 had failures (one test bug, two stale clicks fixed; two failures not explained). Same status in register §14 R2-C9-UI. Before that pass the journeys were NOT RUN (record §7.6; register §11.2 CW-C9-UI: mocked unit tests and 67 / 67 request sites only).",
+      "record": "docs/commerce/wp-c9-acceptance-record.md#8-reconciliation-2026-12-15-second-engineering-pass-on-e2b7e038--engineering-record-not-owner-acceptance",
+      "seal": "540632aba3881082320096bee6baf99173e772a2b0c208c8bce1e61a0c714cee",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS",
+      "tree": "e2b7e038 + uncommitted"
+    },
+    "M9-LANDSLIDE-1": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-46-twin-ingest-landslide-published-tree.log"
+      ],
+      "limitations": "Row R2-M9-TESTS (ingest 104 / 104 on the published tree). On the shared checkout the same file errored 33 times in fixture set-up on another workstream's uncommitted migration 0027 (22 §11.2: not counted as passes).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification",
+      "seal": "e8541aade799b8f2a71a528b6c609a5f753e47a3193fa8d21053ed5075766dd0",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "e2b7e038 (published tree, exported with git archive)"
+    },
+    "M9-LANDSLIDE-2": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-46-twin-ingest-landslide-published-tree.log"
+      ],
+      "limitations": "Row R2-M9-TESTS (ingest 104 / 104; twin API 12 / 12 on the published tree).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification",
+      "seal": "fbbc5163dc6d49497fb9c0161472dffd7a1f2f64988349412a75c38b504a9f04",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "e2b7e038 (published tree, exported with git archive)"
+    },
+    "M9-LANDSLIDE-3": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-46-twin-ingest-landslide-published-tree.log"
+      ],
+      "limitations": "Row R2-M9-TESTS (ingest 104 / 104). 22 §10.8 (earlier that day): Registration / ingestion idempotency — disposable PostgreSQL PASS, real twin database NOT RUN; Provenance PASS WITH LIMITATIONS (lineage defect corrected, §10.4).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification",
+      "seal": "4d3fee1c0f10e3e7764b37459c68d1a7f6057f3009073cc77f1731b0c223b0aa",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "e2b7e038 (published tree, exported with git archive)"
+    },
+    "M9-LANDSLIDE-4": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-47-twin-api-landslide-published-tree.log"
+      ],
+      "limitations": "Row R2-M9-TESTS (twin API 12 / 12 on the published tree). 22 §10.8 (earlier that day, base 10b4fa9): API PASS WITH LIMITATIONS — 12 of 12 passed across two runs; not exercised against the real database.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification",
+      "seal": "b158a01498a96211159852620f368067246d7abf61c49a7a05ae8b7d7b145b7d",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "e2b7e038 (published tree, exported with git archive)"
+    },
+    "M9-LANDSLIDE-5": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-30-dev-landslide-unittest.log"
+      ],
+      "limitations": "Row R2-M9-TESTS (landslide processing 62 / 62, which contains the harness tests). The command-line validation-gate cases (50-validation-gate-synthetic.json) were carried from the morning, not repeated (22 §11.1).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification",
+      "seal": "51792967b347dac6f39b21e3072e0fcefa571da5abb2d397e90a7179c2c01902",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "e2b7e038 (dev/landslide identical to the published tree)"
+    },
+    "M9-LANDSLIDE-6": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/60-frontend-landslide-vitest.log"
+      ],
+      "limitations": "22 §10.8 \"Twin representation\": mocked frontend; code reading; status only, by design; not viewed in a browser against the real services. The same two test files passed 21 / 21 on the published tree later that day (22 §11.2, r2-61; register §14 R2-M9-TESTS).",
+      "record": "docs/insar-city-digital-twin/22-m9-landslide-susceptibility-screening.md#108-status-per-requirement--m9-core",
+      "seal": "bb30d89e35f6b77ede7d6d7efec23846ab07dccbc4f4de77cc0a79bd946c008c",
+      "source": "historical-record",
+      "status": "PASS WITH LIMITATIONS",
+      "tree": "10b4fa9 + uncommitted (published as e2b7e038)"
+    },
+    "M9-LS-AUC": {
+      "date": "2026-12-15",
+      "limitations": "Row R2-M9-VALID (independent validation): \"BLOCKED\" — no licensed inventory, no approved protocol. The other records of the same day word it \"NOT VERIFIED — DATA-BLOCKED\" (register §11.2 M9-LS-AUC; 22 §11.3; 07 §2 M9 reconciliation) and 22 §10.8 \"BLOCKED — NOT VERIFIED, DATA-BLOCKED\". No evidence file: none exists.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification",
+      "seal": "497576d16cb92d1e206c5b6a96625e508c95bc7e94069562b6eb4369281bf6f2",
+      "source": "historical-record",
+      "status": "BLOCKED",
+      "tree": "e2b7e038"
+    },
+    "M9-LS-REG": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-10-standing-db-readonly-attempt.log"
+      ],
+      "limitations": "Row R2-M9-STANDING: cluster down after a host reboot, not started; state carried from the read-only observation of 2026-12-15 00:57 EAT (v25, 0025 applied, 0 M9 products / coverage / generations, no county geography). Register §11.2 M9-LS-REG: NOT RUN — nothing registered; the Owner's step.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification",
+      "seal": "3288fd23d4dc248e5a184e78feaa805be0cb0504c8173bfe761a39dbe437b1a5",
+      "source": "historical-record",
+      "status": "NOT RUN",
+      "tree": "e2b7e038"
+    },
+    "M9-LS-RUN": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-20-verify-run-readonly.json"
+      ],
+      "limitations": "Row R2-M9-VERIFY (read-only, no reprocessing): 36/36 manifest files, 9/9 inputs, 3/3 counties, 15/15 COGs, 3 reproductions × 38/38 identical, labels REGIONAL / PROVISIONAL / UNVALIDATED, 0 probability / class / threshold keys. 22 §10.8 (earlier that day): Provenance PASS WITH LIMITATIONS (one hashed input dropped from the lineage at ingestion — corrected, 22 §10.4).",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification",
+      "seal": "8b58eacaaaedf12de27647aeefe3b7b12b846f475cacdb5541ab72dfd504b089",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "e2b7e038"
+    },
+    "M9-LS-SW": {
+      "date": "2026-12-15",
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-30-dev-landslide-unittest.log"
+      ],
+      "limitations": "Row R2-M9-TESTS: landslide processing 62; ingest 104; twin API 12; frontend 21 — 0 failed, 0 skipped, \"PASS (on the published tree; the shared-tree runs r2-43/44 errored in setup on an interim 0027, since fixed)\". Earlier the same day register §11.2 M9-LS-SW: PASS WITH LIMITATIONS — no single clean run on the final tree.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification",
+      "seal": "29d4b5ccedc9132dff639eb47ca68355379441aa0f100b34e1b750da0f31e2c3",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "e2b7e038 (dev/landslide identical to the published tree)"
+    }
+  },
+  "milestone": "M9",
+  "schema": "pe-audit-result/1"
+}

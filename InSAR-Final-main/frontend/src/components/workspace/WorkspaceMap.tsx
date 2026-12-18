@@ -101,10 +101,14 @@ function usePmtilesProtocol(): () => void {
 
 export interface ViewReport { center: [number, number]; zoom: number; pitch: number; bearing: number; bbox: Bbox; km2: number }
 /** A twin building that holds shops: where its roof is, and how many shops. */
-export interface ShopMarker { wspId: string; lon: number; lat: number; top: number; count: number }
+export interface ShopMarker { wspId: string; lon: number; lat: number; top: number; count: number;
+  /** WP-C11: a DEVELOPMENT building identity (labelled on the marker); the building of the shop selected in the list. */
+  development?: boolean; selected?: boolean }
 /** A point on the ground that is NOT a building marker: an unlinked shop's own published point ("shop"), or — in a
  *  development build only — a SIMULATED development placement ("simulated"), which is labelled as such. */
-export interface ShopPoint { id: string; kind: "shop" | "simulated"; lon: number; lat: number; label: string }
+export interface ShopPoint { id: string; kind: "shop" | "simulated"; lon: number; lat: number; label: string;
+  /** WP-C11: the shop's synthetic provenance when it is not positively genuine; the shop selected in the list. */
+  provenance?: "development" | "unknown" | null; selected?: boolean }
 export interface SceneHandle { map: maplibregl.Map; overlay: MapboxOverlay }
 
 export interface WorkspaceMapProps {
@@ -522,11 +526,12 @@ export function WorkspaceMap({
             <div key={pt.id} className="absolute left-0 top-0" style={{ display: "none" }}
               ref={(node) => { if (node) pointEls.current.set(pt.id, node); else pointEls.current.delete(pt.id); }}>
               <button type="button" data-testid={pt.kind === "simulated" ? "simulated-placement" : "shop-point"} data-shop={pt.id}
-                aria-label={pt.kind === "simulated" ? `Simulated development placement: ${pt.label}` : `Shop (its own published location, not linked to a building): ${pt.label}`}
-                title={pt.kind === "simulated" ? `SIMULATED DEVELOPMENT PLACEMENT — ${pt.label}` : `${pt.label} — the shop's own published location (not linked to a building)`}
+                data-provenance={pt.kind === "simulated" ? "development" : pt.provenance ?? "none"} data-selected={pt.selected ? "yes" : "no"} aria-current={pt.selected ? "true" : undefined}
+                aria-label={pt.kind === "simulated" ? `Simulated development placement: ${pt.label}` : `Shop (its own published location, not linked to a building)${pt.provenance === "development" ? " — development data" : pt.provenance === "unknown" ? " — provenance unavailable" : ""}: ${pt.label}`}
+                title={pt.kind === "simulated" ? `SIMULATED DEVELOPMENT PLACEMENT — ${pt.label}` : `${pt.label} — the shop's own published location (not linked to a building)${pt.provenance === "development" ? " — DEVELOPMENT DATA" : pt.provenance === "unknown" ? " — provenance unavailable" : ""}`}
                 onClick={(e) => { e.stopPropagation(); onShopPoint(pt); }} onPointerDown={(e) => e.stopPropagation()}
-                className={`pointer-events-auto flex h-6 w-6 items-center justify-center rounded-full border-2 shadow shadow-black/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-cyan [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10 ${pt.kind === "simulated" ? "border-dashed border-fuchsia-300 bg-ink-950/80 text-[9px] font-bold text-fuchsia-200" : "border-white bg-emerald-600 text-[10px] text-white"}`}>
-                {pt.kind === "simulated" ? "SIM" : "●"}
+                className={`pointer-events-auto flex h-6 w-6 items-center justify-center rounded-full border-2 shadow shadow-black/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-cyan [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10 ${pt.kind === "simulated" ? "border-dashed border-fuchsia-300 bg-ink-950/80 text-[9px] font-bold text-fuchsia-200" : pt.provenance ? "border-dashed border-fuchsia-300 bg-emerald-700 text-[8px] font-bold text-white" : "border-white bg-emerald-600 text-[10px] text-white"} ${pt.selected ? "ring-4 ring-signal-cyan" : ""}`}>
+                {pt.kind === "simulated" ? "SIM" : pt.provenance === "development" ? "DEV" : pt.provenance === "unknown" ? "?" : "●"}
               </button>
             </div>
           ))}
@@ -537,7 +542,7 @@ export function WorkspaceMap({
           {shopMarkers.map((m) => (
             <div key={m.wspId} className="absolute left-0 top-0" style={{ display: "none" }}
               ref={(node) => { if (node) markerEls.current.set(m.wspId, node); else markerEls.current.delete(m.wspId); }}>
-              <ShopCartButton wspId={m.wspId} count={m.count} onOpen={onShopMarker} />
+              <ShopCartButton wspId={m.wspId} count={m.count} onOpen={onShopMarker} development={m.development} selected={m.selected} />
             </div>
           ))}
         </div>

@@ -66,7 +66,9 @@ from .test_property_document_events_guard import (  # noqa: F401  (own_world: a 
 )
 
 # M7 security hardening: d2e3f4a5b6c7 (the verified document principal) follows c1d2e3f4a5b6 (row-level security).
-HEAD, ROW_SECURITY_REV, PREVIOUS = "d2e3f4a5b6c7", "c1d2e3f4a5b6", "b0c1d2e3f4a5"
+# M12 / WP-C12 (2026-12-17): the shop floor (e3f4a5b6c7d8) follows the verified principal and is the head.
+HEAD, ROW_SECURITY_REV, PREVIOUS = "e3f4a5b6c7d8", "c1d2e3f4a5b6", "b0c1d2e3f4a5"
+VERIFIED_PRINCIPAL_REV = "d2e3f4a5b6c7"
 MIGRATION = REPO / "weespas/migrations/versions/d2e3f4a5b6c7_property_document_verified_principal.py"
 ROW_SECURITY_MIGRATION = REPO / "weespas/migrations/versions/c1d2e3f4a5b6_property_document_row_security.py"
 DOCS, EVENTS, LOG = ROW_SECURITY_TABLES
@@ -270,7 +272,7 @@ def test_the_migration_carries_exactly_the_fresh_install_sql_and_is_the_single_h
     from alembic.config import Config
     from alembic.script import ScriptDirectory
     mod = _migration_module()
-    assert (mod.revision, mod.down_revision) == (HEAD, ROW_SECURITY_REV)
+    assert (mod.revision, mod.down_revision) == (VERIFIED_PRINCIPAL_REV, ROW_SECURITY_REV)
     assert mod.ROW_SECURITY_SQL == ROW_SECURITY_SQL
     earlier = _migration_module(ROW_SECURITY_MIGRATION)                 # the historical revision is untouched
     assert (earlier.revision, earlier.down_revision) == (ROW_SECURITY_REV, PREVIOUS)

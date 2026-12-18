@@ -2,7 +2,8 @@
 
 Status: engineering record of 2026-12-15. OD-33 (channel precedence, retry counts and windows, fallback, cost
 ceilings) is **OPEN**; what runs is the register's "proceeds meanwhile": **in-app always, every other channel off**.
-Nothing here is a channel policy.
+Nothing here is a channel policy. Updated 2026-12-17: §7 (consent and channel safety verified over running services
+with a fake external adapter) and §8 (the C10 financial-record criteria mapped to executed tests); policy unchanged.
 
 ## 1. The flow
 
@@ -48,8 +49,12 @@ The event carries who, which receipt, the shop's name, when, and a relative in-a
 | sms | off | explicit recorded receipt consent — **none exists**, so `no_consent` for everybody |
 | whatsapp | off | as SMS |
 
+Push consent is the customer's own switch (profile → preferences, `PATCH /api/v1/auth/me {"notify_push": …}`); it
+is read at each delivery, so a withdrawal takes effect on the next receipt (§7).
+
 No unconsented fallback: with channels enabled and no consent, a channel is `no_consent` and its provider is never
-called; with more than one channel enabled and no `RECEIPT_CHANNEL_MODE` chosen, none is attempted. No provider
+called; a consented channel that fails (`provider-error`, `provider-refused`, `provider-not-configured`) is not
+replaced by a channel the customer did not consent to; with more than one channel enabled and no `RECEIPT_CHANNEL_MODE` chosen, none is attempted. No provider
 (FCM/SMS/WhatsApp) exists in the repository; tests use fakes only.
 
 ## 4. The customer's receipt (API and screen)
@@ -149,3 +154,98 @@ process log. Measured results of the recorded runs: docs/commerce/wp-c10-accepta
 Not covered here: Weespas runs on the disposable superuser, not its production role split; Commerce runs with
 `COMMERCE_ENV=development` (production would also require TLS database links), schema in `verify` mode; real
 providers (FCM / SMS / WhatsApp / e-mail) do not exist and are not exercised; the dispatcher timings are test values.
+
+## 7. Consent and channel safety over running services (2026-12-17)
+
+Policy is unchanged: **in-app always; push, SMS and WhatsApp off; no provider exists; OD-33 open.** What was added is
+the proof — over the same separate processes of §6, inside the loopback-only network namespace — of how the channel
+code behaves when a channel *is* enabled, so that enabling one later (an Owner decision) cannot silently message a
+customer who did not consent.
+
+**Consent that exists today.** One recorded preference: `users.notify_push` (default false). The customer sets and
+clears it on the profile screen (weespas-frontend `components/profile/PreferencesPanel.tsx` → `PATCH /api/v1/auth/me`
+`{"notify_push": true|false}`), and `RecordedConsent` reads it at each delivery. No receipt consent is recorded for
+SMS or WhatsApp — a phone number on file, `notify_inquiries_sms` or any other preference is not consent — so those
+two answer `no_consent` for everybody. No schema change was made; recording SMS / WhatsApp receipt consent is a
+schema addition that waits for OD-33.
+
+**The fake external adapter** (`commerce/tests/receipt_cross_service_fake_channels.py`, test-only, two halves):
+
+* a separate loopback process (`--listen PORT`, binds 127.0.0.1 only, standard library) that records every hand-over
+  it is given (`POST /send/{push|sms|whatsapp}`: recipient account id, event id, rendered preview) and sends nothing;
+  its mode per channel is `accept`, `refuse` or `unavailable` (503), and the test also stops the process outright;
+* a launcher for the Weespas process (`uvicorn --app-dir … receipt_cross_service_fake_channels:app`): the real,
+  unchanged Weespas application with a provider registered for each external channel that POSTs the hand-over to
+  that process. It refuses to start unless `APP_ENV=test` and the adapter URL is `http://127.0.0.1:<port>`.
+
+No application code changed: `PROVIDERS` in `weespas/services/receipt_channels.py` is still empty, and whether a
+provider is called is still decided only by `receipt_channels.deliver` (configuration → recorded consent →
+precedence).
+
+**Scenarios** (`test_6_consent_and_channel_safety_with_a_fake_external_adapter`; Weespas relaunched with push, SMS
+and WhatsApp enabled, precedence `first_success`, a fake provider behind each; every sale is a real Commerce sale
+delivered by the dispatcher processes through the fault proxy):
+
+| scenario | Commerce's recorded attempt | fake adapter saw |
+|---|---|---|
+| customer without consent (phone number on file) | in_app `delivered`; push / sms / whatsapp `no_consent` | nothing |
+| customer who recorded the push preference | push `delivered`; sms / whatsapp `no_consent` | one push hand-over: that customer, title "Receipt from <shop>", no amount / item / payment detail |
+| delivery answer lost, then 503, then retried (`lost`, `503`) | attempts 1–2 transport failures; attempt 3 in_app `duplicate`, externals `not_attempted` | still one hand-over for that receipt |
+| consented channel unavailable (503) | push `failed` / `provider-error`; sms / whatsapp `no_consent` | one refused attempt on push; nothing on SMS / WhatsApp |
+| consented channel refuses | push `failed` / `provider-refused`; sms / whatsapp `no_consent` | as above |
+| provider process down | push `failed` / `provider-error`; event delivered (inbox), never retried | nothing |
+| consent withdrawn (`notify_push` false again) | push `no_consent` | nothing |
+| another customer consents | this customer still `no_consent` | nothing |
+| push disabled by configuration, SMS + WhatsApp enabled, customer consented to push | push `disabled`; sms / whatsapp `no_consent` | nothing |
+| configuration in force (all disabled, plain application) | push / sms / whatsapp `disabled` | nothing |
+
+`test_7_the_whole_journey_…` then checks every sale of the run: one payment + one settlement, one receipt, one
+outbox event; exactly one inbox notice per delivered event and none for the deliberately undeliverable one; the
+adapter's ledger and Commerce's attempt rows agree (push `delivered` rows = accepted hand-overs, at most one
+hand-over per receipt, push only, only to the consenting customer); no `receipt_statutory_references` row, no rail
+reference, the test SMS outbox holds the sign-up codes only; no traceback in any process log. Under
+`ci/test-receipt-cross-service.sh` the module now **asserts** the isolation (`PE_RECEIPT_XS_EXPECT_ISOLATED=1`: the
+namespace's only interface is `lo` and a connection to TEST-NET-1 fails) instead of only recording it — so no SMS,
+push, WhatsApp, payment-rail or eTIMS request can have left the machine.
+
+Component level (in-process, fake providers; not integration evidence): `weespas/tests/test_notification_channels.py`
+`test_recorded_consent_governs_each_delivery_grant_unavailable_channel_and_withdrawal` (both precedence options) and
+`test_no_other_preference_or_contact_detail_is_receipt_consent_for_sms_or_whatsapp`.
+
+Known reporting limit (observed, not a safety issue): when the answer of the delivery that handed a message over is
+lost, the retry is answered `duplicate` / `not_attempted`, so Commerce holds no push `delivered` row for that receipt
+although one hand-over happened. Commerce's record of an external channel can under-report; it never over-reports and
+the message is never handed over twice (run of 2026-12-17: 2 accepted hand-overs, 1 `delivered` row).
+
+Recorded run (`xs-netns-r2`, 7/7): 58 sales → 58 payments, 58 settlements, 58 receipts, 58 events; 57 inbox notices
+(1 deliberate terminal failure), never more than one per receipt; 118 injected failures; 4 fake hand-over attempts
+(push: 2 accepted, 1 refused, 1 unavailable), 0 SMS / WhatsApp, 0 without recorded consent; interfaces `["lo"]`.
+
+Limits: the fake stands where a provider would stand — no real FCM / SMS / WhatsApp client, device-token store or
+credential exists, so nothing is proven about a real provider's behaviour; Weespas still runs on the disposable
+superuser; the consent change is made through the HTTP API, not through the browser.
+
+## 8. C10 financial-record criteria → executed tests (2026-12-17)
+
+Node ids are relative to `commerce/` (`tests/…`) unless they start with `weespas/`. "xs" =
+`tests/test_receipt_cross_service_processes.py` (running services).
+
+| # | Criterion | Established by |
+|---|---|---|
+| 1 | identical replay with the same key → one operation + safe replay | `tests/test_c10_defects_postgres.py::test_1a_a_reused_key_replays_only_the_identical_payment`, `::test_1a_a_reused_key_replays_only_the_identical_correction`; `tests/test_financial_records.py::test_a_payment_is_idempotent_and_an_order_is_paid_once` |
+| 2 | key reuse with another amount / order / currency / method / other material payload → rejected | the same two `test_1a_a_reused_key_…` tests (409 `idempotency-key-reused` for order, amount, currency, method; refund amount / reason; correction target / direction / amount; adjustment direction) |
+| 3 | the same key text under a different operation type is a separate scope | `tests/test_c10_hardening_postgres.py::test_3_the_same_key_text_under_another_operation_type_is_a_separate_scope` (new); actor / shop scopes: `tests/test_c10_defects_postgres.py::test_1a_a_key_is_scoped_to_its_actor_and_shop` |
+| 4 | a legacy key without a verifiable fingerprint is never replayed as safe | `tests/test_c10_defects_postgres.py::test_1a_a_financial_key_written_before_fingerprints_is_never_replayed` |
+| 5 | concurrent identical and conflicting operations → one write / rejection | `tests/test_c10_defects_postgres.py::test_1a_concurrent_identical_requests_make_one_payment_and_replay`, `::test_1a_concurrent_mismatched_reuse_is_refused`; `tests/test_c10_regression_postgres.py::test_1a_a_conflicting_reuse_refused_on_the_unique_violation_rolls_the_whole_sale_back`; `tests/test_c10_hardening_postgres.py::test_6_a_concurrent_double_submission_of_an_approved_request_performs_once` (new) |
+| 6 | approval consumption + record insertion atomic under rollback and the documented retry conditions, incl. the residual | `tests/test_c10_defects_postgres.py::test_1b_a_manager_approval_required_payment_succeeds_and_uses_its_approval_once`, `::test_1b_the_database_still_refuses_an_approval_required_write_without_a_consumed_approval`; `tests/test_c10_hardening_postgres.py::test_6_a_failure_after_the_consumption_rolls_back_the_record_and_the_approval_and_the_same_retry_succeeds` (new: failure at the outbox event, the idempotency row and COMMIT; the same key + approval retried → 201; identical retry after the success → 403 `approval-invalid`, nothing written twice) |
+| 7 | fingerprint checks and database triggers enforced, incl. direct SQL | `tests/test_c10_defects_postgres.py::test_1a_the_database_binds_a_financial_key_to_its_request`; `tests/test_c10_hardening_postgres.py::test_7_8_no_runtime_role_can_rewrite_delete_or_unguard_the_fingerprints_records_or_chain_with_direct_sql` (new: every runtime role) |
+| 8 | records and hash-chain history cannot be rewritten or deleted by ordinary runtime roles | `tests/test_financial_records_append_only_postgres.py::test_ac_c10_1_update_delete_truncate_fail_for_every_role_by_grant_and_by_trigger` (7 tables), `::test_the_database_refuses_a_forged_chain_link_hash_total_or_writer`; `tests/test_financial_authority_postgres.py::test_13_hash_chain_append_only_and_reconciliation_remain_enforced`; the new `test_7_8_…` (also: no trigger disabled / dropped, no guard function replaced, no row security switched off, no replication-role switch) |
+| 9 | settlement attribution equals the linked payment's writer and authority | `tests/test_c10_defects_postgres.py::test_1c_the_database_requires_the_settlement_writer_to_be_the_payment_writer` |
+| 10 | dispatcher retries and restarts cannot produce duplicate receipts or notifications | xs `::test_2_over_one_hundred_injected_failures_across_many_sales_all_recover`, `::test_3_dispatcher_killed_and_weespas_down_then_recovery`, `::test_4_an_undeliverable_event_ends_failed_after_the_bound_and_is_never_retried`, `::test_5_totals_one_receipt_and_at_most_one_notice_per_sale_nothing_external`, `::test_7_the_whole_journey_one_receipt_per_sale_at_most_one_notice_and_one_handover_nothing_real` (new); `tests/test_receipt_outbox.py::test_ac_c10_4_exactly_one_receipt_and_one_notification_under_100_injected_failures`; `weespas/tests/test_commerce_receipt_consumer.py::test_ac_c10_4_one_hundred_duplicate_deliveries_file_exactly_one_notification` |
+| 11 | a missing financial authority refuses the write | `tests/test_financial_authority_postgres.py::test_01_without_authority_a_manager_cannot_insert_a_payment_record`; `tests/test_financial_records.py::test_production_policy_nobody_holds_a_financial_write`; xs `::test_1_default_deny_then_one_sale_end_to_end` (403 before the test-only authority exists); the closing check of `tests/test_c10_hardening_postgres.py::test_12_…` |
+| 12 | no runtime application path can create or manufacture an Owner decision | `tests/test_c10_owner_decision_surface.py::test_12_static_the_only_writer_of_owner_decisions_is_the_operators_tool_on_the_migration_credential` (new, AST), `::test_12_api_no_route_creates_an_owner_decision_whoever_calls_it_with_whatever_body` (new, every mutating route × 5 callers); `tests/test_c10_hardening_postgres.py::test_12_no_runtime_role_can_create_an_owner_decision_with_direct_sql` (new); `tests/test_financial_authority_postgres.py::test_an_owner_decision_needs_the_project_owners_database_verified_signature` |
+
+Every positive path above runs under the TEST-ONLY synthetic Owner decision of `tests/finance_support.py`, signed by a
+synthetic key registered in the disposable test database only. Nothing here is a real payment authority, a
+delegation ceiling or an Owner approval; in production no Project-Owner key is registered and every financial write is
+refused.

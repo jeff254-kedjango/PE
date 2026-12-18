@@ -39,6 +39,8 @@ from PE.twin.identity.admission import IdempotencyConflict
 
 from . import API_VERSION, audit, config, contributions, flood, infrastructure, landslide, limits, queries as Q, tiles3d
 from . import urban
+from . import discovery_eligibility as discovery_rule
+from . import condition
 from .auth import Principal, authenticate, reviewer
 from .errors import ApiError
 from .session_authority import SessionAuthority
@@ -388,7 +390,8 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
                                      request.headers.get("x-forwarded-for"), settings.trusted_proxies)
     app.state.client_of = client_of
     app.add_middleware(_BodyLimit, max_bytes=config.MAX_BODY_BYTES,      # innermost: the request id exists by then
-                       per_path={config.CONTRIBUTION_PATH: contributions.C.MAX_BYTES})
+                       per_path={config.CONTRIBUTION_PATH: contributions.C.MAX_BYTES,
+                                 condition.BIM_PATH: condition.bim_max_bytes()})      # M12: the IFC file
     if settings.allowed_hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))
     if settings.cors_origins:
@@ -724,6 +727,11 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
         adm = a.get("admission")
         a["admission_record"] = {"present": isinstance(adm, dict),
                                  "admitted_at": adm.get("admitted_at") if isinstance(adm, dict) else None}
+        # WP-C11 (2026-12-17, read-only, no migration): the server-side discovery verdict of THIS environment (TWIN_ENV)
+        # — active + permanent + currently valid + exactly one current identity + admitted + origin on the explicit
+        # allowlist (production: real data only; development: also development identities, flagged). See
+        # twin/api/discovery_eligibility.py. Computed before the reviewers-only evidence is dropped; carries none of it.
+        a["discovery_eligibility"] = discovery_rule.evaluate(a, succ, production=settings.production)
         if not p.is_reviewer:
             a.pop("admission", None)                # the admission evidence names candidates and policies: reviewers only
         a["links"] = {k: f"/v1/assets/{wsp_id}/{k}" for k in ("xrefs", "geometry-versions", "lineage", "hierarchy", "attributes")}
@@ -1045,6 +1053,11 @@ def create_app(env=None, *, read_engine=None, review_engine=None, authority=None
     # ---- M11 Core: geometric urban measurements — sunlight / shadow, separation, parcel-boundary distance, ward indicators,
     # the privacy evidence gate; every answer labelled geometric, never legal (twin/api/urban.py, twin/urban)
     urban.register(app, settings, reading=reading, check_bbox=_check_bbox, responses=_ERRORS)
+
+    # ---- M12: building condition assertions and owner BIM (twin/api/condition.py; twin 0028). Owner-controlled records
+    # are read and written only through the audited owner functions, on the review credential, under an ownership link
+    condition.register(app, settings, env=env, reading=reading, review_engine=review_engine, rid=_rid,
+                       audit_fields=_audit_fields, json_response=_Json, responses=_ERRORS)
 
     # ---- M7: CSV data contribution (twin/api/contributions.py) -----------------------------------------------------
     contributions.register(app, settings, engine=contribution_engine, reading=reading, rid=_rid, audit_fields=_audit_fields,

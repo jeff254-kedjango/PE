@@ -88,7 +88,7 @@ def test_migrations_0026_and_0027_are_ready_audited_and_create_no_infrastructure
     # no dataset, asset, cell, grant, request, Owner decision, disclosure policy, component, observation, coverage
     assert counts == [0] * 9 and infra_assets == 0 and cov == 0
     assert schema_check.TABLES_BY_VERSION[26] == TABLES and schema_check.TABLES_BY_VERSION[27] == TABLES_27
-    assert M.latest_version() == 27
+    assert M.latest_version() == 28                                           # (0028: M12 building condition follows 0027)
     assert (26, "ix_infrastructure_public_generalised_cell", "infrastructure_public_generalised", "gist") in schema_check.SPATIAL_INDEXES
     assert set(TABLES + TABLES_27) <= set(P.TWIN.append_only)
     assert {"twin_owner_decision", "infrastructure_disclosure_policy"} <= set(P.TWIN.migration_only)
@@ -113,7 +113,7 @@ def test_migrations_0026_and_0027_are_ready_audited_and_create_no_infrastructure
 def test_migration_0026_is_forward_only_and_touches_nothing_earlier():
     mig = REPO / "twin" / "migrations"
     names = sorted(p.name for p in mig.glob("00*.sql"))
-    assert names[-2:] == [MIGRATION.name, MIGRATION_27.name] and [n[:4] for n in names] == [f"{i:04d}" for i in range(1, 28)]
+    assert names[-3:-1] == [MIGRATION.name, MIGRATION_27.name] and [n[:4] for n in names] == [f"{i:04d}" for i in range(1, 29)]   # (+ 0028, M12)
     sql = re.sub(r"--[^\n]*", "", MIGRATION.read_text(encoding="utf-8"))
     # nothing of an earlier migration is dropped, altered, replaced, updated or deleted
     assert not re.search(r"\bDROP\b|\bCREATE OR REPLACE\b|\bUPDATE\s+\w+\s+SET\b|\bDELETE\s+FROM\b|\bTRUNCATE\s+TABLE\b|\bDISABLE\b", sql)
@@ -144,7 +144,7 @@ def test_upgrade_from_25_hides_unregistered_infrastructure_and_ends_as_a_fresh_i
         with su.connect() as c:
             assert schema_check.findings(c, db.model, expected_version=25) == []
             now = schema_check.findings(c, db.model)                          # what THIS release's readiness check says
-            assert any("this release expects 0..27" in f for f in now) and any("infrastructure_asset" in f for f in now)
+            assert any("this release expects 0..28" in f for f in now) and any("infrastructure_asset" in f for f in now)
         with api.connect() as c:
             assert schema_check.ready(c, db.model) != []                      # the twin API of this code refuses a version-25 database
         with worker.begin() as c:                                             # allowed at 25: an unclassified facility
@@ -158,11 +158,11 @@ def test_upgrade_from_25_hides_unregistered_infrastructure_and_ends_as_a_fresh_i
         before = q(db, "SELECT wsp_id, asset_uid::text, kind FROM asset ORDER BY 1")
         with su.connect() as c:
             tables_before = set(M.own_tables(c))
-        assert db.migrate() == [26, 27]
+        assert db.migrate() == [26, 27, 28]                                   # (and 0028, M12 building condition)
         assert db.migrate() == []                                             # a second run applies nothing
         with su.connect() as c:
             assert schema_check.findings(c, db.model) == [] and P.audit(c, db.model) == []
-            assert set(M.own_tables(c)) - tables_before == set(TABLES + TABLES_27)
+            assert set(M.own_tables(c)) - tables_before == set(TABLES + TABLES_27) | set(P.TWIN_CONDITION_TABLES)
         assert q(db, "SELECT wsp_id, asset_uid::text, kind FROM asset ORDER BY 1") == before          # every row is kept
         with worker.connect() as c:
             assert c.execute(text("SELECT count(*) FROM asset")).scalar() == 2
@@ -502,7 +502,15 @@ def test_restricted_infrastructure_is_read_only_by_a_verified_account_with_an_ow
         assert doc["count"] == PER_CELL and doc["capability"] == "institutional_read" and doc["truncated"] is False
         a = doc["assets"][0]
         assert a["sensitivity_class"] == "C4" and a["family"] == "utility" and a["synthetic"] is True
-        assert a["geometry"]["type"] in ("Point", "LineString") and a["owner_operator"].startswith("SYNTHETIC Operator")
+        assert a["geometry"]["type"] in ("Point", "LineString")
+        # The page is ordered by wsp_id (a random ULID), and the fixture declares the operator MISSING on some records:
+        # the first asset is either one with its synthetic operator or one whose operator is declared missing — never
+        # an undeclared gap — and the cell holds operators.
+        if "owner_operator" in a["missing_metadata"]:
+            assert a["owner_operator"] is None
+        else:
+            assert a["owner_operator"].startswith("SYNTHETIC Operator")
+        assert any((x["owner_operator"] or "").startswith("SYNTHETIC Operator") for x in doc["assets"])
         assert a["source"]["source_id"] == "m10.synthetic_fixture" and a["source_record_id"].startswith("SYN-KE-30-utility-")
         # every read is on record: who, what, when, why — one row for the request, one per asset returned
         audit = q(infra_db, "SELECT subject, role, action, asset_uid::text, reason, request_id, recorded_by FROM restricted_access_audit ORDER BY at")

@@ -9,7 +9,8 @@ exit) whose bootstrap superuser is used ONLY to provision:
             ROLE commerce_owner); a THROWAWAY development authority key is generated here and registered for the
             commerce-tenant / commerce-review profiles (dev/e2e/assertion_keys.py — exactly what the dev/e2e stacks
             do); the seeder connects as ``commerce_app``
-  twin      ``python -m PE.ops.db provision --service twin`` → ``python -m PE.twin.migrate apply``; read as ``twin_api``
+  twin      ``python -m PE.ops.db provision --service twin`` → ``python -m PE.twin.migrate apply``; read as ``twin_api``;
+            the development identity pathway registers as ``twin_worker`` (its policy row: ``twin_migrator``)
 
 Each database is marked disposable (``COMMENT ON DATABASE``). Templates are built once; every test gets fresh clones.
 Nothing here is ever pointed at a standing database: the cluster URL must be loopback and not port 5432 / 5433.
@@ -97,7 +98,12 @@ class Stack:
                    PE_DEMO_SEED_TWIN_PYTHON=python("twin"),
                    PE_DEMO_SEED_COMMERCE_MIGRATION_DATABASE_URL=self.cluster.url(self.dbs["commerce"],
                                                                                  "commerce_migrator"),
-                   PE_DEMO_SEED_COMMERCE_MIGRATION_SET_ROLE="commerce_owner")
+                   PE_DEMO_SEED_COMMERCE_MIGRATION_SET_ROLE="commerce_owner",
+                   # the development tap: the twin's registrar + migration credential, Commerce's references purpose
+                   PE_DEMO_SEED_TWIN_WORKER_DATABASE_URL=self.cluster.url(self.dbs["twin"], "twin_worker"),
+                   PE_DEMO_SEED_TWIN_MIGRATION_DATABASE_URL=self.cluster.url(self.dbs["twin"], "twin_migrator"),
+                   PE_DEMO_SEED_COMMERCE_REFERENCES_DATABASE_URL=self.cluster.url(self.dbs["commerce"],
+                                                                                  "commerce_references"))
         if allow:
             env["PE_DEMO_SEED_ALLOW"] = "1"
         if redis_url:

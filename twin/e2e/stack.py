@@ -181,6 +181,24 @@ E2E_SURFACE_M = 1500.0      # the level surface of the synthetic terrain AND of 
 E2E_HOLE_WEST = 36.8150     # east of this longitude the synthetic elevation grid has no value
 
 
+def m12_fixture(work: Path, db, state: dict) -> dict:
+    """M12: a SYNTHETIC IFC file (twin/tests/m12_bim_fixtures.py — labelled synthetic in its own header) georeferenced
+    onto the registered footprint of the admitted fixture building FAR, for the owner-BIM browser journey."""
+    from PE.twin.tests import m12_bim_fixtures as F
+    eng = db.engine(db.model.readonly[0])
+    try:
+        with eng.connect() as conn:
+            lon, lat = conn.exec_driver_sql(
+                """SELECT ST_X(ST_Centroid(v.geom)), ST_Y(ST_Centroid(v.geom)) FROM asset a JOIN asset_geometry_version v
+                   USING (asset_uid) WHERE a.wsp_id = %s AND v.superseded_at IS NULL""", (state["assets"]["FAR"],)).one()
+    finally:
+        eng.dispose()
+    path = work / "m12-synthetic-building.ifc"
+    path.write_bytes(F.ifc_at_lonlat(float(lon), float(lat)))
+    return {"wsp_id": state["assets"]["FAR"], "ifc_path": str(path), "lon": float(lon), "lat": float(lat),
+            "note": "SYNTHETIC IFC fixture on a development (test) identity — not a real building, not an owner's file"}
+
+
 def content_3d(work: Path, db, state: dict, run_dir: Path) -> dict:
     """M6: LoD1 tiles of the synthetic run, with the identities of THIS disposable registry (identity scope 'test'),
     and a synthetic level terrain. Built with the real builder and checked with the real validator."""
@@ -308,6 +326,9 @@ def main(argv=None) -> int:
                "TWIN_E2E_DB_ASSERTION_KEY_PATH": str(work / "authority-db-assertion.pem"),
                "TWIN_E2E_DB_ASSERTION_KID": "twin-e2e-authority"})
         base = {"TWIN_ENV": "development", "TWIN_STATEMENT_TIMEOUT_MS": "30000"}
+        bim_root = work / "bim-products"
+        bim_root.mkdir()
+        state["m12"] = m12_fixture(work, db, state)
         spawn("twin-api", [py, "-m", "PE.twin.api", "--port", api_port],
               {**base, "TWIN_DATABASE_URL": db.url(db.model.readonly[0]), "TWIN_REVIEW_DATABASE_URL": db.url(db.model.submitter_roles[0]),
                "TWIN_JWT_PUBLIC_KEY_PATH": str(pub), "TWIN_JWT_SCOPE": SCOPE, "TWIN_WEESPAS_URL": authority,
@@ -317,7 +338,9 @@ def main(argv=None) -> int:
                # run then end identities in this disposable registry (a duplicate correction retires one), after
                # which the API would refuse the tiles as stale. This development stack serves them marked stale
                # (/v1/3d says so); the refusal itself is tested in twin/tests/test_tiles3d_withdrawal.py
-               "TWIN_TILES3D_SERVE_STALE": "true"})
+               "TWIN_TILES3D_SERVE_STALE": "true",
+               # M12: where accepted owner BIM products are written (one directory per product; this run only)
+               "TWIN_BIM_ROOT": str(bim_root)})
         spawn("adjudication-worker", [py, "-m", "PE.twin.identity", "adjudications", "--watch", "--poll-s", "0.1"],
               {**base, "TWIN_DATABASE_URL": db.url(db.model.readwrite[0])})
         # The workspace asks the InSAR read app for its study areas on every page; this stack has none (see the stub).

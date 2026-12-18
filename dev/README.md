@@ -10,6 +10,10 @@ Everything below was run end to end on 2026-12-05 from a fresh checkout (WSL2, U
 PostGIS 3.2, redis-server 6.0.16, Node 22) with exactly these launchers — except what "Known limitations" lists as
 BLOCKED or NOT VERIFIED.
 
+**The databases in one command** — `dev/env/doctor.sh` (read-only: what state the three databases are in and the
+exact command for every finding) and `dev/env/upgrade.sh` (provision roles → twin → commerce → weespas → grants →
+doctor; safe to re-run). "The migration failed — what to run": [`dev/env/README.md`](env/README.md).
+
 ## 1. Ports and services
 
 | Service | Port | Needed for | Launcher |
@@ -100,10 +104,26 @@ for db in weespas commerce twin; do "$PGBIN/createdb" -h 127.0.0.1 -p 5433 -U pe
 ```
 
 `provision` creates the roles `twin_owner`, `twin_migrator`, `twin_api`, `twin_reviewer`, `twin_worker`,
-`twin_contributor`, `twin_backup` and PostGIS; `migrate apply` installs every migration in `twin/migrations/`
-(0017 at the time of writing). Weespas and Commerce need no schema step in development: with
-`PE_WEESPAS_APP_ENV=development` / the default `COMMERCE_ENV=development` each creates its own schema at start-up
-(`create_all`), connecting as the cluster's superuser `pe`. (Production never does that: `ops/README.md` §2.)
+`twin_contributor`, `twin_backup` and PostGIS; `migrate apply` installs every migration in `twin/migrations/`.
+Weespas and Commerce need no schema step in this SINGLE-ROLE form: with `PE_WEESPAS_APP_ENV=development` / the
+default `COMMERCE_ENV=development` each creates its own schema at start-up (`create_all`), connecting as the
+cluster's superuser `pe`. (Production never does that: `ops/README.md` §2.)
+
+**A development environment with the production role model** (the standing cluster on 127.0.0.1:5433 is one: every
+service connects as its runtime role — `weespas_app`, `commerce_app`, `twin_api` — which cannot change the schema)
+does need a schema step after every pull that changes a schema, for all three databases, and a service started
+without it stops with `permission denied for schema public` / `must be owner of table …` (Commerce building its
+schema as the runtime role) or `DatabaseNotReady … missing table(s)` (Weespas). That step is one command:
+
+```bash
+dev/env/doctor.sh          # read-only: what is behind, and why
+dev/env/upgrade.sh         # twin + commerce + weespas, with the migration credentials of dev/dev.env
+```
+
+The credentials it needs (`PE_*_MIGRATION_DATABASE_URL`; a superuser URL only when roles are missing), what each
+step runs, the exit codes, the development ↔ production tap and the seeding of development data:
+[`dev/env/README.md`](env/README.md). Running the three per-service commands by hand still works; they now refuse a
+wrong credential with the fix instead of a driver error.
 
 Redis, in a terminal of its own (no persistence; Ctrl-C stops it):
 
@@ -126,11 +146,11 @@ must differ):
 
 | Service | Required | Optional |
 |---|---|---|
-| Weespas backend, Weespas Celery | `PE_WEESPAS_DATABASE_URL` (→ `DATABASE_URL`), `PE_WEESPAS_SECRET_KEY` (→ `SECRET_KEY`), `PE_WEESPAS_APP_ENV=development` (→ `APP_ENV`); the key pair `dev/keys/insar_jwt_{private,public}.pem` (→ `INSAR_JWT_PRIVATE_KEY_PATH`, `INSAR_JWT_PUBLIC_KEY_PATH`) | `PE_WEESPAS_SMS_PROVIDER=test_outbox` + `PE_WEESPAS_SMS_TEST_OUTBOX_PATH` (one-time codes to a local file — without them, or `AT_API_KEY`, nobody can register); `PE_COMMERCE_INTROSPECTION_SECRET`, `PE_INSAR_INTROSPECTION_SECRET`, `PE_TWIN_INTROSPECTION_SECRET` (→ `COMMERCE_/INSAR_/TWIN_INTROSPECTION_SECRET`); `PE_USERS_LOOKUP_SECRET` (→ `COMMERCE_USERS_LOOKUP_SECRET`); `INSAR_ADMIN_TOKEN`; `INSAR_DUCKDB_PATH` (default: the active generation of this checkout); `WEESPAS_VENV` |
+| Weespas backend, Weespas Celery | `PE_WEESPAS_DATABASE_URL` (→ `DATABASE_URL`), `PE_WEESPAS_SECRET_KEY` (→ `SECRET_KEY`), `PE_WEESPAS_APP_ENV=development` (→ `APP_ENV`); the key pair `dev/keys/insar_jwt_{private,public}.pem` (→ `INSAR_JWT_PRIVATE_KEY_PATH`, `INSAR_JWT_PUBLIC_KEY_PATH`) | `PE_WEESPAS_SMS_PROVIDER=test_outbox` + `PE_WEESPAS_SMS_TEST_OUTBOX_PATH` (one-time codes to a local file — without them, or `AT_API_KEY`, nobody can register); `PE_COMMERCE_INTROSPECTION_SECRET`, `PE_INSAR_INTROSPECTION_SECRET`, `PE_TWIN_INTROSPECTION_SECRET` (→ `COMMERCE_/INSAR_/TWIN_INTROSPECTION_SECRET`); `PE_USERS_LOOKUP_SECRET` (→ `COMMERCE_USERS_LOOKUP_SECRET`); `INSAR_ADMIN_TOKEN`; `INSAR_DUCKDB_PATH` (default: the active generation of this checkout); `PE_TWIN_API_URL` (→ `TWIN_API_URL`, e.g. `http://127.0.0.1:8005`: server-side twin reads — discovery identity verification, the M12 condition proxy; unset ⇒ fail closed); `PE_WEESPAS_SHOPFLOOR_SCANNER=local-test` (→ `SHOPFLOOR_SCANNER`, development / test tap only: without a scanner every upload fails closed); `WEESPAS_VENV` |
 | Commerce backend, sweeper, demo seeders | `PE_COMMERCE_DATABASE_URL` (→ `DATABASE_URL`); `PE_COMMERCE_INTROSPECTION_SECRET` (→ `WEESPAS_INTROSPECTION_SECRET`; unset ⇒ 503 on every signed-in request); `dev/keys/insar_jwt_public.pem` (→ `COMMERCE_JWT_PUBLIC_KEY_PATH`) | `PE_USERS_LOOKUP_SECRET` (→ `WEESPAS_USERS_LOOKUP_SECRET`), `PE_WEESPAS_INTERNAL_URL` (→ `WEESPAS_AUTHORITY_URL`, default `http://127.0.0.1:8000`), `COMMERCE_VENV`. Keep `PAYMENT_RAIL` at its default `stub` |
 | InSAR read app | an active dataset generation (§2) | `PE_INSAR_INTROSPECTION_SECRET` (→ `INSAR_WEESPAS_INTROSPECTION_SECRET`) **and** `dev/keys/insar_jwt_public.pem` (→ `INSAR_JWT_PUBLIC_KEY_PATH`): together they switch authentication ON; without both the development data API is PUBLIC (the launcher warns). `INSAR_DATA_DIR`, `INSAR_VENV` |
 | InSAR control API, InSAR Celery | — | `INSAR_ADMIN_TOKEN` (unset ⇒ 503 on every refresh call), `INSAR_DATA_DIR` |
-| Twin API | `PE_TWIN_API_DATABASE_URL` (role `twin_api` → `TWIN_DATABASE_URL`), `dev/keys/insar_jwt_public.pem` (→ `TWIN_JWT_PUBLIC_KEY_PATH`), `PE_TWIN_INTROSPECTION_SECRET` (→ `TWIN_WEESPAS_INTROSPECTION_SECRET`; unset ⇒ 503 on every request) | `PE_TWIN_REVIEW_DATABASE_URL` (role `twin_reviewer`; without it no reviewer decision can be filed), `PE_TWIN_CONTRIBUTION_DATABASE_URL` (role `twin_contributor`) + `PE_TWIN_CONTRIBUTOR_SUBJECTS` (CSV contribution), `PE_TWIN_TILES3D_ROOT`, `PE_TWIN_TERRAIN_ROOT`, `TWIN_VENV` |
+| Twin API | `PE_TWIN_API_DATABASE_URL` (role `twin_api` → `TWIN_DATABASE_URL`), `dev/keys/insar_jwt_public.pem` (→ `TWIN_JWT_PUBLIC_KEY_PATH`), `PE_TWIN_INTROSPECTION_SECRET` (→ `TWIN_WEESPAS_INTROSPECTION_SECRET`; unset ⇒ 503 on every request) | `PE_TWIN_REVIEW_DATABASE_URL` (role `twin_reviewer`; without it no reviewer decision can be filed), `PE_TWIN_CONTRIBUTION_DATABASE_URL` (role `twin_contributor`) + `PE_TWIN_CONTRIBUTOR_SUBJECTS` (CSV contribution), `PE_TWIN_TILES3D_ROOT`, `PE_TWIN_TERRAIN_ROOT`, `PE_TWIN_BIM_ROOT` (→ `TWIN_BIM_ROOT`: a development-only directory outside the repository for accepted BIM products; unset ⇒ the BIM routes answer 503), `PE_TWIN_CONDITION_OWNER_LINK_S` (→ `TWIN_CONDITION_OWNER_LINK_S`, default 3600), `TWIN_VENV` |
 | Twin adjudication worker, twin contribution worker | `PE_TWIN_WORKER_DATABASE_URL` (role `twin_worker` → `TWIN_DATABASE_URL`) | — |
 | Mobility backend | `dev/keys/insar_jwt_public.pem` (→ `MOBILITY_JWT_PUBLIC_KEY_PATH`), an environment (`mobility/.venv` or `MOBILITY_VENV` — CI builds none), Redis (`/4`) | `mobility/.env` |
 | Frontends | — | `weespas-frontend/.env`: `VITE_API_BASE_URL` (default `http://127.0.0.1:8000/api/v1`), `VITE_MEDIA_ORIGINS`. `InSAR-Final-main/frontend/.env`: `VITE_WEESPAS_API`, `VITE_WEESPAS_LOGIN_URL`, `VITE_TWIN_API`; process environment: `VITE_INSAR_API_TARGET`, `VITE_TWIN_API_TARGET` (proxy targets) |

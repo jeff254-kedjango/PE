@@ -88,8 +88,10 @@ def test_migration_0025_is_forward_only_and_takes_no_shortcut():
     names = sorted(p.name for p in mig.glob("00*.sql"))
     # (extended for twin 0026 / 0027, M10 infrastructure: 0025 is the 25th migration and is followed by exactly 0026, 0027)
     assert names[24] == "0025_m9_landslide_screening.sql" and len([n for n in names if n < "0025"]) == 24
-    assert names[25:] == ["0026_m10_infrastructure.sql", "0027_m10_infrastructure_reconciliation.sql"]
-    assert [n[:4] for n in names] == [f"{i:04d}" for i in range(1, 28)]   # no gap, no duplicate number
+    # (extended for twin 0028, M12 building condition)
+    assert names[25:] == ["0026_m10_infrastructure.sql", "0027_m10_infrastructure_reconciliation.sql",
+                          "0028_m12_building_condition.sql"]
+    assert [n[:4] for n in names] == [f"{i:04d}" for i in range(1, 29)]   # no gap, no duplicate number
     sql = re.sub(r"--[^\n]*", "", (mig / "0025_m9_landslide_screening.sql").read_text())
     body = re.sub(r"\$check\$.*?\$check\$", "''", sql, flags=re.S)        # the owner-role check (no data, no DDL)
     body = re.sub(r"\$\$.*?\$\$", "''", body, flags=re.S)                 # the one function body

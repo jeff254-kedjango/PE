@@ -37,7 +37,7 @@ from PE.ops.db import privileges as P
 from . import legacy_fixture as LF
 from .test_migration_upgrade import _import_root
 
-HEAD = "d2e3f4a5b6c7"
+HEAD = "e3f4a5b6c7d8"          # the shop floor (M12 / WP-C12) follows d2e3f4a5b6c7
 BASELINE = "25fdd2cab350"
 
 

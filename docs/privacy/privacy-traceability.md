@@ -101,7 +101,7 @@ Workstream: **trading layer — Commerce**.
 | PRIV-SHOP-04 | The owner decides WeStock listing; publishing does not publish confidential finances | `seller.weesstock_listed` (default `false`); unlisted and unknown both 404. A **listed** seller's market detail returns the same credit profile the seller sees, to any signed-in user | `test_weesstock_endpoint.py`, `test_weesstock_market.py` — **executed** (suite) | confirm with the owner which figures a listing publishes (aggregates vs the full credit profile) | published fields = the agreed list | AWAITING APPROVAL | OD-25 |
 | PRIV-SHOP-05 | Financial delegates and shop managers by explicit, revocable grant | none: one seller per account | — | resource-level grants (shop manager, inventory manager, sales operator, financial delegate) | a delegate reads exactly its scope; a revoked delegate is denied | FUTURE | — |
 | PRIV-SHOP-06 | Protection at the database level | one runtime role `commerce_app` for all shops; no row-level security (asserted by `test_privilege_separation_postgres.py`); service isolation from Weespas and the twin is enforced and tested | `commerce/tests/test_privilege_separation_postgres.py` — **executed** (suite) | a decision whether per-shop database enforcement is required, or whether service-level isolation plus application checks is the accepted control | — | AWAITING APPROVAL | OD-22 |
-| PRIV-SHOP-07 | A viewer's phone reaches a shop owner only with the viewer's authorisation | Commerce withholds the phone unless the viewer follows the shop (`commerce/services/live_viewers.py`); Weespas sends the phone to Commerce unconditionally over the service bridge (`weespas/routers/commerce.py`). "Follows the shop" stands in for consent | `test_live_viewers.py`, `weespas/tests/test_users_lookup_bridge.py` — **executed** (suites) | an explicit user setting; Weespas withholds the phone at the source unless it is set | no setting ⇒ no phone leaves Weespas | PARTIAL | OD-25 |
+| PRIV-SHOP-07 | A viewer's phone reaches a shop owner only with the viewer's authorisation | Commerce withholds the phone unless the viewer follows the shop (`commerce/services/live_viewers.py`); Weespas sends the phone to Commerce unconditionally over the service bridge (`weespas/routers/commerce.py`). "Follows the shop" stands in for consent **(2026-12-17, WP-C12: Weespas now sends the phone over the bridge only when the person switched `share_phone_with_shops` on — default off; see PRIV-M12-03. The row's status and OD-25 are unchanged: the rule is an interim, not an approved decision.)** | `test_live_viewers.py`, `weespas/tests/test_users_lookup_bridge.py` — **executed** (suites) | an explicit user setting; Weespas withholds the phone at the source unless it is set | no setting ⇒ no phone leaves Weespas | PARTIAL | OD-25 |
 
 ## Staff and administrators (PRIV-STAFF)
 
@@ -162,6 +162,60 @@ Workstream: **Weespas account lifecycle; M16 (production hardening)**. Schedule:
 | PRIV-ACC-01 | Every role and permission has an accountable owner | database roles: documented per service (`ops/README.md`); application roles: granted by an administrator; the twin review grant names subjects (none named for production — OD-3) | — | an owner per role in this record once OD-22 names them | — | PARTIAL | OD-3, OD-22 |
 | PRIV-ACC-02 | Periodic review of roles, privileges, grants, consent, database access, retention, audit and exceptional access | database privilege audit exists as a command (`python -m PE.ops.db … audit`) and as tests; no scheduled review | privilege suites | a review cadence and its record | — | GAP | OD-22 |
 
+## M12 — building condition, BIM and the digital shop floor (added 2026-12-17)
+
+Workstream: **M12 Core (twin) and WP-C12 (Weespas, with Commerce as the permission authority)**. Implementation in
+progress on 2026-12-17 on the development data pathway; **no real user's data is processed**. Assessment:
+[M12 DPIA — DRAFT, not approved](dpia-m12-building-condition-and-shop-floor.md). Test results are **not** restated
+here: per-criterion status is in the [WP-C12 record](../commerce/wp-c12-acceptance-record.md), document
+[26](../insar-city-digital-twin/26-m12-building-condition-and-property-intelligence.md) and the generated
+[`milestones/STATUS.md`](../insar-city-digital-twin/milestones/STATUS.md). "Status" below is the structural state of
+the privacy requirement (what exists in the code), in this record's vocabulary.
+
+### Data inventory (what M12 stores, where, and the retention row)
+
+| Data | Store (verified in the code) | Class (06 §2) | Persists? | Retention row |
+|---|---|---|---|---|
+| Presence entry (customer in a shop page now; per-shop pseudonym by default) | Weespas Redis `sf:presence:*` | C2 | no — expiring; no history | n/a (volatile) |
+| Customer shop-floor settings (presence visibility; share-phone, default false) | Weespas `users` (`shop_presence_visibility`, `share_phone_with_shops`) | C2 | yes | R-01 (with the account) |
+| Unopened prompt body | Weespas Redis `sf:prompt:{id}` only | C2 | **10 s** | R-19 (mandatory) |
+| Prompt audit without content | Weespas `sf_prompts` | C2 | yes | R-20 |
+| Conversations and messages (text; shared location; order / receipt reference) | Weespas `sf_conversations`, `sf_messages` | C2 / C3 | yes | R-21 |
+| Chat images (re-encoded, metadata stripped) | Weespas `sf_attachments` + private directory | C2 / C3 | yes | R-22 |
+| Voice notes | Weespas `sf_attachments` + private directory | C3 | yes | R-23 |
+| Call metadata (no audio — never recorded) | Weespas `sf_calls` | C2 | yes | R-24 |
+| Call signalling (SDP / ICE) | Weespas Redis `sf:call:*` | C2 | no — deleted with the call | n/a (volatile) |
+| Blocks, reports | Weespas `sf_blocks`, `sf_reports` | C2 | yes | R-20, R-25 |
+| Member access grants | Weespas `sf_member_grants` | C2 | seconds | n/a (volatile) |
+| Ownership links | twin `property_owner_link` | C2 | yes (each link expires ≤ 24 h) | R-26 |
+| Condition submissions and owner-class assertions (incl. occupancy and owner-reported defects) | twin `condition_submission`, `attribute_assertion` | C2 / C3 | yes — append-only, bi-temporal | R-26 |
+| Evidence files of a submission | Weespas private document store (the twin holds hashes) | C3 / C5 | yes | R-13, R-26 |
+| IFC original; BIM record; derived shell and interior models | Weespas private store; twin `bim_product`; twin product directory | C3 (interior, original) | yes | R-27 |
+| Condition access audit | twin `restricted_access_audit` | C2 | yes — never editable | R-09, R-27 |
+
+### Requirements
+
+| ID | Requirement | Existing implementation | Tests | Required implementation | Acceptance criteria | Status | Approval |
+|---|---|---|---|---|---|---|---|
+| PRIV-M12-01 | Presence only in a shop / browsing context, only to that shop's authorised members, not tracking (PRIV-DEF; plan 15 §10) | Redis-only expiring entries, no history; per-shop pseudonym by default, `hidden` / `named` by the customer's choice (`weespas/shopfloor/store.py`, `service.py`, `models.py`) | WP-C12 record | Owner decision on defaults | AC-C12-2, AC-C12-4 | PARTIAL — built on the interim of OD-36 | **OD-36** |
+| PRIV-M12-02 | An unopened prompt's body is deleted at 10 s and stored nowhere else | body in Redis with a 10 s expiry only; `sf_prompts` has no content column; production refuses a persisting Redis (`weespas/shopfloor/config.py`, `store.py`) | WP-C12 record | — | AC-C12-1 | IMPLEMENTED (engineering; result in STATUS.md) | settled |
+| PRIV-M12-03 | No phone number or contact detail disclosed by browsing, presence, a conversation or a follow (PRIV-SHOP-07) | no contact column in any `sf_*` table; one explicit setting `users.share_phone_with_shops`, default false; **the Weespas user-lookup bridge (`weespas/routers/commerce.py`) withholds the phone without the setting** — following is no longer what releases it at the source | `weespas/tests/test_users_lookup_bridge.py`; WP-C12 record | the Owner's decision confirming the interim | AC-C12-2 | IMPLEMENTED as the interim of OD-25 (engineering) — the rule itself is not approved | **OD-25** |
+| PRIV-M12-04 | Cross-shop isolation of presence, customer details and conversations, at the API and the database (PRIV-ENF, PRIV-SHOP-02) | Commerce decides each action (`commerce/routers/shop_floor.py`, `weespas/shopfloor/authority.py`); row-level security on every `sf_*` table keyed on the database-verified user and a short-lived member grant (`weespas/shopfloor/security.py`) | WP-C12 record | — | AC-C12-2 | IMPLEMENTED (engineering) | — |
+| PRIV-M12-05 | Location and microphone only with consent and a visible indicator | location only as an explicit message; images re-encoded (EXIF / GPS stripped); microphone per use | WP-C12 record (frontend journeys) | consent wording review | AC-C12-4 | per the WP-C12 record | counsel (DPIA §12) |
+| PRIV-M12-06 | No call recording; call media never stored | `sf_calls` is metadata only; signalling in Redis, deleted with the call; no server in the media path | WP-C12 record | TURN provisioning decision (processor assessment) | AC-C12-6 | IMPLEMENTED (engineering); production TURN not provisioned | **OD-37** (lifecycle, metadata retention) |
+| PRIV-M12-07 | Attachments quarantined and scanned before release; no bypass | private directory, quarantine → scan → release; fail closed; `local-test` engine refused in production (`weespas/shopfloor/attachments.py`, `scanner.py`) | WP-C12 record | production ClamAV daemon | AC-C12-5 | IMPLEMENTED (engineering); production scanner not provisioned | — |
+| PRIV-M12-08 | Customer controls: mute, block, report, end; rate limits | `sf_blocks`, `sf_reports`; limits in `weespas/shopfloor/config.py` (engineering defaults) | WP-C12 record | approved limit values; moderation policy (M13) | AC-C12-3, AC-C12-7 | PARTIAL — values not approved | **OD-55**, OD-38 |
+| PRIV-M12-09 | Retention and deletion of shop-floor data (PRIV-RET) | only the mandatory prompt-body deletion; **no other job** | — | per-category jobs J-SF-1 … J-SF-7 (DPIA §9.2) after approval | — | AWAITING APPROVAL | **OD-24**, OD-35, OD-37 |
+| PRIV-M12-10 | Owner-controlled condition data: public users receive no C2 / C3; owner-only read and write; attributable, audited access; fail closed (PRIV-PROP, PRIV-ENF; M12-ACC-1) | RESTRICTIVE row-security policy on `attribute_assertion`; owner operations only through SECURITY DEFINER functions requiring a database-verified session and an ownership link in force; audit row in the same transaction (`twin/migrations/0028_m12_building_condition.sql`, `twin/api/condition.py`) | document 26 | recipient grants; professional access (M13) | M12-ACC-1, M12-COND-7 | PARTIAL — owner path built; authorised-recipient and professional access not built (M12-D5) | OD-23 (exceptional access); M13 |
+| PRIV-M12-11 | Raw BIM, interior layouts and floor plans never public; the floor-plan rule not weakened (PRIV-PROP-02) | IFC validated before processing; rejected / quarantined files never become products; exterior shell and interior written separately; public endpoints carry no restricted property information (`twin/bim/`) | document 26 | owner publication control as document 26 defines | M12-BIM-1 … 6 | per document 26 | **OD-56** (profile) |
+| PRIV-M12-12 | Erasure against append-only condition records; retention of originals and products (PRIV-OWN, PRIV-RET) | withdrawal of a BIM product is recorded; no erasure or retention job | — | J-BC-1 … J-BC-5 (DPIA §9.2) after approval | — | GAP / AWAITING APPROVAL | **OD-24**, counsel |
+| PRIV-M12-13 | A DPIA completed and recorded before release to real users (07 R-12; 06 §1) | [draft](dpia-m12-building-condition-and-shop-floor.md), sign-off table empty | — | Owner and counsel review | AC-C12-8 | AWAITING APPROVAL — **not met** | Owner + counsel |
+| PRIV-M12-14 | Per-read access logging of shop-floor conversations by members (PRIV-ACC) | member **actions** are attributed in Commerce `permission_decisions`; **no per-read log exists** (WP-C12 record §5.4) | — | general audit (M18-H; M17-C4) | — | GAP (confirmed) | — |
+| PRIV-M12-15 | Evidence files and IFC originals are safe to open (06 §4 "evidence file safety") | scanned before they are recorded or forwarded, through `weespas/shopfloor/scanner.py` in `weespas/routers/property_condition.py`; no bypass; unavailable scanner refuses the upload. The generic property-document upload route is **not** scanned; the engine on the development host is EICAR-only | document 26 | production ClamAV; scanning of the generic document route | — | PARTIAL | M13 |
+| PRIV-M12-16 | Account erasure reaches shop-floor rows and files (PRIV-RET-04) | a `BEFORE DELETE` trigger on `users` removes or anonymises the person's `sf_*` rows in the same transaction; attachment files are purged after the commit (`weespas/shopfloor/erasure.py`). **Proven through the real route on SQLite only. NOT available on PostgreSQL:** the account deletion itself is refused there for every account by the statement-level append-only guard of `payment_ledger` (foreign key `ON DELETE CASCADE`) — a pre-existing defect, pinned by `weespas/tests/postgres/test_property_document_events_guard.py::test_KNOWN_GAP_any_account_deletion_is_refused_by_the_payment_ledger_guard_not_by_this_one` | WP-C12 record §5.9 | the decision on ledger rows, then a row-level guard; per-conversation deletion | — | PARTIAL — implemented on SQLite; **blocked on PostgreSQL** (erasure fails closed) | **OD-58**; OD-24 |
+| PRIV-M12-17 | Consent and status text of the chat window is perceivable (accessibility) | axe audit of the open chat window: 20 rules pass, 0 critical, **1 serious — `color-contrast` on 2 nodes, not fixed** | WP-C12 record §7 | fix and re-audit | — | GAP | — |
+| PRIV-M12-18 | Receipt notices outside the app only with the customer's recorded consent (OD-33) | push: `users.notify_push` (default off) read at each delivery; **SMS / WhatsApp receipt consent is recorded nowhere** → both answer `no_consent` for everybody; channels off, no provider ([receipts §7](../commerce/receipts-and-notifications.md)) | fake-adapter scenarios (WP-C10 record §11) | a consent field and screen for SMS / WhatsApp (schema addition) | H-C10-13 | PARTIAL | **OD-33** |
+
 ## Summary
 
 | Status | Requirements |
@@ -171,6 +225,7 @@ Workstream: **Weespas account lifecycle; M16 (production hardening)**. Schedule:
 | GAP | PRIV-OWN-03, -04 · PRIV-PROP-04 · PRIV-STAFF-01, -03 (Weespas), -04 · PRIV-RET-02, -04 · PRIV-ACC-02 |
 | FUTURE | PRIV-OWN-06 · PRIV-PROP-03 · PRIV-RLT-02 · PRIV-SHOP-05 · PRIV-CONTRIB-01, -02 · PRIV-ENF-05 |
 | AWAITING APPROVAL | PRIV-DEF-05 · PRIV-SHOP-04, -06 · PRIV-RET-01, -03 |
+| M12 rows (added 2026-12-17; structural state, results in STATUS.md) | IMPLEMENTED (engineering): PRIV-M12-02, -03 (interim), -04, -06, -07 · PARTIAL: PRIV-M12-01, -08, -10, -16 (SQLite only; blocked on PostgreSQL — OD-58) · per its record: PRIV-M12-05, -11 · PARTIAL: PRIV-M12-15 · GAP: PRIV-M12-12, -14, -17 · PARTIAL: PRIV-M12-18 · AWAITING APPROVAL: PRIV-M12-09, -13 |
 
 Implemented in the change that introduced this record (2026-12-01): PRIV-DWL-02 at the database level (migration
 `0012`), the dwelling access matrix and its latency baseline (PRIV-DWL-01), and the validation gate on rainfall crops

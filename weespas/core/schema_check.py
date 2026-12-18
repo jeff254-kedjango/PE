@@ -172,6 +172,10 @@ def verify_database(engine, *, schema: bool = True) -> None:
         findings += runtime_self_check(conn, append_only=WEESPAS.append_only, guards=WEESPAS.guards)
         if schema:
             findings += document_row_security_findings(conn)
+            # M12 / WP-C12: the shop floor's row-level security (weespas/shopfloor/security.py) — a database whose
+            # sf_* tables are missing, unprotected or widened is refused like one whose document security is.
+            from PE.weespas.shopfloor import security as shop_floor_security
+            findings += shop_floor_security.findings(conn)
         conn.rollback()
     if findings:
         for f in findings:

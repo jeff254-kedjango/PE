@@ -1,0 +1,66 @@
+{
+  "criteria": {
+    "M4-Q-POS": {
+      "date": "2026-11-27",
+      "evidence": [
+        "~/.local/share/pe-m4-building-inventory-stage3/hardening-484744e1-77c6dec8/evidence/stage3-reconciliation.json"
+      ],
+      "limitations": "D.5: 'Stage 4 precision, recall and positional accuracy (NOT VERIFIED)' — no independent reference data exists.",
+      "record": "twin/inventory/README.md#d-the-stage-3-record-reconciled-against-the-files",
+      "seal": "17ec4847b555882e0978cefa2c1ea98232bfec9bfb755f2e463f4bed1396eb36",
+      "source": "historical-record",
+      "status": "NOT VERIFIED",
+      "tree": "e9c698b"
+    },
+    "M4-Q-PRECISION": {
+      "date": "2026-11-27",
+      "evidence": [
+        "~/.local/share/pe-m4-building-inventory-stage3/hardening-484744e1-77c6dec8/evidence/stage3-reconciliation.json"
+      ],
+      "limitations": "D.5: 'Stage 4 precision, recall and positional accuracy (NOT VERIFIED)' — no independent reference data exists.",
+      "record": "twin/inventory/README.md#d-the-stage-3-record-reconciled-against-the-files",
+      "seal": "17ec4847b555882e0978cefa2c1ea98232bfec9bfb755f2e463f4bed1396eb36",
+      "source": "historical-record",
+      "status": "NOT VERIFIED",
+      "tree": "e9c698b"
+    },
+    "M4-Q-RECALL": {
+      "date": "2026-11-27",
+      "evidence": [
+        "~/.local/share/pe-m4-building-inventory-stage3/hardening-484744e1-77c6dec8/evidence/stage3-reconciliation.json"
+      ],
+      "limitations": "D.5: 'Stage 4 precision, recall and positional accuracy (NOT VERIFIED)' — no independent reference data exists.",
+      "record": "twin/inventory/README.md#d-the-stage-3-record-reconciled-against-the-files",
+      "seal": "17ec4847b555882e0978cefa2c1ea98232bfec9bfb755f2e463f4bed1396eb36",
+      "source": "historical-record",
+      "status": "NOT VERIFIED",
+      "tree": "e9c698b"
+    },
+    "M4-RD-ACQ-1": {
+      "date": "2026-11-27",
+      "evidence": [
+        "~/.local/share/pe-m4-building-inventory-stage3/trajectory-unresolved-e72daafb/evidence/"
+      ],
+      "limitations": "'Acquisition completeness is NOT_VERIFIED'; the hardening pass of the same date (tree e9c698b, D.3) labels the Microsoft index completeness UNRESOLVED.",
+      "record": "twin/inventory/README.md#stage-3--first-real-data-execution-nairobi-nakuru-mombasa-pipeline-122--two-memory-fixes",
+      "seal": "58cc3ee89e04e5a6baa472a67d149093e9987cdf6c973c58fe80e51f87a159de",
+      "source": "historical-record",
+      "status": "NOT VERIFIED",
+      "tree": "5bff617"
+    },
+    "M4-RD-COV-1": {
+      "date": "2026-11-27",
+      "evidence": [
+        "~/.local/share/pe-m4-building-inventory-stage3/trajectory-unresolved-e72daafb/evidence/"
+      ],
+      "limitations": "'The acquired tiles' footprints cover 100 % of each processing extent (PASS).' A real-data execution record on a developer machine — not an acceptance of M4.",
+      "record": "twin/inventory/README.md#stage-3--first-real-data-execution-nairobi-nakuru-mombasa-pipeline-122--two-memory-fixes",
+      "seal": "7132f1a175d3f7b90e01aeefd28597f3973fe3b45ffb724c7b9ba669680d9b82",
+      "source": "historical-record",
+      "status": "PASS",
+      "tree": "5bff617"
+    }
+  },
+  "milestone": "M4",
+  "schema": "pe-audit-result/1"
+}

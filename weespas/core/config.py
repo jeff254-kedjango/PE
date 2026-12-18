@@ -382,6 +382,15 @@ class Settings(BaseSettings):
     # Development-only: the Twin's view of Commerce's simulated development placements (GET
     # /insar/discovery/dev/placements). Refused whatever this says unless APP_ENV is development / test.
     insar_discovery_dev_placements: bool = False
+    # WP-C11 (2026-12-17): base URL of the Twin API (internal), asked SERVER-SIDE whether a building identity may
+    # carry shops (services/twin_identity_client.py: GET {twin_api_url}/v1/assets/{wsp_id}, discovery_eligibility).
+    # Empty ⇒ no identity can be verified and every building-linked discovery answer is WITHHELD (fail closed). Shared
+    # name: any other server-side Twin read of Weespas uses this same setting (env TWIN_API_URL).
+    twin_api_url: str = ""
+    # Read timeout (seconds) of one such identity question; and the lifetime of the telemetry-scoped token Weespas
+    # mints for it (clamped to 10 … 300 s). The token never leaves Weespas.
+    twin_read_timeout_s: float = 3.0
+    twin_identity_token_ttl_s: int = 60
     # Public base URL of the commerce service — returned alongside the session token so the
     # frontend knows where to talk. Override in prod.
     commerce_public_url: str = "http://localhost:8003"

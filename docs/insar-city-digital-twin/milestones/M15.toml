@@ -1,0 +1,49 @@
+# M15 — definition. Not started: criteria are the specification's own, every check is `unspecified` until the
+# milestone starts (classes and gates are then confirmed against the specification). Status: STATUS.md.
+id = "M15"
+title = "4D Digital Twin and Integrated Risk Intelligence"
+objective = "History APIs, temporal comparison, integrated risk with coverage-aware composition."
+planning = "defined"
+depends_on = ["M6", "M7", "M8", "M9", "M10", "M13"]
+mentions = ["M15", "Milestone 15"]
+design_docs = [
+  "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md",
+]
+implementation_records = []
+
+
+[[sources]]
+doc = "docs/product/roadmap-m13-m23.md"
+anchor = "m15"
+note = "M15 in the integrated roadmap M13 – M23 (scope unchanged)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M15 row"
+
+[[work_packages]]
+id = "Core"
+title = "4D twin and integrated risk"
+
+[[criteria]]
+id = "M15-REQ-1"
+statement = "Bi-temporal correctness tests pass."
+source = "07 §2 M15 row"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (07 §2 M15 row); the check is not designed yet — wire it when the milestone starts"
+
+[[criteria]]
+id = "M15-REQ-2"
+statement = "Integrated risk is never reported as safe from missing inputs (coverage-aware composition)."
+source = "07 §2 M15 row"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (07 §2 M15 row); the check is not designed yet — wire it when the milestone starts"

@@ -28,7 +28,9 @@ REVISION, PREVIOUS = "a0b1c2d3e4f5", "f9a0b1c2d3e4"
 GUARD = "b0c1d2e3f4a5"
 ROW_SECURITY = "c1d2e3f4a5b6"
 # M7 security hardening (2026-12-06): the verified document principal follows row-level security directly.
-HEAD = "d2e3f4a5b6c7"
+VERIFIED_PRINCIPAL = "d2e3f4a5b6c7"
+# M12 / WP-C12 (2026-12-17): the shop floor (tables sf_*, their row security) follows it and is the head.
+HEAD = "e3f4a5b6c7d8"
 MIGRATION = WEESPAS / "migrations" / "versions" / f"{REVISION}_property_documents.py"
 TABLES = ("property_documents", "property_document_events")
 
@@ -128,12 +130,13 @@ def test_the_new_revision_is_the_single_head_and_follows_the_previous_one():
     # The revision that guards the history table follows this one directly; row-level security on the documents
     # (c1d2e3f4a5b6) follows that one, and the verified principal (the head, d2e3f4a5b6c7) follows it.
     assert script.get_heads() == [HEAD]
-    assert script.get_revision(HEAD).down_revision == ROW_SECURITY
+    assert script.get_revision(VERIFIED_PRINCIPAL).down_revision == ROW_SECURITY
+    assert script.get_revision(HEAD).down_revision == VERIFIED_PRINCIPAL
     assert script.get_revision(ROW_SECURITY).down_revision == GUARD
     assert script.get_revision(GUARD).down_revision == REVISION
     assert script.get_revision(REVISION).down_revision == PREVIOUS
     assert script.get_revision(PREVIOUS).down_revision == "e8f9a0b1c2d3"
-    assert len(list(script.walk_revisions())) == 20
+    assert len(list(script.walk_revisions())) == 21          # + e3f4a5b6c7d8 (the shop floor, M12 / WP-C12)
     assert len(script.get_bases()) == 1                               # one unbranched chain
 
 

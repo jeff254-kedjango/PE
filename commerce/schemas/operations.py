@@ -667,7 +667,8 @@ class ShopOrderCancellationOut(BaseModel):
 
 
 class ShopOrderOut(BaseModel):
-    """A shop order. ``financial_state`` is always "none" in M9: a shop order is not money."""
+    """A shop order. ``financial_state`` is the state word of its WP-C10 financial chain ("none": no payment
+    recorded); the order itself is still not money — payments, records and receipts are WP-C10's."""
     id: str
     shop_id: str
     business_id: str
@@ -685,7 +686,8 @@ class ShopOrderOut(BaseModel):
     allowed_transitions: list[str]
     cancellation: Optional[ShopOrderCancellationOut] = None
     history: Optional[list[ShopOrderHistoryOut]] = None
-    financial_state: Literal["none"] = "none"
+    # the state word of the order's WP-C10 financial chain — read-only here; the records live in WP-C10
+    financial_state: Literal["none", "paid", "settled", "partially_refunded", "refunded", "reversed"] = "none"
     created_at: datetime
     updated_at: datetime
     buyer_uuid: Optional[str] = None            # member view only

@@ -1,0 +1,570 @@
+# M12 — definition. Criteria are those of 07 §2 (M12 row), 15 §10 (AC-C12-1 … 8) and the Owner assignment of
+# 2026-12-17 (docs/insar-city-digital-twin/m12/assignment-2026-12-17.md, Parts B – D). Status is never written here: see STATUS.md / results/M12.json.
+id = "M12"
+title = "Building Condition and Property Intelligence"
+objective = "Condition attributes as assertions with 100 % provenance; BIM ingest (IFC) to OGC 3D Tiles; DPIA. Commerce WP-C12: the digital shop floor — shop-scoped presence, 10-second prompts, chat, voice notes, live voice calls, customer controls, attachment scanning, rate limits."
+planning = "active"
+depends_on = ["M5", "M7"]
+mentions = ["M12", "WP-C12", "Milestone 12"]
+design_docs = [
+  "docs/insar-city-digital-twin/m12/assignment-2026-12-17.md",
+  "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md",
+  "docs/privacy/dpia-m12-building-condition-and-shop-floor.md",
+]
+implementation_records = []
+generators = ["commerce-permission-docs"]
+test_globs = ["twin/tests/test_m12_*.py", "weespas/tests/test_prompt_expiry.py", "weespas/tests/test_shop_floor_*.py", "weespas/tests/test_customer_controls.py", "weespas/tests/test_attachment_scanning.py", "weespas/tests/test_rate_limits.py"]
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M12 row: outputs and verification requirements (Provenance 100 %; DPIA; AC-C12-1 … 8)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+anchor = "10-wp-c12--m12-digital-shop-floor-and-communication"
+note = "WP-C12 scope, acceptance criteria (item 10) and verification (item 11)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/m12/assignment-2026-12-17.md"
+anchor = "part-b--m12-core-building-condition-and-property-intelligence"
+note = "Owner assignment of 2026-12-17: Parts B (Core), C (WP-C12), D (decisions and gates), E (verification)"
+
+[[work_packages]]
+id = "Core"
+title = "Building condition assertions, access control, BIM / IFC ingest, InSAR evidence boundary"
+
+[[work_packages]]
+id = "WP-C12"
+title = "Digital shop floor and communication"
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+pattern = 'AC-C12-\d+'
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/m12/assignment-2026-12-17.md"
+pattern = 'M12-(?:COND|ACC|BIM|INSAR)-\d+'
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/m12/assignment-2026-12-17.md"
+pattern = 'AC-C12-\d+'
+
+[[criteria]]
+id = "M12-COND-1"
+statement = "Every accepted condition assertion has valid provenance — 100 % provenance coverage."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_condition_database.py::test_one_hundred_percent_of_condition_assertions_have_valid_provenance", "twin/tests/test_m12_condition_database.py::test_an_owner_submission_records_assertions_with_provenance_evidence_and_unknown_confidence"]
+threshold = "provenance coverage of accepted assertions = 100 % (07 §2 M12 row); all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-COND-2"
+statement = "Historical and conflicting assertions remain available; conflicts are exposed explicitly."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_condition_database.py::test_history_and_conflicting_values_are_kept_and_exposed", "twin/tests/test_m12_api.py::test_m12_cond_2_history_and_conflicts_are_exposed_never_dropped"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-COND-3"
+statement = "Current-value precedence is deterministic and tested: professionally verified > surveyed / authoritative > measured remote sensing > ML-derived > imputed; documented recency rule within a tier."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_condition_database.py::test_precedence_is_deterministic_and_the_tier_function_equals_the_view"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-COND-4"
+statement = "Missing provenance (PROVENANCE MISSING) or unknown confidence never produces a verified result; unknown confidence is never 1.0."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_condition_database.py::test_an_owner_submission_records_assertions_with_provenance_evidence_and_unknown_confidence", "twin/tests/test_m12_condition_database.py::test_one_hundred_percent_of_condition_assertions_have_valid_provenance", "twin/tests/test_m12_api.py::test_m12_cond_4_missing_provenance_and_unknown_confidence_never_yield_verified"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-COND-5"
+statement = "The assertion model carries wsp_id, attribute, value and unit, provenance reference, confidence, evidence state, valid_from / valid_to, recorded_at / superseded_at."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_condition_database.py::test_the_vocabulary_is_reference_data_with_units_and_no_engineering_conclusion", "twin/tests/test_m12_condition_database.py::test_the_database_validates_attribute_value_and_unit_for_every_writer", "twin/tests/test_m12_migration_0028.py", "twin/tests/test_m12_api.py::test_m12_cond_7_owner_submission_and_review_journey_end_to_end"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-COND-6"
+statement = "The evidence lifecycle distinguishes owner-submitted, professional, authoritative institutional, remote-sensing and model-derived / imputed evidence; professional verification depends on an M13 credential and assignment — otherwise the integration boundary only, with no professional-verification claim."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_condition_database.py::test_no_writer_can_record_a_professionally_verified_condition_without_m13", "twin/tests/test_m12_api.py::test_m12_cond_6_source_categories_are_distinguished_from_existing_origin_and_evidence_fields"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-COND-7"
+statement = "Owner submission and review journeys work end to end (backend, API, database, frontend): identity and attribute / unit validation, evidence and earlier assertions preserved, conflicts identified, current value with source / quality state, access and change events recorded."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+
+[[criteria.checks]]
+id = "backend"
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_condition_database.py::test_the_owner_path_needs_a_verified_session_and_an_ownership_link_in_force", "twin/tests/test_m12_condition_database.py::test_a_submission_is_all_or_nothing_and_bounded", "twin/tests/test_m12_api.py::test_m12_cond_7_owner_submission_and_review_journey_end_to_end", "twin/tests/test_m12_api.py::test_the_api_validates_identity_attribute_value_and_unit", "twin/tests/test_m12_api.py::test_every_route_needs_a_session_and_the_vocabulary_says_what_a_record_is_not"]
+threshold = "all pass, 0 skipped"
+
+[[criteria.checks]]
+id = "weespas-owner-browser"
+type = "browser"
+profile = "weespas-e2e"
+tier = "pr"
+targets = ["weespas-frontend/e2e/property-condition.e2e.cjs"]
+paths = ["weespas-frontend/src/pages/PropertyConditionPage.tsx", "weespas-frontend/src/components/condition/*", "weespas-frontend/src/api/propertyCondition.ts", "weespas-frontend/e2e/run-auth-e2e.sh", "weespas-frontend/e2e/helpers.cjs", "twin/e2e/m12_twin_side.py", "twin/e2e/stack.py", "weespas/routers/property_condition*.py", "weespas/services/twin_condition_client.py"]
+threshold = "the journey passes in a real browser across real Weespas and twin processes on the disposable stack (run-auth-e2e.sh turns the twin on when this spec is named), 0 skipped, 0 flaky"
+
+[[criteria.checks]]
+id = "weespas-proxy"
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_property_condition.py"]
+paths = ["weespas/routers/property_condition*.py", "weespas/services/twin_condition_client.py"]
+threshold = "all pass, 0 skipped"
+
+[[criteria.checks]]
+id = "twin-workbench-browser"
+type = "browser"
+profile = "twin-e2e"
+targets = ["twin/e2e/condition.e2e.cjs"]
+paths = ["InSAR-Final-main/frontend/src/components/condition/*", "InSAR-Final-main/frontend/src/lib/condition/*", "twin/e2e/stack.py", "twin/e2e/authority_stub.py"]
+threshold = "every journey of the spec passes in a real browser on the disposable stack, 0 skipped, 0 flaky"
+
+[[criteria]]
+id = "M12-ACC-1"
+statement = "Unauthorised users cannot read or modify private property evidence; public users receive no C2 / C3 information; owner data only to the verified owner and authorised recipients; sensitive access audited; database-level controls, fail closed; dwelling privacy and floor-plan restrictions not weakened."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_condition_database.py::test_owner_controlled_records_are_invisible_and_unwritable_to_every_other_credential", "twin/tests/test_m12_condition_database.py::test_every_owner_read_and_change_is_attributed_to_the_verified_subject", "twin/tests/test_m12_condition_database.py::test_production_refuses_a_development_identity_and_the_link_expires", "twin/tests/test_m12_migration_0028.py::test_role_privileges_after_0028", "twin/tests/test_m12_api.py::test_m12_acc_1_only_the_attested_owner_reads_or_writes_owner_records", "twin/tests/test_m12_api.py::test_the_production_tap_refuses_development_identities", "twin/tests/test_m12_bim_api.py::test_m12_bim_3_an_accepted_file_becomes_validated_3d_tiles_for_the_right_building_and_only_its_owner_sees_it"]
+threshold = "0 unauthorised reads or writes over the route inventory and by direct SQL as each runtime role; all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-BIM-1"
+statement = "IFC files are validated (type, integrity, size, schema, supported structure, units, CRS / georeferencing, geometry, identity references) before processing."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_bim_validate.py", "twin/tests/test_m12_bim_step.py", "twin/tests/test_m12_bim_api.py::test_m12_bim_2_invalid_or_unsupported_files_are_refused_with_reasons_and_never_become_products", "twin/tests/test_m12_bim_api.py::test_the_model_must_stand_on_the_registered_footprint_of_the_building_it_is_submitted_for", "twin/tests/test_m12_bim_api.py::test_bim_ingestion_is_off_until_it_is_configured_and_the_file_is_bounded_before_it_is_read"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-BIM-2"
+statement = "Invalid or unsupported files are rejected or quarantined with an actionable reason and never become published Twin products."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_bim_validate.py::test_reason_code_and_outcome_class", "twin/tests/test_m12_bim_validate.py::test_quarantine_never_reaches_the_parser_facts", "twin/tests/test_m12_bim_validate.py::test_quarantine_cases", "twin/tests/test_m12_bim_convert.py::test_convert_refuses_what_it_must_not_touch", "twin/tests/test_m12_bim_api.py::test_m12_bim_2_invalid_or_unsupported_files_are_refused_with_reasons_and_never_become_products"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-BIM-3"
+statement = "Accepted BIM output is converted to the documented OGC 3D Tiles representation and associated with the correct permanent building identity."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_bim_convert.py::test_product_directory_and_manifest", "twin/tests/test_m12_bim_convert.py::test_tileset_follows_the_tiles3d_conventions", "twin/tests/test_m12_bim_convert.py::test_product_passes_the_project_validator", "twin/tests/test_m12_bim_convert.py::test_glb_is_what_the_frontend_decoder_reads_except_for_the_format_name", "twin/tests/test_m12_bim_convert.py::test_positions_are_where_the_file_says", "twin/tests/test_m12_bim_convert.py::test_ifc2x3_millimetre_file_converts_and_verifies", "twin/tests/test_m12_condition_database.py::test_the_bim_register_keeps_the_previous_product_until_a_new_one_is_accepted_and_is_idempotent", "twin/tests/test_m12_bim_api.py::test_m12_bim_3_an_accepted_file_becomes_validated_3d_tiles_for_the_right_building_and_only_its_owner_sees_it"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-BIM-4"
+statement = "Every BIM product is traceable to its original file and processing provenance; the original is stored securely."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_bim_convert.py::test_product_directory_and_manifest", "twin/tests/test_m12_bim_convert.py::test_verify_detects_a_tampered_tile", "twin/tests/test_m12_bim_convert.py::test_verify_detects_a_tampered_tileset_a_missing_and_a_stray_file", "twin/tests/test_m12_bim_convert.py::test_verify_detects_a_missing_or_broken_manifest", "twin/tests/test_m12_bim_convert.py::test_verify_runs_the_validator_even_when_the_hashes_were_recomputed", "twin/tests/test_m12_bim_api.py::test_m12_bim_3_an_accepted_file_becomes_validated_3d_tiles_for_the_right_building_and_only_its_owner_sees_it"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-BIM-5"
+statement = "Reprocessing is idempotent and keeps the previous accepted output until the new one validates."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_condition_database.py::test_the_bim_register_keeps_the_previous_product_until_a_new_one_is_accepted_and_is_idempotent", "twin/tests/test_m12_bim_convert.py::test_conversion_is_deterministic", "twin/tests/test_m12_bim_convert.py::test_validation_is_deterministic", "twin/tests/test_m12_bim_convert.py::test_a_failing_conversion_leaves_the_previous_product_intact", "twin/tests/test_m12_bim_convert.py::test_a_fault_while_writing_leaves_the_previous_product_intact", "twin/tests/test_m12_bim_api.py::test_m12_bim_5_reprocessing_is_idempotent_and_the_previous_product_stays_until_a_new_one_validates"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-BIM-6"
+statement = "Raw owner BIM, internal layouts, floor plans and interior information are never exposed through public endpoints or public tiles."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_bim_validate.py::test_shell_and_interior_classes_of_the_fixture", "twin/tests/test_m12_bim_validate.py::test_exterior_is_never_assumed", "twin/tests/test_m12_bim_validate.py::test_a_model_without_any_exterior_element_is_refused_with_advice", "twin/tests/test_m12_bim_convert.py::test_shell_never_contains_interior_elements", "twin/tests/test_m12_bim_convert.py::test_interior_file_is_omitted_when_there_is_no_interior_element", "twin/tests/test_m12_bim_convert.py::test_no_name_label_author_or_identifier_reaches_the_product", "twin/tests/test_m12_bim_convert.py::test_markers_planted_in_other_fields_do_not_reach_the_product_either", "twin/tests/test_m12_bim_api.py::test_m12_bim_6_the_product_carries_no_private_text_and_keeps_interior_apart_from_the_shell", "twin/tests/test_m12_bim_api.py::test_m12_bim_3_an_accepted_file_becomes_validated_3d_tiles_for_the_right_building_and_only_its_owner_sees_it"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-BIM-7"
+statement = "The supported IFC profile is evidence-based; real BIM verification is claimed only after a genuine owner file is processed (synthetic fixtures labelled)."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Development pathway: the IFC fixtures are synthetic and labelled; no genuine owner BIM file has been processed, so real BIM verification is not claimed."
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_bim_validate.py::test_describe_profile_is_machine_readable_and_matches_the_code", "twin/tests/test_m12_bim_validate.py::test_every_reason_code_has_a_synthetic_invalid_file", "twin/tests/test_m12_bim_api.py::test_the_supported_profile_is_published_and_states_what_is_rejected"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M12-INSAR-1"
+statement = "Only valid, identity-linked, provenance-carrying M7 outputs are integrated as remote-sensing evidence; synthetic / provisional InSAR is never genuine condition evidence."
+source = "m12/assignment-2026-12-17.md Part B"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Verified on fixtures only: no real county-wide M7 InSAR generation exists (the active generation is synthetic), so no genuine InSAR condition evidence is integrated."
+paths = ["twin/condition/**/*.py", "twin/api/condition.py", "twin/bim/**/*.py", "twin/migrations/0028_m12_*.sql", "twin/tests/m12_*.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_m12_condition_database.py::test_simulated_insar_is_never_genuine_condition_evidence", "twin/tests/test_m12_condition_database.py::test_a_measured_insar_product_becomes_a_remote_sensing_assertion_with_its_own_provenance", "twin/tests/test_m12_api.py::test_m12_insar_1_public_answer_labels_simulated_insar_and_never_calls_it_evidence"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "AC-C12-1"
+statement = "An unopened prompt disappears from the customer's screen at 10 s (± 0.5 s) and its body is no longer stored anywhere (store inspected); an opened one persists as a conversation."
+source = "15 §10 item 10; m12/assignment-2026-12-17.md Part C"
+work_package = "WP-C12"
+class = "engineering"
+gate = "blocking"
+paths = ["weespas/shopfloor/**/*.py", "commerce/routers/shop_floor.py", "weespas/tests/shopfloor_support.py"]
+
+[[criteria.checks]]
+id = "backend"
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_prompt_expiry.py"]
+threshold = "expiry at 10 s ± 0.5 s; 0 prompt bodies left in any store after expiry; all pass, 0 skipped"
+
+[[criteria.checks]]
+id = "browser"
+type = "browser"
+profile = "weespas-e2e"
+tier = "pr"
+targets = ["weespas-frontend/e2e/shop-floor.e2e.cjs"]
+paths = ["weespas-frontend/src/components/shopfloor/*", "weespas-frontend/e2e/run-auth-e2e.sh", "weespas-frontend/e2e/helpers.cjs"]
+threshold = "every journey of the spec passes in a real browser on the disposable stack, 0 skipped, 0 flaky"
+
+[[criteria]]
+id = "AC-C12-2"
+statement = "A member of shop A cannot see shop B's presence entries, customer details or conversations; a member without the presence / conversation permission sees none of shop A's."
+source = "15 §10 item 10; m12/assignment-2026-12-17.md Part C"
+work_package = "WP-C12"
+class = "engineering"
+gate = "blocking"
+paths = ["weespas/shopfloor/**/*.py", "commerce/routers/shop_floor.py", "weespas/tests/shopfloor_support.py"]
+[criteria.check]
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_shop_floor_isolation.py"]
+threshold = "0 cross-shop reads over the route and event inventory; all pass, 0 skipped"
+
+[[criteria]]
+id = "AC-C12-3"
+statement = "Block, mute, report and end take effect within one message; a blocked shop cannot send a prompt."
+source = "15 §10 item 10; m12/assignment-2026-12-17.md Part C"
+work_package = "WP-C12"
+class = "engineering"
+gate = "blocking"
+paths = ["weespas/shopfloor/**/*.py", "commerce/routers/shop_floor.py", "weespas/tests/shopfloor_support.py"]
+[criteria.check]
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_customer_controls.py", "weespas/tests/test_shop_floor_chat.py::test_a_shop_cannot_reopen_an_ended_conversation_but_the_customer_can", "weespas/tests/test_shop_floor_chat.py::test_moderation_queue_is_for_weespas_staff_only"]
+threshold = "effect within one message; all pass, 0 skipped"
+
+[[criteria]]
+id = "AC-C12-4"
+statement = "Location and microphone use always show their indicator and require consent per use / session (OD-36, OD-37)."
+source = "15 §10 item 10; m12/assignment-2026-12-17.md Part C"
+work_package = "WP-C12"
+class = "engineering"
+gate = "blocking"
+paths = ["weespas/shopfloor/**/*.py", "commerce/routers/shop_floor.py", "weespas/tests/shopfloor_support.py"]
+
+[[criteria.checks]]
+id = "backend"
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_shop_floor_chat.py::test_location_needs_consent_for_every_message"]
+threshold = "all pass, 0 skipped"
+
+[[criteria.checks]]
+id = "component"
+type = "vitest"
+app = "weespas-frontend"
+targets = ["weespas-frontend/src/components/shopfloor/ShopFloorChatWindow.test.tsx", "weespas-frontend/src/components/shopfloor/ShopFloorThread.test.tsx"]
+threshold = "all pass, 0 skipped (component evidence only — the indicators in a real browser are the `browser` check)"
+
+[[criteria.checks]]
+id = "browser"
+type = "browser"
+profile = "weespas-e2e"
+tier = "pr"
+targets = ["weespas-frontend/e2e/shop-floor.e2e.cjs"]
+paths = ["weespas-frontend/src/components/shopfloor/*", "weespas-frontend/e2e/run-auth-e2e.sh", "weespas-frontend/e2e/helpers.cjs"]
+threshold = "every journey of the spec passes in a real browser on the disposable stack, 0 skipped, 0 flaky"
+
+[[criteria]]
+id = "AC-C12-5"
+statement = "Every attachment is scanned before release; a test-malware file (EICAR) is quarantined, never delivered."
+source = "15 §10 item 10; m12/assignment-2026-12-17.md Part C"
+work_package = "WP-C12"
+class = "engineering"
+gate = "blocking"
+paths = ["weespas/shopfloor/**/*.py", "commerce/routers/shop_floor.py", "weespas/tests/shopfloor_support.py"]
+[criteria.check]
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_attachment_scanning.py"]
+threshold = "0 deliveries of an unscanned or EICAR attachment; all pass, 0 skipped"
+
+[[criteria]]
+id = "AC-C12-6"
+statement = "A voice note sent is playable later by the recipient only; a live call connects customer and authorised member and ends cleanly on either side; no recording exists."
+source = "15 §10 item 10; m12/assignment-2026-12-17.md Part C"
+work_package = "WP-C12"
+class = "engineering"
+gate = "blocking"
+limitations = "Development pathway: fake media devices and a fake / loopback TURN boundary; no production realtime, TURN or scanner infrastructure exists (M12-EXT-REALTIME)."
+paths = ["weespas/shopfloor/**/*.py", "commerce/routers/shop_floor.py", "weespas/tests/shopfloor_support.py"]
+
+[[criteria.checks]]
+id = "backend"
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_shop_floor_calls.py", "weespas/tests/test_attachment_scanning.py::test_ac_c12_6_a_voice_note_needs_microphone_consent_and_is_playable_later_by_the_recipient_only"]
+threshold = "0 recordings; all pass, 0 skipped"
+
+[[criteria.checks]]
+id = "browser"
+type = "browser"
+profile = "weespas-e2e"
+tier = "pr"
+targets = ["weespas-frontend/e2e/shop-floor.e2e.cjs"]
+paths = ["weespas-frontend/src/components/shopfloor/*", "weespas-frontend/e2e/run-auth-e2e.sh", "weespas-frontend/e2e/helpers.cjs"]
+threshold = "every journey of the spec passes in a real browser on the disposable stack, 0 skipped, 0 flaky"
+
+[[criteria]]
+id = "AC-C12-7"
+statement = "Rate limits: the prompt and message limits hold under a scripted flood."
+source = "15 §10 item 10; m12/assignment-2026-12-17.md Part C"
+work_package = "WP-C12"
+class = "engineering"
+gate = "blocking"
+paths = ["weespas/shopfloor/**/*.py", "commerce/routers/shop_floor.py", "weespas/tests/shopfloor_support.py"]
+[criteria.check]
+type = "pytest"
+profile = "weespas"
+targets = ["weespas/tests/test_rate_limits.py"]
+threshold = "0 deliveries above the configured limit (15 §10). The limit VALUES are engineering defaults: NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "AC-C12-8"
+statement = "The M12 DPIA is completed and recorded before release to real users."
+source = "15 §10 item 10; m12/assignment-2026-12-17.md Part C"
+work_package = "WP-C12"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "The shop floor and the property-condition features are not released to real users; engineering drafts the DPIA only — review and sign-off are the Owner's and counsel's."
+default_status = "NEEDS OWNER DECISION"
+[criteria.check]
+type = "evidence"
+threshold = "the DPIA reviewed and recorded by the Project Owner and counsel (06: DPIA required before M12 release)"
+
+[[criteria]]
+id = "OD-35"
+statement = "Prompt expiry details, offline handling and conversation retention."
+source = "15 §10 item 12; m12/assignment-2026-12-17.md Part D"
+work_package = "WP-C12"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-35"
+safe_default = "Unopened prompts expire at 10 s ± 0.5 s and their bodies are deleted everywhere; no offline prompt queue; minimal audit record without content."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-36"
+statement = "Presence visibility and staff contact permissions."
+source = "15 §10 item 12; m12/assignment-2026-12-17.md Part D"
+work_package = "WP-C12"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-36"
+safe_default = "Presence only inside an active shop context, visible to that shop's authorised members only; no customer details or contact without the permission check."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-37"
+statement = "Voice-call lifecycle, consent, recording, retention and abuse handling."
+source = "15 §10 item 12; m12/assignment-2026-12-17.md Part D"
+work_package = "WP-C12"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-37"
+safe_default = "Customer-initiated / customer-accepted calls only; no call recording; minimal call metadata."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-24"
+statement = "Category-specific retention periods (chat, images, audio, call metadata)."
+source = "m12/assignment-2026-12-17.md Part D"
+work_package = "WP-C12"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-24"
+safe_default = "Nothing is deleted automatically except the mandatory deletion of unopened-prompt bodies; retention values are recommended, not approved."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-25"
+statement = "Contact disclosure: following a shop is not consent to share a phone number (PRIV-SHOP-07)."
+source = "m12/assignment-2026-12-17.md Part D"
+work_package = "WP-C12"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-25"
+safe_default = "No phone / contact disclosure from browsing or following, enforced at Weespas."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M12-EXT-REALTIME"
+statement = "Production realtime, TURN and attachment-scanner infrastructure."
+source = "m12/assignment-2026-12-17.md Part D"
+work_package = "WP-C12"
+class = "external"
+gate = "release_gate"
+safe_default = "Fake adapters only: no real TURN provider, scanner SaaS or external call; attachments have no production bypass of quarantine and scanning."
+default_status = "BLOCKED"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (no infrastructure target is specified)"
+
+[[criteria]]
+id = "M12-EXT-ADR-0004"
+statement = "ADR-0004 (assertion model) validation."
+source = "m12/assignment-2026-12-17.md Part D"
+work_package = "Core"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "The assertion model is implemented as proposed in ADR-0004; nothing is marked validated or approved."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "M12-RD-M5-IDENTITY"
+statement = "Real building identities for M12 features (M5 real-identity registration; the original M4 run is gone)."
+source = "m12/assignment-2026-12-17.md Part D"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Development tap: development identities for genuine M4 candidate footprints, labelled Development data; the production tap accepts only genuine admitted identities and refuses development ones server-side."
+[criteria.check]
+type = "evidence"
+threshold = "condition and BIM features exercised on genuine, admitted, real-data wsp_id identities"
+
+[[criteria]]
+id = "M12-RD-M7-INSAR"
+statement = "Real M7 InSAR products as remote-sensing condition evidence."
+source = "m12/assignment-2026-12-17.md Part D"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Synthetic / provisional InSAR is never integrated as genuine condition evidence (M12-INSAR-1); the integration boundary exists and stays empty of genuine evidence."
+[criteria.check]
+type = "evidence"
+threshold = "a real, identity-linked, provenance-carrying M7 generation integrated as evidence"

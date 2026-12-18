@@ -530,6 +530,16 @@ const StatsDashboard: React.FC<{ user: DashboardUser; token: string }> = ({ user
                         <td>
                           {canManage ? (
                             <div className="stats-table__actions">
+                              {listingScope === 'mine' && (
+                                <Link
+                                  to={`/properties/${encodeURIComponent(property.id)}/condition`}
+                                  state={{ title: property.title }}
+                                  className="stats-table__readonly"
+                                  data-testid={`condition-link-${property.id}`}
+                                >
+                                  Building condition &amp; BIM
+                                </Link>
+                              )}
                               <button
                                 className="stats-table__edit"
                                 title="Edit property"
@@ -616,6 +626,16 @@ const StatsDashboard: React.FC<{ user: DashboardUser; token: string }> = ({ user
                         <span className="stats-card-item__stat">
                           {formatDate(property.created_at)}
                         </span>
+                        {listingScope === 'mine' && (
+                          <Link
+                            to={`/properties/${encodeURIComponent(property.id)}/condition`}
+                            state={{ title: property.title }}
+                            className="stats-card-item__stat"
+                            data-testid={`condition-link-card-${property.id}`}
+                          >
+                            Building condition &amp; BIM
+                          </Link>
+                        )}
                       </div>
                     </div>
                   );

@@ -66,6 +66,7 @@ PROPOSAL: dict[str, dict[str, str]] = {
     "customer_assistant": {
         "customers.inquiry.read": A, "customers.inquiry.mark_read": A, "customers.presence.read": A,
         "customers.profile.read": A, "customers.conversation.reply": A, "reputation.comment.moderate": R,
+        "customers.conversation.read": A, "customers.prompt.send": A, "customers.call.answer": A,
         "reputation.review.reply": R,
     },
     "fulfilment_assistant": {

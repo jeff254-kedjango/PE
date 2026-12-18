@@ -137,12 +137,15 @@ their lines).
 | `sales.order.read` | allowed | answers "where is my order"; read-only |
 | `customers.inquiry.read` | allowed | the core task: reads the shop's customer inquiries |
 | `customers.inquiry.mark_read` | allowed | marks the inquiries it handled |
-| `customers.conversation.reply` | allowed | **planned (WP-C12)** — replies in customer conversations; takes effect only when the route exists |
+| `customers.conversation.read` | allowed | **added by WP-C12 (2026-12-17)** — reads the shop's customer conversations on the digital shop floor: without it a reply is impossible |
+| `customers.conversation.reply` | allowed | in use since WP-C12 (2026-12-17) — replies in customer conversations (each reply is attributed) |
 | `reputation.comment.moderate` | approval | hiding a customer's comment affects reputation and fairness; a Manager confirms |
 | `reputation.review.reply` | approval | **planned (WP-C13)** — a public reply speaks for the business; a Manager confirms |
 
 Manager / Owner only: `customers.presence.read` (who is viewing the shop, view history — personal data, not needed
-to answer inquiries), `customers.profile.read` (**planned, WP-C12** — deferred until the fields are defined: Q5),
+to answer inquiries), `customers.profile.read` (in use since WP-C12; held back until the Owner decides OD-36: Q5),
+`customers.prompt.send` and `customers.call.answer` (**added by WP-C12, 2026-12-17** — initiating contact with a
+browsing customer and taking voice calls; held back from every profile until the Owner decides OD-36 / OD-37),
 `sales.order.cancel`, `sales.order.negotiate`.
 Prohibited (beyond §2): catalogue, inventory, baskets, fulfilment, shop profile writes.
 
@@ -281,6 +284,9 @@ that production keeps six empty bundles. It is **not** a grid file: it has no `g
         "customers.presence.read",
         "customers.profile.read",
         "customers.conversation.reply",
+        "customers.conversation.read",
+        "customers.prompt.send",
+        "customers.call.answer",
         "reputation.comment.moderate",
         "reputation.review.reply"
       ]
@@ -321,6 +327,9 @@ that production keeps six empty bundles. It is **not** a grid file: it has no `g
         "customers.presence.read",
         "customers.profile.read",
         "customers.conversation.reply",
+        "customers.conversation.read",
+        "customers.prompt.send",
+        "customers.call.answer",
         "reputation.comment.moderate",
         "reputation.review.reply"
       ]
@@ -362,6 +371,9 @@ that production keeps six empty bundles. It is **not** a grid file: it has no `g
         "customers.presence.read",
         "customers.profile.read",
         "customers.conversation.reply",
+        "customers.conversation.read",
+        "customers.prompt.send",
+        "customers.call.answer",
         "reputation.comment.moderate",
         "reputation.review.reply"
       ]
@@ -403,6 +415,9 @@ that production keeps six empty bundles. It is **not** a grid file: it has no `g
         "customers.presence.read",
         "customers.profile.read",
         "customers.conversation.reply",
+        "customers.conversation.read",
+        "customers.prompt.send",
+        "customers.call.answer",
         "reputation.comment.moderate",
         "reputation.review.reply"
       ]
@@ -413,6 +428,7 @@ that production keeps six empty bundles. It is **not** a grid file: it has no `g
         "sales.order.read",
         "customers.inquiry.read",
         "customers.inquiry.mark_read",
+        "customers.conversation.read",
         "customers.conversation.reply"
       ],
       "approval_required": [
@@ -445,7 +461,9 @@ that production keeps six empty bundles. It is **not** a grid file: it has no `g
         "sales.basket.manage",
         "sales.fulfilment.update",
         "customers.presence.read",
-        "customers.profile.read"
+        "customers.profile.read",
+        "customers.prompt.send",
+        "customers.call.answer"
       ]
     },
     "fulfilment_assistant": {
@@ -485,6 +503,9 @@ that production keeps six empty bundles. It is **not** a grid file: it has no `g
         "customers.presence.read",
         "customers.profile.read",
         "customers.conversation.reply",
+        "customers.conversation.read",
+        "customers.prompt.send",
+        "customers.call.answer",
         "reputation.comment.moderate",
         "reputation.review.reply"
       ]

@@ -1,0 +1,130 @@
+# M13 — definition. Not started: criteria are the specification's own, every check is `unspecified` until the
+# milestone starts (classes and gates are then confirmed against the specification). Status: STATUS.md.
+id = "M13"
+title = "Field Intelligence and Professional Verification"
+objective = "Credential records, assignments, evidence workflow, object-storage evidence, general audit log in use. Commerce WP-C13: reviews verified / unverified, replies, moderation, disputes; attachment quarantine unified with the evidence workflow; Commerce end-to-end suites in CI; Commerce acceptance."
+planning = "defined"
+depends_on = ["M12"]
+mentions = ["M13", "WP-C13", "Milestone 13"]
+design_docs = [
+  "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md",
+]
+implementation_records = []
+
+
+[[sources]]
+doc = "docs/product/roadmap-m13-m23.md"
+anchor = "m13"
+note = "M13 in the integrated roadmap M13 – M23 (scope unchanged)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M13 row"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+anchor = "11-wp-c13--m13-reputation-verification-cross-platform-integration-and-commerce-acceptance"
+note = "WP-C13 scope and AC-C13-1 … 5"
+
+[[work_packages]]
+id = "Core"
+title = "Field intelligence and professional verification"
+
+[[work_packages]]
+id = "WP-C13"
+title = "Reputation, verification, cross-platform integration and Commerce acceptance"
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+pattern = 'AC-C13-\d+'
+
+[[criteria]]
+id = "M13-CORE-1"
+statement = "Field-evidence and verification quality requirements of 05 §6.9 are met."
+source = "07 §2 M13 row; 05 §6.9"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (07 §2 M13 row; 05 §6.9); the check is not designed yet — wire it when the milestone starts"
+
+[[criteria]]
+id = "M13-CORE-2"
+statement = "Access-control tests per evidence category pass."
+source = "07 §2 M13 row"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (07 §2 M13 row); the check is not designed yet — wire it when the milestone starts"
+
+[[criteria]]
+id = "OD-21"
+statement = "Owner confirmation of the proposed adaptive data-contribution extension (ADR-0014: ADC-01 … ADC-07, ADC-10)."
+source = "07 §2 M13 row; ADR-0014"
+work_package = "Core"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "The adaptive data-contribution platform is PLANNED only (acceptance register §ADC): no upload, purpose catalogue, quarantine or adaptation path is built as M13 scope until the Owner confirms."
+owner_decision = "OD-21"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "AC-C13-1"
+statement = "Verified and unverified reviews are always distinguishable in every response and screen; only a settled order produces a verified review."
+source = "15 §11 item 10"
+work_package = "WP-C13"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (15 §11 item 10); the check is not designed yet — wire it when the milestone starts"
+
+[[criteria]]
+id = "AC-C13-2"
+statement = "A reported review enters moderation; a decision and its reason are in the audit log; a dispute follows the M13 workflow to a recorded outcome."
+source = "15 §11 item 10"
+work_package = "WP-C13"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (15 §11 item 10); the check is not designed yet — wire it when the milestone starts"
+
+[[criteria]]
+id = "AC-C13-3"
+statement = "The cross-platform suite passes end to end, headless, on the CI stack (0 skips, first-time pass)."
+source = "15 §11 item 10"
+work_package = "WP-C13"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (15 §11 item 10); the check is not designed yet — wire it when the milestone starts"
+
+[[criteria]]
+id = "AC-C13-4"
+statement = "Every feature F-01 … F-55 is PASS in the acceptance register, or carries an owner-recorded waiver."
+source = "15 §11 item 10"
+work_package = "WP-C13"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (15 §11 item 10); the check is not designed yet — wire it when the milestone starts"
+
+[[criteria]]
+id = "AC-C13-5"
+statement = "Security review of Commerce closed (no open high finding); Commerce privacy requirements all PASS."
+source = "15 §11 item 10"
+work_package = "WP-C13"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (15 §11 item 10); the check is not designed yet — wire it when the milestone starts"

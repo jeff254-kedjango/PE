@@ -1327,3 +1327,554 @@ Engineering record (uncommitted on `8199009`). Evidence: `~/.local/share/pe-evid
 
 No Owner decision is created, signed or simulated. OD-29 – OD-34, OD-38, OD-39, the production renderer, commission
 `not_assessed`, eTIMS disabled and the P-07 / P-08 thresholds are unchanged.
+
+# Update — 2026-12-17: two data pathways, M13–M23 integration, open decision records
+
+**How this section is recorded.** It has three parts. **Part A** records two directions the Project Owner gave on
+2026-12-17, as **Owner directions given in the assignment of that date** — exactly as the directions of 2026-12-16
+were recorded above. No signature, signed Owner decision (`pe_auth` `owner_decision`), key or earlier approval date
+exists for them, and none is implied. **Part B** records, by reference, the product decisions WD-01 … WD-27 of the
+Owner's vision document, with the statuses exactly as the Owner wrote them. **Part C** is a set of full decision
+records for decisions that are **open**; each gives the exact unanswered question, why it matters, the options, the
+recommended option with its technical reasoning, what is implemented safely meanwhile, and what stays gated.
+
+**Nothing in Part C is decided. No recommendation here is approved. No existing entry's status is changed** — the
+entries above are kept as written, and where Part C restates an existing entry (OD-24, OD-25, OD-35, OD-36, OD-37)
+it restates the *open* part in a fuller form and adds what was built in the interim.
+
+Baseline: `f224fb2` plus the uncommitted work of 2026-12-17. Live milestone status is generated in
+[`milestones/STATUS.md`](../milestones/STATUS.md) and is not restated here.
+
+## Part A — Owner directions of 2026-12-17
+
+| Direction | The Owner's words / instruction | How it is recorded | Effect on implementation |
+| --- | --- | --- | --- |
+| **Two data pathways (the "two-tap" direction)** | The project builds the **complete software-engineering side first on synthetic development data, then goes to the ground for real data**. Two pathways — synthetic / development and real / production — "like switching a tap from hot to cold". Earlier rounds wrongly stopped seeding and building-linked features because no "real building identity" exists; the building maps **are** available (the genuine M4 candidate footprints in the M6 tiles). Do not ask the Owner for real identities; do not stop a development capability because real-world data, real identities, real customers or real approvals are absent | **DIRECTION (Owner, 2026-12-17).** The binding design that implements it — the tap is each service's existing environment setting; development identities for genuine M4 candidate footprints under a non-real evidence class; seeded shops linked through the real reference workflow; "Development data" labels; server-side production refusal — is a **lead-engineer decision implementing the direction**, stated once in [`docs/product/two-tap-data-pathways.md`](../../product/two-tap-data-pathways.md) (ADR-0017) | Development and seeding of building-linked features proceed on the development tap. The production tap is unchanged and strict. See "what this direction does and does not change" below |
+| **Integration of the product vision as M13 – M23** | *"The integration should be from M13 to M23; make sure you capture the scope, design decisions and the relevant decisions we made."* Supplied with six documents (product and architecture vision; development strategy; Mobile / Desktop / agentic / integrations; Mobility; Relay; the M13 – M22 programme proposal), recorded under [`docs/product/source/`](../../product/source/) | **INSTRUCTION (Owner, 2026-12-17) to integrate into the planning documents.** Carried out in [`docs/product/roadmap-m13-m23.md`](../../product/roadmap-m13-m23.md) (ADR-0016). The instruction is to *integrate and capture*; it is **not** recorded as an approval of M18 – M23 as governing scope or of any acceptance criterion — that is OD-46 below | M13 – M17 unchanged. M18 – M23 defined, not started. 07, 15, 24 and the documentation index point to the roadmap |
+
+**What the two-pathway direction does and does not change in earlier entries (no status is altered).**
+
+- *"Shop → building identity" (direction of 2026-12-16, above)* stands on the **production** tap exactly as written:
+  a shop is shown as belonging to a building only through an explicit link to a genuine, active, admitted canonical
+  `wsp_id` — never a synthetic one. On the **development** tap a development identity (a `wsp_id` minted by the
+  Twin's own authority for a genuine M4 candidate footprint, origin class `simulated`) is eligible and is labelled
+  "Development data". A `candidate_id` is still never presented as a `wsp_id` on either tap.
+- *"Loss of the full M4 run data" (round 3, 2026-12-16, above)* remains **NEEDS OWNER DECISION / ACTION** for
+  **real-data** registration: no admitted real identity exists, and genuine linked-shop journeys remain
+  DATA-BLOCKED. It **no longer blocks development**: building-linked features run on development identities.
+- *"Seeding the standing development environment" (round 3, above)* remains with the Owner (agents do not write,
+  migrate or seed the standing databases). Facts established on 2026-12-17 for that step, by read-only inspection:
+  on the standing cluster (`127.0.0.1:5433`) there is **no database named `weespas`** — the only database owned by
+  `weespas_owner` is `commercial`, in the legacy pre-Alembic shape (it needs `db_migrate adopt-legacy` before any
+  Alembic upgrade); the standing `twin` database is at migration `0027` (`0028`, the M12 migration, is pending);
+  the standing `commerce` database is of the `00be017` era (it lacks `idempotency_keys.request_fingerprint` and the
+  development tables). Nothing was changed there.
+- Never, on either tap: fabricated footprints, roads, boundaries or addresses; development data in a production
+  database; a created Project-Owner decision, key or approval; synthetic sales shown as real payments (they stay in
+  `dev_simulated_sales`); synthetic activity counted in genuine ratings.
+
+## Part B — The Owner's product decisions WD-01 … WD-27 (by reference)
+
+Source: [`docs/product/source/01-product-architecture-vision.md`](../../product/source/01-product-architecture-vision.md)
+Part J §38 ("Owner-agreed product decisions"; the document's repository evidence baseline is `8199009`). The
+statuses below are **the Owner's, copied exactly**. This register does not restate the decisions' reasoning; it
+records where each is planned. Recording them here does not approve implementation — the vision document itself
+says so — and their detailed specifications are open (vision §40; OD-46 … OD-54 below).
+
+| ID | Decision | Status (as the Owner wrote it) | Planned in |
+|---|---|---|---|
+| WD-01 | WeesStock combines business intelligence/discovery with a separate funding capability | AGREED | M19, M20 |
+| WD-02 | WeesStock supports business-level and shop/branch-level performance and funding opportunities | AGREED | M19, M20 |
+| WD-03 | Initial discovery categories: Hot, Potential, Quick Growth | AGREED AS PRODUCT DIRECTION | M19 |
+| WD-04 | Exact category definitions, calculations and thresholds | OPEN | M19 |
+| WD-05 | A business Owner initiates a funding request | AGREED | M20 |
+| WD-06 | WeesStock analyses the business and proposed project | AGREED | M20 |
+| WD-07 | Platform administration verifies and approves an opportunity before it is visible to funders | AGREED | M20 |
+| WD-08 | Participation in WeesStock discovery is separate from applying to raise funds | AGREED | M19, M20 |
+| WD-09 | Platform administration can enable/disable individual features and services | AGREED | M18 |
+| WD-10 | The complete funding infrastructure is built and tested through simulations before production activation | AGREED | M20 |
+| WD-11 | Legal/operational approvals govern live activation; they do not postpone engineering the capability | AGREED | M18 – M23 |
+| WD-12 | Add Stock presents a structured stock-receiving form | AGREED | M19 |
+| WD-13 | The form records quantity, supplier and supplier contact, with an optional note | AGREED | M19 |
+| WD-14 | Supplier suggestions are filtered by the selected product/variant | AGREED | M19 |
+| WD-15 | A supplier may be associated with multiple products without duplicate supplier records | AGREED | M19 |
+| WD-16 | The trader can add a supplier inline during stock receipt | AGREED | M19 |
+| WD-17 | Existing supplier matches appear as predictive suggestions with an Add Existing action | AGREED | M19 |
+| WD-18 | Supplier-product association is separate from supplier pricing | AGREED | M19 |
+| WD-19 | Supplier intelligence: which suppliers supply which products | AGREED AS PRODUCT DIRECTION | M19 |
+| WD-20 | Traders can invite suppliers who are not yet Weespas members | AGREED | M19 |
+| WD-21 | A shareable supplier invitation comparable to WhatsApp's invitation link | AGREED | M19 |
+| WD-22 | Supplier records and procurement information stay private to the recording business | AGREED DESIGN PRINCIPLE | M19 |
+| WD-23 | The supplier's Weespas identity and public profile are distinct from another business's private record | AGREED DESIGN DIRECTION | M19 |
+| WD-24 | Strong encryption, data integrity, restricted access, monitoring and recovery | AGREED SECURITY DIRECTION | M18 |
+| WD-25 | Reauthentication before protected information / sensitive operations, across user levels | AGREED SECURITY DIRECTION | M18 |
+| WD-26 | Sensitive data and actions classified by role, business scope and operation | AGREED DESIGN REQUIREMENT | M18 |
+| WD-27 | Reauthentication never grants new permissions | AGREED DESIGN PRINCIPLE | M18 |
+
+Also recorded by the Owner's documents as agreed, without a WD number, and carried into the roadmap as cited there:
+the funding starting model and "suspension preserves obligations" (vision §4, §6); assume breach (vision §17); the
+Mobility session definition and the Blocked Deliveries behaviour (Mobility §8, §10, both marked AGREED); the Relay
+architectural decision — a delivery type within Mobility (Relay §2, marked AGREED). The vision's §39 items
+("proposed technical choices") are **recommendations, not Owner-approved specification**, and are recorded as
+PROPOSED in the roadmap.
+
+## Part C — Open decision records
+
+Format of every record: **ID · Question · Why it matters · Options · Recommendation (with technical reasoning) ·
+Implemented safely meanwhile · Stays gated.** Status of every record: **NEEDS OWNER DECISION**.
+
+### C.1 Existing open decisions that M12 touches
+
+#### OD-24 — Category-specific retention periods (restated for M12; status unchanged: OPEN, recommended schedule not approved)
+
+- **Question.** For each data category — and now for the M12 categories: shop-floor conversations and messages,
+  chat images, voice notes, call metadata, prompt audit records, block / report records, shop-floor access logs,
+  building-condition assertions and their evidence, owner BIM / IFC files and their derived products, and
+  condition-access audit — **how long is it kept, what happens on an inactivity review and on a deletion request,
+  and which legal references govern?**
+- **Why it matters.** Kept too long: growing exposure of conversations, voice and interior information with no
+  purpose. Deleted too early or by a careless job: loss of abuse-investigation evidence, of an owner's property
+  record, or of an audit trail a law requires. The DPIA (AC-C12-8) cannot be completed without it.
+- **Options.** (a) Approve the recommended schedule ([retention-schedule.md](../../privacy/retention-schedule.md),
+  including its new M12 rows R-19 … R-27) after counsel confirms the statutory periods; (b) approve with other
+  periods per category; (c) keep everything until a legal review — no deletion risk, growing exposure.
+- **Recommendation.** (a). Reasoning: the schedule is per-category, never a table-wide sweep; financial, audit and
+  dispute records are excluded from inactivity removal; each job is written only after its category's inventory is
+  confirmed and is tested to remove only that category.
+- **Implemented safely meanwhile.** **Exactly one automatic deletion is added by M12: the body of an unopened
+  prompt, 10 seconds after it was sent** — mandatory by AC-C12-1, held only in a volatile store so that it never
+  reaches a disk. The per-category M12 jobs that an approved schedule would need are *listed* in the DPIA §9 and
+  the retention schedule; **none is written to run, none is activated**. The floor-plan rule of R-13 (established
+  2026-12-02) is unchanged.
+- **Stays gated.** Every other deletion, anonymisation or expiry of M12 data; release of the shop floor to real
+  users (with the DPIA).
+
+#### OD-25 — Contact sharing defaults; PRIV-SHOP-07 (restated for M12; the M11-scope decision of 2026-12-16 is unchanged; the contact-disclosure questions remain OPEN)
+
+- **Question.** **When, if ever, does a shop see a customer's phone number or other contact detail — and by whose
+  act?** Specifically: (1) is "the customer follows the shop" consent to share the phone number (today's rule in
+  `commerce/services/live_viewers.py`, with Weespas sending the phone to Commerce unconditionally)? (2) should
+  there be an explicit, revocable per-customer setting, default private? (3) may a shop member obtain contact
+  details through presence or a conversation?
+- **Why it matters.** PRIV-SHOP-07: a phone number is the customer's personal data; a follow is an expression of
+  interest in a shop's products, not an agreement to be telephoned. The shop floor adds new places — presence
+  entries, conversations — where a contact detail could leak.
+- **Options.** (a) Explicit setting, default **off**, enforced at the source (Weespas), revocable; following is not
+  consent; (b) keep "follow = share" as a documented product rule with its lawful basis recorded; (c) never share a
+  phone number — contact only through Weespas chat and calls.
+- **Recommendation.** (a). Reasoning: enforcing at Weespas means the number never leaves the service that holds it
+  unless the customer chose so, which no downstream filter can guarantee; the shop floor already gives the shop a
+  way to reach the customer (chat, a customer-initiated call) without a number.
+- **Implemented safely meanwhile.** Option (a) as the **interim**: one explicit setting on the account
+  (`users.share_phone_with_shops`), default **false**, shown to the customer at all times and changeable;
+  **following a shop is not treated as consent to share a phone number** — the settled interim of the assignment.
+  It is enforced **at the Weespas boundary**: the user-lookup bridge Commerce calls (`weespas/routers/commerce.py`)
+  withholds the phone without the setting, and no shop-floor row holds a contact detail; a member's customer card
+  shows the number only when the customer switched sharing on
+  ([WP-C12 record](../../commerce/wp-c12-acceptance-record.md) §6, §8.2, §9). This changes the *behaviour*
+  PRIV-SHOP-07 described; it does **not** decide OD-25.
+- **Stays gated.** Any disclosure of a customer's phone number to a shop; the other OD-25 behaviours (staff seeing
+  every user's contact, address reveal, agents' business contact) — unchanged and open.
+
+#### OD-35 — Prompt expiry details, offline handling and conversation retention (status unchanged: OPEN; the agreed part is unchanged)
+
+- **Question.** (1) **What happens to a prompt addressed to a customer who is offline or busy — is it queued or
+  dropped?** (2) **What minimal audit is kept of a prompt without its content?** (3) **How long are opened
+  conversations, images and audio kept** (with OD-24)?
+- **Why it matters.** A queue delivers a "10-second" greeting minutes later, out of context, and requires storing
+  its body — the opposite of the rule. No audit at all makes prompt abuse uninvestigable.
+- **Options.** (a) No queue: a prompt to a customer who is not present in that shop is refused; audit = sender,
+  shop, recipient, time, outcome (expired / opened / dismissed), no content; conversations kept per the approved
+  schedule; (b) queue for N minutes; (c) (a) with no audit at all.
+- **Recommendation.** (a). Reasoning: presence is the precondition of a prompt, so "offline" has a natural answer;
+  the audit row has no content column, so the deletion guarantee of AC-C12-1 is structural, not procedural.
+- **Implemented safely meanwhile.** Option (a) as the **interim**: **no offline prompt queue**; an unopened prompt
+  expires at 10 s ± 0.5 s and its body is deleted everywhere (it lives only in a volatile store; production refuses
+  a store that writes snapshots or an append-only file); the persistent prompt record (`sf_prompts`) has **no
+  content column**; an opened prompt becomes the first message of a conversation. Opened conversations are **kept —
+  no retention job runs** (OD-24).
+- **Stays gated.** Any queueing; any conversation, image or audio retention period; any change to the 10-second
+  rule (fixed, not configurable).
+
+#### OD-36 — Customer presence visibility and staff contact permissions (status unchanged: OPEN)
+
+- **Question.** (1) **What is a customer's default visibility to a shop they are browsing — named, anonymous or
+  hidden?** (2) **Which profile fields does a shop see?** (3) **Which shop members may initiate contact, and how
+  often?**
+- **Why it matters.** Presence that names a person by default turns browsing into being watched; presence that
+  shows nothing removes the shop floor's purpose.
+- **Options.** (a) Anonymous (pseudonymous) by default, identity revealed by the customer's own action (opening a
+  prompt, starting a conversation, or choosing "named"); the customer can also choose hidden; (b) visible by name
+  to shops the customer follows; (c) hidden by default, opt-in.
+- **Recommendation.** (a). Reasoning: a per-shop pseudonym lets a member greet "a customer" and lets rate limits
+  and blocks work, without a name, and cannot be correlated across shops.
+- **Implemented safely meanwhile.** Option (a) as the **interim**: presence exists only in an active shop /
+  browsing context, only for that shop's authorised members (Commerce `customers.presence.read`), expiring, with no
+  presence history; default visibility **pseudonymous** (`users.shop_presence_visibility`), with `hidden`
+  and `named` as the customer's choices; a member needs `customers.prompt.send` to prompt and the shop-floor rate
+  limits apply (OD-55). No contact detail is shown (OD-25).
+- **Stays gated.** Named-by-default presence; any presence outside a shop context; contact-frequency policy beyond
+  the engineering-default limits.
+
+#### OD-37 — Live voice calls: lifecycle, consent, recording, retention, abuse (status unchanged: OPEN; "no call recording" is settled)
+
+- **Question.** (1) **Who may start a call?** (2) **Ringing and time-out behaviour?** (3) **Is any recording ever
+  made?** (4) **How long is call metadata kept?** (5) **How is call abuse handled?**
+- **Why it matters.** A shop that can ring a browsing customer is intrusive; a recording is a new category of
+  sensitive data with its own consent, security and retention burden.
+- **Options.** (a) Customer-initiated or customer-accepted calls only; no recording; metadata kept briefly;
+  (b) as (a) with opt-in recording; (c) shop-initiated calls within a conversation the customer opened.
+- **Recommendation.** (a). Reasoning: with no recording there is no audio at rest to protect, disclose or delete;
+  the customer's act of calling is the consent to be spoken to.
+- **Implemented safely meanwhile.** Option (a) as the **interim**: **only the customer starts a call**; an
+  authorised member (`customers.call.answer`) accepts; ring and connect time-outs and a maximum duration are
+  configuration with engineering defaults; **no call is recorded** — call media, session descriptions and ICE
+  candidates are never stored, and the call record (`sf_calls`) is metadata only with no column that could hold
+  audio; microphone use requires consent and shows an indicator; the customer can block and report.
+  Call metadata is **kept — no retention job runs** (OD-24).
+- **Stays gated.** Shop-initiated calls; any recording; the production TURN service; call-metadata retention.
+
+### C.2 Decisions opened by M12 engineering
+
+#### OD-55 — Shop-floor prompt and message rate-limit values
+
+- **Question.** **Which numeric limits apply to prompts, messages, attachments, calls and reports on the shop
+  floor?**
+- **Why it matters.** AC-C12-7 requires that "configured prompt and message limits hold"; no approved figure
+  exists. Too loose: customers are pestered and the service can be flooded. Too tight: staff serving several
+  customers are blocked.
+- **Options.** (a) Approve the engineering defaults as proposed; (b) approve other figures; (c) set figures after a
+  pilot, keeping the defaults meanwhile.
+- **Recommendation.** (c), with the defaults in force until then. Reasoning: the limits are configuration
+  (`SHOPFLOOR_LIMIT_<NAME>=<count>/<seconds>`), so an approved figure is a configuration change, not a release.
+- **Implemented safely meanwhile.** Explicit, testable **engineering defaults** — every one marked NEEDS OWNER
+  DECISION in `weespas/shopfloor/config.py` (`LIMIT_DEFAULTS`):
+
+  | Limit | Default | Bounds |
+  |---|---|---|
+  | `prompt_member` | 6 / 60 s | prompts one shop member sends in one shop |
+  | `prompt_member_hour` | 60 / 3600 s | the same, per hour |
+  | `prompt_pair` | 1 / 60 s | prompts from one shop to the same customer |
+  | `prompt_pair_hour` | 3 / 3600 s | the same, per hour |
+  | `prompt_customer` | 4 / 60 s | prompts one customer receives, all shops together |
+  | `message_conversation` | 20 / 60 s | messages one person sends in one conversation |
+  | `message_user` | 60 / 60 s | messages one person sends, all conversations |
+  | `attachment_user` | 10 / 600 s | attachments one person uploads |
+  | `call_customer` | 3 / 300 s | calls one customer starts to one shop |
+  | `report_user` | 10 / 3600 s | reports one person files |
+
+  These are the values in the code on 2026-12-17; the WP-C12 record is the authority if they change.
+- **Stays gated.** Calling any figure "approved"; release to real users on unapproved figures.
+
+#### OD-56 — The supported IFC profile for BIM ingest
+
+- **Question.** **Which IFC schema versions, model views, units, georeferencing forms and geometry
+  representations does PE accept from a property owner — and what is the declared treatment of everything else?**
+- **Why it matters.** M12-BIM-7 requires the supported profile to be evidence-based. A profile declared wider than
+  what was tested publishes wrong geometry under a permanent building identity; one declared narrower rejects
+  usable files.
+- **Options** (as document [26 §10](../26-m12-building-condition-and-property-intelligence.md) puts them).
+  (a) Keep `pe-bim-ifc-profile/1` — the narrow profile actually implemented and tested, everything else rejected or
+  quarantined with an actionable reason; (b) approve a maintained IFC toolkit (for example IfcOpenShell — LGPL; it
+  needs an installable wheel, a licence check under ADR-0008 and a geometry kernel) for booleans, openings and
+  curved geometry; (c) require owners to export a simplified model.
+- **Recommendation.** (b) once real owner files show what is needed; until then (a). Reasoning: a file outside the
+  tested profile fails closed (M12-BIM-2) and the previous accepted output is kept (M12-BIM-5), so a narrow profile
+  costs a rejection, never a wrong published product; widening it on the specification alone would not be
+  evidence-based.
+- **Implemented safely meanwhile.** (a). The profile is documented in
+  [26 §6](../26-m12-building-condition-and-property-intelligence.md) and served machine-readably
+  (`GET /v1/condition/bim/profile`): ISO 10303-21 clear text, schemas IFC2X3 and IFC4, SI metric length units, one
+  project and one building, georeferencing by IFC4 map conversion in EPSG:32736 / EPSG:32737 or by site reference,
+  a stated set of element and geometry types; **any file with openings (`IfcOpeningElement` /
+  `IfcRelVoidsElement`), boolean or curved geometry is rejected**; an element whose `IsExternal` is unknown is
+  treated as interior (fail closed). All fixtures are **synthetic and labelled**; **no genuine owner file was
+  processed** — coverage of real exports (Revit, ArchiCAD …) is NOT VERIFIED, and no real BIM verification is
+  claimed.
+- **Stays gated.** Any claim of real BIM verification; widening the profile without evidence; publication of
+  interior or floor-plan content (never public — M12-BIM-6).
+
+#### OD-57 — Validation of ADR-0004 (provenance, confidence and bi-temporal assertions)
+
+- **Question.** **Is [ADR-0004](../decisions/ADR-0004-provenance-and-confidence-envelope.md) accepted as *Agreed*,
+  and on what evidence?** Its status since 2026-11-24 is "Recommended — awaiting validation"; its named risk is the
+  performance of the history / current-value views (P-03). M12 is the first milestone that stores owner-facing
+  attributes as bi-temporal assertions with a deterministic current-value precedence.
+- **Why it matters.** M12-COND-1 … 5 build directly on it. If the Owner later rejects the envelope, the condition
+  model is rework; if it is accepted without the P-03 evidence, a performance risk is accepted unseen.
+- **What M12 exposed** (document [26 §10](../26-m12-building-condition-and-property-intelligence.md)): the
+  validation would cover (a) the five-tier precedence and the recency rule as implemented by the existing view
+  `v_attribute_current`; (b) one provenance chain per owner submission; (c) `access_class` on provenance as the
+  visibility of the assertions that reference it. It is tied to **M12-D4** (below): where an unverified owner
+  declaration ranks.
+- **Options.** (a) Validate as implemented, with M12-D4 answered, and with the P-03 view-performance measurement
+  on the reference environment recorded separately; (b) validate with changes; (c) defer.
+- **Recommendation.** (a) — the M12 workstream's recommendation. Reasoning: functional correctness (provenance
+  coverage, conflict exposure, precedence) is verifiable now on the development tap; the view performance needs
+  reference hardware, which this environment is not, so it stays a separate criterion and is not claimed.
+- **Implemented safely meanwhile.** M12 follows ADR-0004 as written: every accepted assertion has a provenance
+  reference; a missing record surfaces as `PROVENANCE MISSING` and never as verified; unknown confidence is never
+  1.0; history and conflicts are kept. No change is made to the ADR's status.
+- **Stays gated.** Marking ADR-0004 *Agreed*; any P-03 claim without the reference environment.
+
+#### M12-D1 … M12-D6 — decisions opened by the M12 Core workstream (by reference)
+
+The full records — question, options, recommendation, safe default, what stays gated — are in document
+[26 §10](../26-m12-building-condition-and-property-intelligence.md) and are not restated. None is decided.
+
+| ID | Question | Recommendation there | Safe default implemented | Stays gated |
+|---|---|---|---|---|
+| M12-D1 | The DPIA for property-condition processing | carry out before any production owner data | development pathway only; [draft](../../privacy/dpia-m12-building-condition-and-shop-floor.md), sign-off empty | production use of owner condition data and owner BIM |
+| M12-D2 | May any part of an owner's BIM be public? | exterior shell only, on the owner's explicit, revocable choice, under the floor-plan rules | **none**: no BIM file on any public route; shell and interior kept as separate contents | any public shell; the owner control for it |
+| M12-D3 | Should the database itself verify the Weespas ownership attestation? | register a database key profile for a Weespas `property_owner` assertion | API-level verification + database-verified subject + an expiring link (≤ 24 h) | closing the stated residual |
+| M12-D4 | Where does an unverified owner declaration rank among evidence tiers? | a new tier below measured remote sensing, decided with OD-57 | tier 2 of the existing view (not redefined), always labelled "Submitted — not verified" | any change of `v_attribute_current` |
+| M12-D5 | How does an owner authorise other readers? | with M13 assignments | owner only | recipients, professional and institutional reads |
+| M12-D6 | Is the owning agent of a listing enough to be the "verified owner" (with Q-05)? | owning agent + verified, once Q-05 is decided | the existing owner rule of property documents (owning agent; no staff or admin bypass) | — |
+
+### C.3 Roadmap-level decisions opened by the M13 – M23 integration
+
+#### OD-46 — Approval of M18–M23 as governing scope, and of their acceptance criteria
+
+- **Question.** **Does the Owner approve M18 – M23, as defined in
+  [`docs/product/roadmap-m13-m23.md`](../../product/roadmap-m13-m23.md), as governing scope of the programme — and
+  the proposed acceptance criteria AC-18-… to AC-23-… as the criteria they will be judged by?**
+- **Why it matters.** The programme proposal's own safeguard: "the milestones after M17 are an extension that needs
+  explicit Owner approval to govern". Until then a session cannot evaluate M18 – M23 against a threshold (the
+  milestone tool reports them BLOCKED by design: no approved criteria).
+- **Options.** (a) Approve the mapping and the criteria as proposed; (b) approve the mapping, amend the criteria;
+  (c) approve milestone by milestone, starting with M18; (d) keep them as a plan only.
+- **Recommendation.** (c). Reasoning: M18's foundations shape every later milestone, and its criteria come directly
+  from the vision's own security acceptance table, so it can be approved first with the least risk of rework.
+- **Implemented safely meanwhile.** The roadmap, with every M18 – M23 criterion labelled *proposed — requires Owner
+  approval*; no code, schema or configuration for M18 – M23.
+- **Stays gated.** Treating any M18 – M23 criterion as an acceptance threshold; starting M18 – M23 implementation as
+  milestone work.
+
+#### OD-47 — The first WeesStock funding products, and the meaning of "levels"
+
+- **Question.** **Which of the candidate funding families — community support; rewards and pre-orders; business
+  lending; revenue-sharing; equity / ownership investment — are built first, and what does a funding "level" mean
+  (amount, maturity, project size, duration, product type)?**
+- **Why it matters.** Each family has its own eligibility, lifecycle, agreements, custody, obligations and
+  regulatory treatment (investment-based crowdfunding is licensed by the CMA under Legal Notice 175 of 2022; the
+  others are classified separately). The platform must not force every model into identical rules.
+- **Options.** (a) Start with the non-investment families (community support; rewards and pre-orders) in
+  simulation, then lending / revenue-sharing, then equity; (b) build all five state machines at once in simulation;
+  (c) start with the family the Owner considers commercially most important.
+- **Recommendation.** (a). Reasoning: the shared infrastructure (applications, analysis, review, activation states,
+  suspension, append-only obligations) is exercised end to end by the simplest families first, and no licensing
+  dependency blocks their controlled real-world testing. This is an engineering sequencing view, not a regulatory
+  opinion.
+- **Implemented safely meanwhile.** Nothing of funding exists. WeesStock stays an Owner-consented, seller-oriented
+  market with no campaign, commitment or settlement.
+- **Stays gated.** Every funding product; any live activation (per product: regulatory classification, custody,
+  contractual, security and operational requirements, then the Owner's activation).
+
+#### OD-48 — Encryption and key-management architecture; KMS provider
+
+- **Question.** **Which key-management architecture and provider does the platform adopt** (a cloud KMS, a
+  self-hosted vault / HSM, or another arrangement), **for which data** (field-level for particularly sensitive
+  data, at rest, backups), **and with what recovery, rotation and compromise procedures?**
+- **Why it matters.** WD-24. "Database backup stolen → sensitive fields unreadable without separately protected
+  keys" cannot pass while keys live beside the data. The choice also bears on data residency (Q-02) and on M17-D's
+  algorithm and key versioning.
+- **Options.** (a) Envelope encryption with keys in a dedicated external KMS / HSM service; (b) a self-hosted vault
+  on separate infrastructure with separate credentials; (c) database-native encryption with application-held keys
+  (does not meet "keys separated from the data").
+- **Recommendation.** (a) or (b) — to be chosen on residency, cost and operations after M18's architecture
+  investigation; never (c). Reasoning: envelope encryption keeps rotation cheap (re-wrap data keys) and confines
+  key use to audited operations; the limitation the vision states stays true — an application authorised to decrypt
+  can be abused — so independent access controls remain.
+- **Implemented safely meanwhile.** TLS in transit; gpg-encrypted database backups with separate credentials; no
+  field-level encryption. No key is hard-coded for new work.
+- **Stays gated.** The production tap of every milestone that stores restricted / critical data (M19 supplier
+  contacts at scale, M20 funding, M21 location histories).
+
+#### OD-49 — Owl View per-order limit and cooldown
+
+- **Question.** **How many Owl Views may a buyer request per order, and what cooldown separates them?**
+- **Why it matters.** Too generous: the five-second view becomes continuous tracking of a rider. Too strict: the
+  buyer cannot find the rider at the moment of handover.
+- **Options.** The discussed cooldown candidates of 5, 7 and 10 minutes, each with a per-order maximum to be set;
+  or limits that adapt to the delivery's remaining time.
+- **Recommendation.** None numeric. The Owner's document is explicit that these are **set by pilot evidence and
+  privacy assessment**; the 5-, 7- and 10-minute intervals are candidates, not decisions. Engineering recommends
+  building both as server-side configuration so that the pilot can vary them.
+- **Implemented safely meanwhile.** Nothing of Owl View exists.
+- **Stays gated.** Owl View on the production tap. **Fixed regardless:** five seconds per authorised request,
+  enforced server-side; order-specific; every request authorised and audited.
+
+#### OD-50 — The proposed 20 % sequencing penalty: contractual terms and legal review
+
+- **Question.** **Is a penalty of 20 % of the rider's delivery earnings for the session — for an unauthorised
+  mid-session method change or a deliberate breach of the sequencing commitment — adopted, on what contractual
+  terms, calculation, notification, exception and appeal rules, and is it legally enforceable and fair?**
+- **Why it matters.** It is a financial deduction from a worker's earnings. The Owner's document requires it to be
+  "formalised in clear contractual terms and reviewed for legal enforceability, fairness, notification and appeal
+  before any financial deduction is activated".
+- **Options.** (a) Adopt after legal review with the full rule set; (b) adopt a non-financial consequence first
+  (warning, visibility) and review the deduction later; (c) do not adopt.
+- **Recommendation.** Build the **evidence** and the exception process in M21 regardless (method and declaration
+  time, session boundaries, sequence positions, attempted changes, reasons, authorised exceptions, earnings basis);
+  activate **no deduction** until legal review concludes. Which of (a) – (c) follows is the Owner's, with counsel.
+- **Implemented safely meanwhile.** Nothing of Mobility sessions exists.
+- **Stays gated.** Any deduction.
+
+#### OD-51 — Relay operating and licensing model
+
+- **Question.** **Under which authorised model does Relay operate — through licensed courier partners, a
+  courier-hailing arrangement, or another model — and what are the carrier compensation, liability, insurance and
+  dispute arrangements?**
+- **Why it matters.** Registration with Weespas is not legal authorisation to carry parcels; bus and other
+  operators are not assumed authorised for every commercial parcel; Communications Authority courier licensing,
+  insurance and liability must be established before commercial launch.
+- **Options.** (a) Licensed courier partners carry every leg; (b) Weespas obtains its own authorisation;
+  (c) a hybrid by leg type.
+- **Recommendation.** Investigate in M22-A with counsel before choosing; engineering has no basis to recommend a
+  licensing position. Architecturally, carriers and their authorisations are data (verified per carrier, per leg
+  type), so any of the three can be configured.
+- **Implemented safely meanwhile.** Nothing of Relay exists.
+- **Stays gated.** Relay on the production tap.
+
+#### OD-52 — Agent model providers and routing
+
+- **Question.** **Which external model providers may Weespas agents use, for which data classes, under what
+  retention and privacy terms — and through which routing (a broker such as OpenRouter, direct APIs, or both)?**
+- **Why it matters.** Provider independence is a stated principle; sensitive business, customer and financial data
+  must not be sent to an external provider automatically.
+- **Options.** (a) A provider-independent interface with one initial provider chosen on privacy and retention
+  terms; (b) a broker for breadth; (c) both, by data class.
+- **Recommendation.** (a) first, behind the provider-independent interface, with the data-class rules of M18-E
+  deciding what may leave the platform. Reasoning: one contract to assess before any customer data is processed;
+  the interface makes a later change a configuration matter. OpenRouter is "one possible option", not a settled
+  dependency.
+- **Implemented safely meanwhile.** No PE service calls a language model; no model SDK is in any service's
+  requirements.
+- **Stays gated.** Any agent on the production tap.
+
+#### OD-53 — The earlier settled Mobile requirements
+
+- **Question.** **Where are the "earlier settled Mobile requirements" that the programme proposal says M18 must
+  retrieve and preserve rather than redesign — will the Owner supply them?**
+- **Why it matters.** They are not recorded anywhere in the repository (searched 2026-12-17: no document under
+  `docs/`, no root document and no code specifies them). Without them M18-A would be a redesign, which the proposal
+  forbids.
+- **Options.** (a) The Owner supplies the document or restates the requirements; (b) the Owner confirms that the
+  Mobile list in the integrations document (§2) is the requirement; (c) M18-A is specified afresh with the Owner.
+- **Recommendation.** (a), else (b). Reasoning: neither invents requirements.
+- **Implemented safely meanwhile.** The web application is responsive; no mobile application or PWA exists.
+- **Stays gated.** M18-A's detailed scope.
+
+#### OD-54 — Weespas-assisted supplier invitations in the first release
+
+- **Question.** **Is the Weespas-assisted invitation channel — Weespas itself sending an SMS or email to a
+  supplier's recorded contact at the trader's request — in the first release of M19, and on what lawful basis?**
+- **Why it matters.** The Owner's document: automated promotional outreach is not authorised merely because a
+  supplier's phone or email was entered for procurement (Data Protection (General) Regulations 2021, regs 14 – 15);
+  the lawful basis of each invitation method is established before live outreach.
+- **Options.** (a) First release: trader-initiated share link only; Weespas-assisted dispatch later, after
+  counsel; (b) both from the start.
+- **Recommendation.** (a). Reasoning: the trader sharing a link through their own channel is the trader's
+  communication with their own supplier; it needs no Weespas outreach and delivers WD-20 / WD-21 in full.
+- **Implemented safely meanwhile.** No supplier invitation exists; the Manager / Staff invitation names an existing
+  Weespas identity and is not reused for this.
+- **Stays gated.** Any Weespas-sent message to a non-member.
+
+### Summary of this update
+
+| ID | Decision | Depends on | Safe default in force |
+|---|---|---|---|
+| — | Two data pathways | — | **DIRECTION (Owner, 2026-12-17)**; development tap for development data, production tap strict |
+| — | Integration of the vision as M13 – M23 | — | **INSTRUCTION (Owner, 2026-12-17)**, carried out; governing approval is OD-46 |
+| WD-01 … WD-27 | The Owner's product decisions | — | as the Owner wrote them (Part B) |
+| OD-24 | Retention (M12 categories added) | counsel | nothing deleted automatically except the unopened-prompt body at 10 s |
+| OD-25 | Contact sharing defaults | OD-22 | phone shared only by the customer's explicit setting (default off), enforced at Weespas; following is not consent |
+| OD-35 | Prompt offline handling; chat retention | OD-24 | no offline queue; contentless prompt audit; conversations kept |
+| OD-36 | Presence visibility; staff contact | OD-25 | pseudonymous by default; shop context only; authorised members only |
+| OD-37 | Voice-call lifecycle, recording, retention | OD-24 | customer-initiated only; no recording; metadata only |
+| OD-55 | Shop-floor rate-limit values | pilot | engineering defaults, configurable |
+| OD-56 | Supported IFC profile | a genuine owner file | the tested profile only; synthetic fixtures labelled |
+| OD-57 | ADR-0004 validation | M12-D4; reference environment (P-03) | followed as written; status unchanged |
+| M12-D1 … D6 | M12 Core decisions (document 26 §10) | — | as the table in C.2 |
+| OD-46 | M18 – M23 as governing scope and criteria | — | defined, not started; criteria proposed |
+| OD-47 | First funding products; "levels" | regulatory classification | no funding exists |
+| OD-48 | Key-management architecture; KMS provider | Q-02 | TLS + gpg backups; no field encryption |
+| OD-49 | Owl View limit and cooldown | pilot + privacy assessment | not built; 5 s server-side fixed |
+| OD-50 | 20 % penalty | legal review | not built; no deduction |
+| OD-51 | Relay operating / licensing model | counsel, CA licensing | not built |
+| OD-52 | Agent providers and routing | M18-E classification | no model call anywhere |
+| OD-53 | Earlier settled Mobile requirements | the Owner | not in the repository; nothing redesigned |
+| OD-54 | Weespas-assisted supplier invitations | counsel | not built |
+
+Unchanged and still open on their safe defaults: the Project-Owner signing key; Manager financial authority;
+OD-15, OD-23, OD-31 … OD-34, OD-38 (M13 parts), OD-40 … OD-45; M9 registration and validation; M10 classification,
+licences and C4 access; P-07 / P-08; applying migrations to the standing databases. No Owner decision is created,
+signed or simulated by this update.
+
+# Update — 2026-12-17 (addendum): OD-58 — account erasure and the payment ledger
+
+Engineering record. **Nothing is decided; no code, guard or foreign key was changed.** This entry gives a number to
+a question this register already holds without one — "New — what a deleted account's payment-ledger rows become"
+(reconciliation of 2026-12-02, above) — because the M12 shop-floor work met it again: account erasure is the path
+through which shop-floor data is erased.
+
+#### OD-58 — How account erasure treats financial ledger rows
+
+- **Question.** **When a Weespas account is erased, what happens to that person's `payment_ledger` rows — are they
+  retained with the reference to the person removed or anonymised, is the erasure refused while ledger rows exist,
+  or something else?** Decided by: the Project Owner, with counsel (it is a retention-versus-erasure decision; with
+  OD-24 and retention row R-05).
+- **Why it matters — the verified facts (re-verified in the tree on 2026-12-17).** On a role-separated PostgreSQL
+  database the existing erasure path (`weespas/routers/admin.py` `delete_user`, and an approved deletion request —
+  a `DELETE` of the `users` row) **fails for every account** with `payment_ledger is append-only (no DELETE
+  allowed)`. Cause: `payment_ledger.user_id` is declared `ON DELETE CASCADE` (`weespas/models/billing.py`), and the
+  ledger's append-only guard `trg_payment_ledger_no_update` is a **statement-level** trigger
+  (`ops/db/privileges.py`; migrations `a1b2c3d4e5f6`, `e8f9a0b1c2d3`: `FOR EACH STATEMENT`), so PostgreSQL issues
+  the cascading `DELETE` statement — and the guard refuses it — even when the user has **no** ledger row. On SQLite
+  the path works. The gap is pinned by
+  `weespas/tests/postgres/test_property_document_events_guard.py::test_KNOWN_GAP_any_account_deletion_is_refused_by_the_payment_ledger_guard_not_by_this_one`
+  and was observed again by WP-C12 (evidence `~/.local/share/pe-evidence/2026-12-17-m12/wp-c12/sf-pg-2.log`,
+  lines 148 – 308). **Effect:** erasure fails closed on PostgreSQL — nothing is lost, but no account, and therefore
+  no shop-floor data (which is erased by a trigger on that same deletion), can be erased there.
+- **Options.** (a) Retain the ledger rows and detach them from the person (`user_id` nullable, `ON DELETE SET
+  NULL` or an anonymised reference; a row-level guard that lets exactly that change through, plus a TRUNCATE guard —
+  the pattern already used for `property_document_events`); (b) refuse to erase an account that has ledger rows,
+  allow the others (row-level guard; foreign key `RESTRICT`) — such accounts can only be deactivated until the
+  retention period ends; (c) leave as is — no account can be erased on PostgreSQL.
+- **Recommendation (engineering; unchanged from 2026-12-02).** (a): a row-level guard so that users **without**
+  ledger rows can be erased at once, and ledger rows are **retained with an anonymised reference**. Reasoning: a
+  statement-level guard cannot tell a cascade that matches no row from one that would delete history; the row guard
+  can, and still refuses any real `DELETE` or content change; it is consistent with the recommended schedule
+  (financial records are never removed by inactivity or erasure, the subject pseudonymised where the law allows).
+  Whether the law allows the pseudonymisation, and for how long the rows are kept, is counsel's.
+- **Implemented safely meanwhile.** Nothing changed: on PostgreSQL **erasure is refused** (fails closed; the
+  ledger is untouched). The shop-floor erasure trigger (`weespas/shopfloor/erasure.py`) is built and proven through
+  the real route on SQLite; on PostgreSQL it cannot run until the account deletion itself can.
+- **Stays gated.** Account erasure — and with it shop-floor erasure — on any PostgreSQL deployment; any change to
+  the ledger's guard or foreign key.
+
+| ID | Decision | Depends on | Safe default in force |
+|---|---|---|---|
+| OD-58 | Account erasure versus `payment_ledger` rows | OD-24, counsel | erasure refused on PostgreSQL (fails closed); ledger untouched |
+
+# Update — 2026-12-17 (landing pass): open questions added under OD-29 / OD-30 and OD-33
+
+Engineering record after the C10, C11, C12 and shop-side-screen work landed. **Nothing is decided; no status of
+OD-29, OD-30 or OD-33 is changed** — OD-29 and OD-30 stay as decided by the Project Owner on 8 December 2026, with
+the per-operation content of each duty profile still the Owner's; OD-33 stays open. The items below are questions
+that work exposed, filed under the existing ids. Sources:
+[WP-C10 record §11](../../commerce/wp-c10-acceptance-record.md),
+[receipts and notifications §7](../../commerce/receipts-and-notifications.md),
+[WP-C12 record §9](../../commerce/wp-c12-acceptance-record.md).
+
+| Under | Question (open) | Why it arose | Engineering recommendation — not approved | Safe default in force |
+|---|---|---|---|---|
+| OD-29 / OD-30 | **May Staff who hold a financial delegation open the shop's orders?** | A delegation lets a Staff member record a specific payment, but the permission grid denies Staff `sales.order.read`, so in the browser they cannot reach the order to use it (the Staff use is proven at the API only) | give the order-reading permission to the **cashier** duty profile | Staff bundles empty; Staff cannot use a delegation in the browser |
+| OD-29 | **Which duty profiles hold the six shop-floor permissions** (`customers.presence.read`, `customers.profile.read`, `customers.conversation.read`, `customers.conversation.reply`, `customers.prompt.send`, `customers.call.answer`)? | The shop floor is built; the generated grid proposal (NOT POLICY) gives them to one profile | **customer_assistant** | Staff denied — only the Owner and Managers in scope use the shop floor |
+| OD-30 (with the "financial visibility" item of 2026-12-15) | **May a Manager read the shop's financial record chain?** | `records.statement.read` is Owner-only; the Money tab therefore shows a Manager only the response of their own write | the Owner's to decide; no recommendation beyond keeping it Owner-only until decided | Owner reads; Manager does not |
+| OD-33 | **How is SMS / WhatsApp receipt consent recorded?** | It is recorded nowhere: the only recorded preference is push (`users.notify_push`, default off). A phone number on file or any other preference is not consent, so SMS and WhatsApp answer `no_consent` for everybody. Recording it needs a schema addition (a field and a screen) | add an explicit, revocable per-channel consent when OD-33 decides the channels | channels off; no provider; SMS / WhatsApp never attempted |
+| OD-33 | **Is the reporting limit acceptable?** A push hand-over whose answer was lost is not recorded as `delivered` by Commerce — the record under-reports, and never causes a second message | Found in the running-services verification | accept (an under-report is the safe direction) or add a provider-side delivery receipt when a real provider exists | as described; at most one hand-over per receipt |
+
+Deployment note recorded with these (not a decision): Weespas needs the setting `TWIN_API_URL`; left empty, every
+building-linked answer is withheld (`twin-not-configured`, fail closed). The files under `deploy/` were not edited
+in this round — adding the setting there is an operator step.

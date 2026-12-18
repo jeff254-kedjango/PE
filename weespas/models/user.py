@@ -98,6 +98,14 @@ class User(Base):
     # change or "sign out other devices" — without touching any other account.
     auth_epoch = Column(Integer, nullable=False, default=0, server_default="0")
 
+    # M12 / WP-C12 — what this person lets SHOPS see on the digital shop floor (weespas/shopfloor). OD-36 / OD-25 are
+    # OPEN: these defaults are the fail-closed interim. 'pseudonymous': a shop sees "a visitor", never the name or
+    # photo; 'named': name and photo; 'hidden': not on any shop floor at all. share_phone_with_shops: the ONE explicit
+    # setting without which no phone number leaves Weespas for a shop member or for Commerce (PRIV-SHOP-07).
+    shop_presence_visibility = Column(String(16), nullable=False, default="pseudonymous",
+                                      server_default="pseudonymous")
+    share_phone_with_shops = Column(Boolean, nullable=False, default=False, server_default="false")
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

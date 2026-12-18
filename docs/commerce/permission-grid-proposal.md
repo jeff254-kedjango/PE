@@ -44,8 +44,11 @@
 | `customers.inquiry.read` | Read the shop's customer inquiries | in use | **allowed** | denied | denied | denied | **allowed** | denied |
 | `customers.inquiry.mark_read` | Mark a customer inquiry read | in use | **allowed** | denied | denied | denied | **allowed** | denied |
 | `customers.presence.read` | Read who is viewing the shop now, and the view history | in use | denied | denied | denied | denied | **allowed** | denied |
-| `customers.profile.read` | Read customer profile fields | planned (WP-C12) | denied | denied | denied | denied | **allowed** | denied |
-| `customers.conversation.reply` | Reply in a customer conversation | planned (WP-C12) | denied | denied | denied | denied | **allowed** | denied |
+| `customers.profile.read` | Read customer profile fields the customer has chosen to show | in use | denied | denied | denied | denied | **allowed** | denied |
+| `customers.conversation.read` | Read the shop's customer conversations | in use | denied | denied | denied | denied | **allowed** | denied |
+| `customers.conversation.reply` | Reply in a customer conversation | in use | denied | denied | denied | denied | **allowed** | denied |
+| `customers.prompt.send` | Send a quick prompt to a customer who is in the shop now | in use | denied | denied | denied | denied | **allowed** | denied |
+| `customers.call.answer` | Answer a customer's voice call to the shop | in use | denied | denied | denied | denied | **allowed** | denied |
 | `reputation.comment.moderate` | Hide or restore a comment on the shop's listing | in use | denied | denied | denied | denied | **approval_required** | denied |
 | `reputation.review.reply` | Reply to a review | planned (WP-C13) | denied | denied | denied | denied | **approval_required** | denied |
 

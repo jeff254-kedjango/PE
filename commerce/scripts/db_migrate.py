@@ -12,6 +12,12 @@ DATABASE_URL with SET ROLE commerce_owner (COMMERCE_MIGRATION_SET_ROLE) on every
 object is owned by the owner role. Outside development there is NO fallback to DATABASE_URL (the
 runtime credential): missing → refusal. Then the runtime grants are re-applied and audited.
 Exit status: 0 done and compliant, 1 done with audit findings (listed), 2 refused / failed.
+
+Before anything is changed the run is checked (ops/db/migration_preflight.py): a runtime credential, a missing
+role of this release's model, a missing PostGIS / pg_trgm or assertion verifier are REFUSED with the exact command
+that fixes them (exit 2, nothing changed). In development, on a database that IS provisioned with the role model,
+the migrator (or the provisioning superuser) acts as commerce_owner even when COMMERCE_MIGRATION_SET_ROLE was left
+out. The whole local environment in one command: PE/dev/env/upgrade.sh.
 """
 from __future__ import annotations
 
@@ -24,7 +30,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from PE.commerce.core.config import settings
+from PE.ops.db import migration_preflight as MP
 from PE.ops.db import privileges as P
+
+_URL_ENV, _ROLE_ENV = "COMMERCE_MIGRATION_DATABASE_URL", "COMMERCE_MIGRATION_SET_ROLE"
 
 
 def main(argv=None) -> int:
@@ -49,6 +58,27 @@ def main(argv=None) -> int:
         return 2
     role = os.environ.get("COMMERCE_MIGRATION_SET_ROLE", "").strip() or (
         model.owner if settings.is_production() else "")
+
+    # Before any change: which role this run acts as, and what cannot work (refused with the fix; nothing changed).
+    probe = create_engine(url, poolclass=NullPool)
+    try:
+        with probe.connect() as conn:
+            plan = MP.precheck(conn, model, url_env=_URL_ENV, set_role_env=_ROLE_ENV, set_role=role,
+                               local=not settings.is_production(), url=url,
+                               needs_schema_change=(a.command == "apply"))
+            conn.rollback()
+    except MP.PreflightRefused as exc:
+        print(f"error: {a.command} refused: {exc}", file=sys.stderr)
+        return 2
+    except SQLAlchemyError as exc:
+        print(MP.format_refusal(a.command, exc, MP.explain(exc, model, url_env=_URL_ENV, url=url,
+                                                           set_role_env=_ROLE_ENV)), file=sys.stderr)
+        return 2
+    finally:
+        probe.dispose()
+    for note in plan.notes:
+        print(f"note: {note}")
+    role = plan.set_role
 
     engine = create_engine(url, poolclass=NullPool)
     if role:
@@ -77,8 +107,13 @@ def main(argv=None) -> int:
             findings += P.audit(conn, model) if role else []
             findings += rls.findings(conn)
     except SQLAlchemyError as exc:
-        detail = getattr(exc, "orig", None) or exc
-        print(f"error: {a.command} failed: {type(detail).__name__}: {str(detail).strip()}", file=sys.stderr)
+        print(MP.format_refusal(a.command, exc, MP.explain(exc, model, url_env=_URL_ENV, url=url,
+                                                           set_role_env=_ROLE_ENV)), file=sys.stderr)
+        return 2
+    except (RuntimeError, P.UnsafeLegacyRole) as exc:
+        # A precondition the schema code itself states (PostGIS not provisioned, the assertion verifier missing or
+        # outdated, a role of the model missing, an unsafe --legacy-role): its message already says what to run.
+        print(f"error: {a.command} refused: {exc}", file=sys.stderr)
         return 2
     finally:
         engine.dispose()

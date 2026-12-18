@@ -42,6 +42,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
+from PE.ops.db import migration_preflight as MP
 from PE.ops.db import privileges as P
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
@@ -254,8 +255,26 @@ def main(argv=None) -> int:
     url = os.environ.get(a.url_env, "").strip()
     if not url.startswith("postgresql"):
         print(f"error: {a.url_env} must hold the twin MIGRATION credential's PostgreSQL URL "
-              "(never the runtime credential)", file=sys.stderr)
+              "(never the runtime credential), e.g.\n"
+              f"       {a.url_env}=postgresql+psycopg2://{model.migrator}@HOST:PORT/{a.database}   (password: ~/.pgpass)\n"
+              "  the whole local development environment in one command:  PE/dev/env/upgrade.sh", file=sys.stderr)
         return 2
+    # Before any change: the credential can act as the owner role, and this release's roles exist — else the run is
+    # refused with the exact command that fixes it (ops/db/migration_preflight.py). Catalog reads only.
+    probe = create_engine(url, poolclass=NullPool)
+    try:
+        with probe.connect() as conn:
+            MP.precheck(conn, model, url_env=a.url_env, set_role_env=None, set_role=model.owner, local=False,
+                        url=url, needs_schema_change=(a.command == "apply"))
+            conn.rollback()
+    except MP.PreflightRefused as exc:
+        print(f"error: {a.command} refused: {exc}", file=sys.stderr)
+        return 2
+    except SQLAlchemyError as exc:
+        print(MP.format_refusal(a.command, exc, MP.explain(exc, model, url_env=a.url_env, url=url)), file=sys.stderr)
+        return 2
+    finally:
+        probe.dispose()
     eng = _engine(url, model.owner)
     from PE.twin import schema_check
     try:
@@ -277,8 +296,7 @@ def main(argv=None) -> int:
         print(f"error: {a.command} refused, nothing was changed by the refused step: {exc}", file=sys.stderr)
         return 2
     except SQLAlchemyError as exc:
-        detail = getattr(exc, "orig", None) or exc
-        print(f"error: {a.command} failed: {type(detail).__name__}: {str(detail).strip()}", file=sys.stderr)
+        print(MP.format_refusal(a.command, exc, MP.explain(exc, model, url_env=a.url_env, url=url)), file=sys.stderr)
         return 2
     finally:
         eng.dispose()

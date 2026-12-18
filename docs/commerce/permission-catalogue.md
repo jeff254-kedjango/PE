@@ -108,9 +108,12 @@ A route bound `owner-account` (§4) is reached by the business Owner only, whate
 |---|---|---|---|---|---|---|---|---|
 | `customers.inquiry.read` | Read the shop's customer inquiries | operation | in use | allowed | allowed | denied | no | `GET /api/v1/me/inquiries` |
 | `customers.inquiry.mark_read` | Mark a customer inquiry read | operation | in use | allowed | allowed | denied | yes | `PATCH /api/v1/inquiries/{inquiry_id}/read` |
-| `customers.presence.read` | Read who is viewing the shop now, and the view history | operation | in use | allowed | allowed | denied | no | `GET /api/v1/shops/{shop_id}/live-count`<br>`GET /api/v1/shops/{shop_id}/live-viewers`<br>`GET /api/v1/shops/{shop_id}/view-history` |
-| `customers.profile.read` | Read customer profile fields | operation | planned (WP-C12) | allowed | allowed | denied | no | — |
-| `customers.conversation.reply` | Reply in a customer conversation | operation | planned (WP-C12) | allowed | allowed | denied | yes | — |
+| `customers.presence.read` | Read who is viewing the shop now, and the view history | operation | in use | allowed | allowed | denied | no | `GET /api/v1/shops/{shop_id}/live-count`<br>`GET /api/v1/shops/{shop_id}/live-viewers`<br>`GET /api/v1/shops/{shop_id}/shop-floor/authority/presence`<br>`GET /api/v1/shops/{shop_id}/view-history` |
+| `customers.profile.read` | Read customer profile fields the customer has chosen to show | operation | in use | allowed | allowed | denied | no | `GET /api/v1/shops/{shop_id}/shop-floor/authority/profile` |
+| `customers.conversation.read` | Read the shop's customer conversations | operation | in use | allowed | allowed | denied | no | `GET /api/v1/shops/{shop_id}/shop-floor/authority/conversations` |
+| `customers.conversation.reply` | Reply in a customer conversation | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/shops/{shop_id}/shop-floor/authority/reply` |
+| `customers.prompt.send` | Send a quick prompt to a customer who is in the shop now | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/shops/{shop_id}/shop-floor/authority/prompt` |
+| `customers.call.answer` | Answer a customer's voice call to the shop | operation | in use | allowed | allowed | denied | yes | `POST /api/v1/shops/{shop_id}/shop-floor/authority/call` |
 
 ### 3.8 Staff invitations, assignments, permission changes and delegation (`staff`)
 
@@ -302,6 +305,12 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `POST /api/v1/shops/{shop_id}/promote-all` | `catalogue.promotion.manage` | owner-account | — |
 | `GET /api/v1/shops/{shop_id}/seller` | `platform` | — | — |
 | `PATCH /api/v1/shops/{shop_id}/settings` | `shop_profile.settings.manage` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/shop-floor/authority/call` | `customers.call.answer` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/shop-floor/authority/conversations` | `customers.conversation.read` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/shop-floor/authority/presence` | `customers.presence.read` | membership (shop) | — |
+| `GET /api/v1/shops/{shop_id}/shop-floor/authority/profile` | `customers.profile.read` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/shop-floor/authority/prompt` | `customers.prompt.send` | membership (shop) | — |
+| `POST /api/v1/shops/{shop_id}/shop-floor/authority/reply` | `customers.conversation.reply` | membership (shop) | — |
 | `GET /api/v1/shops/{shop_id}/shop-orders` | `sales.order.read` | membership (shop) | — |
 | `GET /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}` | `sales.order.read` | membership (shop) | — |
 | `POST /api/v1/shops/{shop_id}/shop-orders/{shop_order_id}/adjustments` | `payments.adjustment.record` | financial | — |
@@ -329,4 +338,4 @@ Access classes that are not a business permission: `public` (no identity), `disc
 | `GET /health/authority` | `public` | — | — |
 | `GET /health/ready` | `public` | — | — |
 
-177 routes: 31 discovery, 11 financial, 58 membership, 42 owner-account, 3 platform, 3 public, 29 self.
+183 routes: 31 discovery, 11 financial, 64 membership, 42 owner-account, 3 platform, 3 public, 29 self.

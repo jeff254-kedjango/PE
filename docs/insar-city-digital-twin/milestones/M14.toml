@@ -1,0 +1,38 @@
+# M14 — definition. Not started: criteria are the specification's own, every check is `unspecified` until the
+# milestone starts (classes and gates are then confirmed against the specification). Status: STATUS.md.
+id = "M14"
+title = "Neighbourhood and Commerce Intelligence"
+objective = "Business / service locations linked to buildings; licence-filtered places. M14 consumes the Commerce public discovery contract of WP-C11 (OD-39, decided: option A)."
+planning = "defined"
+depends_on = ["M5"]
+mentions = ["M14", "Milestone 14"]
+design_docs = [
+  "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md",
+]
+implementation_records = []
+
+
+[[sources]]
+doc = "docs/product/roadmap-m13-m23.md"
+anchor = "m14"
+note = "M14 in the integrated roadmap M13 – M23 (scope unchanged)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M14 row"
+
+[[work_packages]]
+id = "Core"
+title = "Neighbourhood and commerce intelligence"
+
+[[criteria]]
+id = "M14-REQ-1"
+statement = "Per-feature licence check 100 % (DS-COM-001)."
+source = "07 §2 M14 row"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "licence check on 100 % of features (07 §2 M14 row); the check is not designed yet"

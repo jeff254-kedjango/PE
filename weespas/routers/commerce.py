@@ -12,7 +12,8 @@ Two surfaces:
   * POST /commerce/users/lookup  — the COMMERCE → WEESPAS direction, added for the seller-
     console Viewing Card (§8 Chunk C+). Commerce takes a list of viewer uuids from
     shop_view_events, calls this endpoint, and gets back {display_name, avatar_url, phone}
-    for each existing user. NO user auth involved (commerce is the caller, not a browser);
+    for each existing user — ``phone`` only for a person who switched on "share my phone number
+    with shops" (PRIV-SHOP-07; see UserSummary). NO user auth involved (commerce is the caller, not a browser);
     S2S auth is a shared-secret header (X-Service-Secret). Fail-closed: if the secret is
     unset in config, the endpoint 503s so a dev env can't silently accept a wrong secret.
 
@@ -71,9 +72,15 @@ _MAX_LOOKUP_UUIDS = 100
 
 
 class UserSummary(BaseModel):
-    """One viewer's summary. `phone` is present unconditionally — the caller (commerce) is
-    responsible for deciding which requesting seller sees it (followers-only rule per the
-    Chunk C+ design). Bridge is stateless."""
+    """One viewer's summary.
+
+    `phone` (PRIV-SHOP-07; M12 / WP-C12, 2026-12-17): present ONLY for a person who switched on the explicit
+    setting ``share_phone_with_shops`` (users table; default false; weespas/shopfloor — GET/PUT
+    /shopfloor/me/settings). Without it the phone number does not leave Weespas: it is withheld HERE, at the source,
+    whatever Commerce would do with it. Following a shop is not consent to share a phone number (OD-25): Commerce's
+    followers-only rule (commerce/services/live_viewers.py) still applies on top and can only narrow further.
+    ``display_name`` / ``avatar_url`` are unchanged by this revision (the Viewing Card's existing behaviour; the
+    presence-visibility default for shops is OD-36, open)."""
     uuid: str
     display_name: str
     avatar_url: str | None = None
@@ -125,9 +132,9 @@ def users_lookup(
                 uuid=u.id,
                 display_name=u.name,
                 avatar_url=u.avatar,
-                # Phone is unconditionally included; commerce applies the followers-only rule.
-                # See routers/commerce.py's docstring for the full contract.
-                phone=u.phone,
+                # Withheld at the source unless the person chose to share it with shops (PRIV-SHOP-07): no setting,
+                # no phone number leaves Weespas. Commerce's followers-only rule can only narrow this further.
+                phone=u.phone if u.share_phone_with_shops else None,
             )
             for u in rows
         ],

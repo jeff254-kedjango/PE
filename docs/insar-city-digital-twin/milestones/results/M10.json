@@ -1,0 +1,806 @@
+{
+  "criteria": {
+    "AC-C10-1": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-1-225052.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-1-225052.junit.xml tests/test_financial_records_append_only_postgres.py",
+      "counts": {
+        "collected": 24,
+        "failed": 0,
+        "passed": 24,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:50:52+03:00",
+      "duration_s": 117.4,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-1-225052.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-1-225052.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-1-225052.meta"
+      ],
+      "exit_code": 0,
+      "files": 4,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "paths_sha256": "5073b8630fc6d8b36a90541482b71c57d7fe88cdb58b6b1ef634ddcfe317b2f1",
+      "seal": "dbd1d46e57ec8949f9996702b5b7754a0cb0d20fe45906fb570f98c4783c7dc7",
+      "source": "run",
+      "status": "PASS"
+    },
+    "AC-C10-2": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-2-225249.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-2-225249.junit.xml tests/test_refunds_linked.py tests/test_financial_records_append_only_postgres.py::test_the_database_refuses_a_forged_chain_link_hash_total_or_writer",
+      "counts": {
+        "collected": 4,
+        "failed": 0,
+        "passed": 4,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:52:49+03:00",
+      "duration_s": 86.7,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-2-225249.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-2-225249.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-2-225249.meta"
+      ],
+      "exit_code": 0,
+      "files": 14,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "paths_sha256": "5dbd45458ad0e49f4c227e7ebcf461683df355f8c869644399a3ee6f0cc484b5",
+      "seal": "010810ff7ac247c814c0dc9fd922d369d0e11d6aa24282394d66dc7486388fe2",
+      "source": "run",
+      "status": "PASS"
+    },
+    "AC-C10-3": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-3-225416.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-3-225416.junit.xml tests/test_financial_delegation.py tests/test_financial_records_append_only_postgres.py::test_ac_c10_3_the_database_refuses_a_staff_record_without_a_delegation_in_force tests/test_financial_records_append_only_postgres.py::test_the_database_holds_grants_and_revocations_to_their_rules",
+      "counts": {
+        "collected": 9,
+        "failed": 0,
+        "passed": 9,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:54:16+03:00",
+      "duration_s": 171.2,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-3-225416.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-3-225416.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-3-225416.meta"
+      ],
+      "exit_code": 0,
+      "files": 14,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Proven under TEST-ONLY synthetic financial authorities: in production no delegation can be granted at all (default deny — no financial authority is approved).",
+      "paths_sha256": "b795dd621306d0acd5d74c1249728b21c3676e072e350b6a43d5fa7d32a82090",
+      "seal": "6ca1b728c7263e95ca937080634a346318fd020e861524b94db5980b3bc3a93c",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "AC-C10-4": {
+      "changed_paths": 245,
+      "command": "ci/test-receipt-cross-service.sh",
+      "date": "2026-12-17T22:57:07+03:00",
+      "duration_s": 246.4,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-4-225707.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-4-225707.meta"
+      ],
+      "exit_code": 0,
+      "files": 7,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Development pathway: disposable databases, a test-only synthetic Owner decision as the financial authority, external channels off, no real provider; Weespas runs as the disposable superuser (not its production role split); the flow is driven over HTTP, not through the browser.",
+      "paths_sha256": "ec42f0d49bc6bc107a855e054525e04b0cd2ec79b0d8eba7de95c9abadf4b59b",
+      "seal": "9325a4377a4651cf8f9fab1150298cf888a0fbf6a6ac712ad4a6cd9b76e14465",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "AC-C10-5": {
+      "changed_paths": 246,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh weespas /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-5-230740.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-5-230740.junit.xml tests/test_preview_disclosure.py",
+      "counts": {
+        "collected": 10,
+        "failed": 0,
+        "passed": 10,
+        "skipped": 0
+      },
+      "date": "2026-12-17T23:07:40+03:00",
+      "duration_s": 11.4,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-5-230740.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-5-230740.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-5-230740.meta"
+      ],
+      "exit_code": 0,
+      "files": 3,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "paths_sha256": "99b69169dcc668ca8f3904d9eb1973fa4f6d9365a7810b111f772c08732c7081",
+      "seal": "65d1ec16eacc06da9d399cf315cd35120c60c500a0609b03e0c1987cb0a9c78f",
+      "source": "run",
+      "status": "PASS"
+    },
+    "AC-C10-6": {
+      "changed_paths": 246,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-6-230752.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-6-230752.junit.xml tests/test_weesstock_contract.py tests/test_financial_records_append_only_postgres.py::test_each_principal_and_each_role_reaches_exactly_its_rows",
+      "counts": {
+        "collected": 5,
+        "failed": 0,
+        "passed": 5,
+        "skipped": 0
+      },
+      "date": "2026-12-17T23:07:52+03:00",
+      "duration_s": 44.0,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-6-230752.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-6-230752.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-6-230752.meta"
+      ],
+      "exit_code": 0,
+      "files": 6,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Holds for the consumable field set taken from WeeStock's own readers; the \"protected\" field set is an engineering proposal (OD-32 option b) awaiting the Owner.",
+      "paths_sha256": "6da25b6a007257d027a0da171c72e19dd9272a5869cb2fcf68fadf0ddff10f38",
+      "seal": "1ee13abbf054d3542e2a607481f45571f5bc00d1833f59ddeeae4726cb5ef4df",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "AC-C10-7": {
+      "changed_paths": 246,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-sqlite /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-7-230836.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-7-230836.junit.xml tests/test_etims_disabled.py",
+      "counts": {
+        "collected": 3,
+        "failed": 0,
+        "passed": 3,
+        "skipped": 0
+      },
+      "date": "2026-12-17T23:08:36+03:00",
+      "duration_s": 31.2,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-7-230836.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-7-230836.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/AC-C10-7-230836.meta"
+      ],
+      "exit_code": 0,
+      "files": 3,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "paths_sha256": "7e63d7a9e9fafcefe77367a762abb3d6eebe338aab768af83874876741444c47",
+      "seal": "d1012f04b7d1f41054aa0f48282db4c5afca32ddb6e29efe156f7aa75ec61489",
+      "source": "run",
+      "status": "PASS"
+    },
+    "H-C10-1": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-1-213301.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-1-213301.junit.xml tests/test_c10_defects_postgres.py::test_1a_a_reused_key_replays_only_the_identical_payment tests/test_c10_defects_postgres.py::test_1a_a_reused_key_replays_only_the_identical_correction",
+      "counts": {
+        "collected": 2,
+        "failed": 0,
+        "passed": 2,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:33:01+03:00",
+      "duration_s": 45.8,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-1-213301.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-1-213301.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-1-213301.meta"
+      ],
+      "exit_code": 0,
+      "files": 13,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only.",
+      "paths_sha256": "0ffcf57a2761f4d12be4f7d2ef9518e2746f2c010f9a251197ef12ed5aa64d1c",
+      "seal": "fcc8c1b336a002b77e85fea4c8acb0b700b5836bd964d8fe78e4946020735bb6",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-10": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-10-214311.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-10-214311.junit.xml tests/test_receipt_outbox.py",
+      "counts": {
+        "collected": 6,
+        "failed": 0,
+        "passed": 6,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:43:11+03:00",
+      "duration_s": 108.8,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-10-214311.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-10-214311.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-10-214311.meta"
+      ],
+      "exit_code": 0,
+      "files": 5,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "This check is the Commerce outbox against a FAKE consumer with the real one's contract; restarts of real dispatcher processes (SIGKILL, Weespas down) are exercised by the running-services journey of H-C10-14.",
+      "paths_sha256": "75ca40f15268488232d0642c65cc6b10fa29d71e5f9830c0292038301334a033",
+      "seal": "0fdb7599035d072476aafa8833950f59bfd2c92b2a7f7d9ef5a10bd5fdd59b0e",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-11": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-11-214512.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-11-214512.junit.xml tests/test_financial_authority_postgres.py tests/test_c10_defects_postgres.py::test_the_earlier_c10_protections_still_hold",
+      "counts": {
+        "collected": 21,
+        "failed": 0,
+        "passed": 21,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:45:12+03:00",
+      "duration_s": 105.7,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-11-214512.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-11-214512.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-11-214512.meta"
+      ],
+      "exit_code": 0,
+      "files": 14,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only.",
+      "paths_sha256": "5f113570acb63e1bcd6e1e5d267f07a205d4486da9b73d8e45f5bf0e33991efa",
+      "seal": "456643e0bbdab7d5f1a6edc07999e5f5a48bc2be12f37f4bff6f6f46d5deaabd",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-12": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-12-214709.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-12-214709.junit.xml tests/test_c10_owner_decision_surface.py tests/test_c10_hardening_postgres.py::test_12_no_runtime_role_can_create_an_owner_decision_with_direct_sql",
+      "counts": {
+        "collected": 3,
+        "failed": 0,
+        "passed": 3,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:47:09+03:00",
+      "duration_s": 94.4,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-12-214709.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-12-214709.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-12-214709.meta"
+      ],
+      "exit_code": 0,
+      "files": 29,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only.",
+      "paths_sha256": "61fdd9d0a92c8329a83c332988ec809a1e37fb08cd4888e4fd15b6d45773b255",
+      "seal": "6a391b3a87eec05c3000de3241abb3f835ad9f7335a8790940a11523724b498c",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-13": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh weespas /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-13-214856.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-13-214856.junit.xml tests/test_notification_channels.py",
+      "counts": {
+        "collected": 12,
+        "failed": 0,
+        "passed": 12,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:48:56+03:00",
+      "duration_s": 11.2,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-13-214856.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-13-214856.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-13-214856.meta"
+      ],
+      "exit_code": 0,
+      "files": 4,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Fake providers only (none exists in the repository; external channels are disabled as shipped). The fake external-adapter process on loopback is exercised by the running-services journey of H-C10-14 (scenario 6).",
+      "paths_sha256": "58d8fa3a35f3b4b86f6cac5586bd7e69b66bc6759553348d44d4e8a1bd088ea3",
+      "seal": "e0db1de15f25049b86f3f671ffbf83a4d41a2bc92b919ba71276e273d84fecec",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-14": {
+      "changed_paths": 245,
+      "command": "ci/test-receipt-cross-service.sh",
+      "date": "2026-12-17T21:49:19+03:00",
+      "duration_s": 251.6,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-14-214919.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-14-214919.meta"
+      ],
+      "exit_code": 0,
+      "files": 9,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Development pathway: separate real processes on loopback in an isolated network namespace, disposable databases, a test-only synthetic Owner decision, fake external adapter; Weespas as the disposable superuser; driven over HTTP, not through the browser.",
+      "paths_sha256": "89458fa15d25bde376b8004f356b9d976885edc68336e9e9642eb4e290b06bf5",
+      "seal": "17b8ac4844322cf0dbfb7d236457b8167b64a38bcff8f4541ed56723fc3ff25d",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-15": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-15-215343.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-15-215343.junit.xml tests/test_etims_disabled.py tests/test_financial_permissions.py tests/test_c10_defects_postgres.py::test_the_earlier_c10_protections_still_hold tests/test_c10_owner_decision_surface.py",
+      "counts": {
+        "collected": 11,
+        "failed": 0,
+        "passed": 11,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:53:43+03:00",
+      "duration_s": 193.3,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-15-215343.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-15-215343.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-15-215343.meta"
+      ],
+      "exit_code": 0,
+      "files": 19,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Commerce-side policy only in this check: \"no external receipt channel\" is verified under H-C10-13 (Weespas) and \"simulated sales never shown as genuine payments\" by the seeder suite (M11 H-SEED-5).",
+      "paths_sha256": "79d12a62ac385868b8753cbe2e17dcc8f3a0a1a7c43cda54cc2507f5dd087892",
+      "seal": "b4778a154c7c9e0494d614012a9f4f737e15a437c8488abe6c646e83ae2124e9",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-2": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-2-213357.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-2-213357.junit.xml tests/test_c10_defects_postgres.py::test_1a_a_reused_key_replays_only_the_identical_payment tests/test_c10_defects_postgres.py::test_1a_a_reused_key_replays_only_the_identical_correction tests/test_c10_regression_postgres.py::test_1a_a_conflicting_reuse_refused_on_the_unique_violation_rolls_the_whole_sale_back",
+      "counts": {
+        "collected": 3,
+        "failed": 0,
+        "passed": 3,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:33:57+03:00",
+      "duration_s": 60.4,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-2-213357.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-2-213357.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-2-213357.meta"
+      ],
+      "exit_code": 0,
+      "files": 14,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only.",
+      "paths_sha256": "9e3042a2b00dca91809a8f5aa5b282ee004c3252e0a78cf189e3c66247386fa2",
+      "seal": "971b0a8e6c1a4c025cb4c76fe6e0e6e0e1034cb4657ed260c891b2af9a1c310f",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-3": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-3-213508.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-3-213508.junit.xml tests/test_c10_hardening_postgres.py::test_3_the_same_key_text_under_another_operation_type_is_a_separate_scope tests/test_c10_defects_postgres.py::test_1a_a_key_is_scoped_to_its_actor_and_shop",
+      "counts": {
+        "collected": 2,
+        "failed": 0,
+        "passed": 2,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:35:08+03:00",
+      "duration_s": 56.6,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-3-213508.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-3-213508.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-3-213508.meta"
+      ],
+      "exit_code": 0,
+      "files": 14,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only.",
+      "paths_sha256": "cef0b986bd7609989fea4fc9b901580cf6df9f99f2f7b98f3544e7e14f576f8e",
+      "seal": "ca27c67f5468cbaaa873568d238e7da1416b856921b4a022d70ff7ddc153b6e9",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-4": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-4-213615.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-4-213615.junit.xml tests/test_c10_defects_postgres.py::test_1a_a_financial_key_written_before_fingerprints_is_never_replayed",
+      "counts": {
+        "collected": 1,
+        "failed": 0,
+        "passed": 1,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:36:15+03:00",
+      "duration_s": 29.6,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-4-213615.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-4-213615.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-4-213615.meta"
+      ],
+      "exit_code": 0,
+      "files": 13,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only.",
+      "paths_sha256": "2d8ede4ce487118953661b4c61e1164b2996a1f2bfef56097a24535cbda5f7a8",
+      "seal": "d9c7cbb15d69df34c7c92a83de54760803f38fd82a7b9fbe2390c303b146a223",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-5": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-5-213654.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-5-213654.junit.xml tests/test_c10_defects_postgres.py::test_1a_concurrent_identical_requests_make_one_payment_and_replay tests/test_c10_defects_postgres.py::test_1a_concurrent_mismatched_reuse_is_refused tests/test_c10_regression_postgres.py::test_1a_a_conflicting_reuse_refused_on_the_unique_violation_rolls_the_whole_sale_back",
+      "counts": {
+        "collected": 3,
+        "failed": 0,
+        "passed": 3,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:36:54+03:00",
+      "duration_s": 51.5,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-5-213654.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-5-213654.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-5-213654.meta"
+      ],
+      "exit_code": 0,
+      "files": 14,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only.",
+      "paths_sha256": "73b133ff91925983de086d6d1cb7cefb1267575e7bd1e767d1bb406279760b1f",
+      "seal": "1b2b3c9749abee0bfe5fad7ab746dfa044bf868328c0b2d370dc48f4a58e71e7",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-6": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-6-213755.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-6-213755.junit.xml tests/test_c10_hardening_postgres.py::test_6_a_failure_after_the_consumption_rolls_back_the_record_and_the_approval_and_the_same_retry_succeeds tests/test_c10_hardening_postgres.py::test_6_a_concurrent_double_submission_of_an_approved_request_performs_once tests/test_c10_defects_postgres.py::test_1b_a_manager_approval_required_payment_succeeds_and_uses_its_approval_once tests/test_c10_defects_postgres.py::test_1b_the_database_still_refuses_an_approval_required_write_without_a_consumed_approval",
+      "counts": {
+        "collected": 4,
+        "failed": 0,
+        "passed": 4,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:37:55+03:00",
+      "duration_s": 55.6,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-6-213755.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-6-213755.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-6-213755.meta"
+      ],
+      "exit_code": 0,
+      "files": 14,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only.",
+      "paths_sha256": "c6c454868208dd27b12473e0538bac8cce6afaec2ce70d1bc64783bf16b0af73",
+      "seal": "4c29073b2fe77b1f5c02f70c0687b1ee20c746c5106b8eaf7fba6036e77e04dd",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-7": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-7-215758.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-7-215758.junit.xml tests/test_c10_defects_postgres.py tests/test_c10_hardening_postgres.py::test_7_8_no_runtime_role_can_rewrite_delete_or_unguard_the_fingerprints_records_or_chain_with_direct_sql",
+      "counts": {
+        "collected": 12,
+        "failed": 0,
+        "passed": 12,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:57:58+03:00",
+      "duration_s": 142.1,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-7-215758.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-7-215758.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-7-215758.meta"
+      ],
+      "exit_code": 0,
+      "files": 14,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only.",
+      "paths_sha256": "264b13a59abcefe733a2e1a39f0e1c6eb14b6da92c321af48abddbb935b93f11",
+      "seal": "dc4a51962a05c5e1f870ad436bc51045eff6ae25be56ae8d11737b6e0a21b54e",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-8": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-8-214014.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-8-214014.junit.xml tests/test_c10_hardening_postgres.py::test_7_8_no_runtime_role_can_rewrite_delete_or_unguard_the_fingerprints_records_or_chain_with_direct_sql tests/test_financial_records_append_only_postgres.py::test_ac_c10_1_update_delete_truncate_fail_for_every_role_by_grant_and_by_trigger tests/test_financial_authority_postgres.py::test_13_hash_chain_append_only_and_reconciliation_remain_enforced",
+      "counts": {
+        "collected": 9,
+        "failed": 0,
+        "passed": 9,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:40:14+03:00",
+      "duration_s": 112.4,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-8-214014.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-8-214014.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-8-214014.meta"
+      ],
+      "exit_code": 0,
+      "files": 15,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only.",
+      "paths_sha256": "1be7849e599e0985ff95f993ac23559af0e49680c0c5e745b95272ddf52a7693",
+      "seal": "53d01c1dac1d9c6872255554b4ec6bfd7400c533fd6b0bdb9f6f01a31a8551af",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "H-C10-9": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-9-214218.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-9-214218.junit.xml tests/test_c10_defects_postgres.py::test_1c_the_database_requires_the_settlement_writer_to_be_the_payment_writer",
+      "counts": {
+        "collected": 1,
+        "failed": 0,
+        "passed": 1,
+        "skipped": 0
+      },
+      "date": "2026-12-17T21:42:18+03:00",
+      "duration_s": 40.9,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-9-214218.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-9-214218.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/H-C10-9-214218.meta"
+      ],
+      "exit_code": 0,
+      "files": 13,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Disposable PostgreSQL under the production role model with a TEST-ONLY synthetic Owner decision as the financial authority (none exists in production); synthetic fixtures, cash only.",
+      "paths_sha256": "4227a3e16272cc04a11707261e8faac6de2ed859cf9319e9b86ed664272f86ef",
+      "seal": "3f0b448f0bd73e4f8b1b832ac4eba1415d077803684f6a4d6809b8b4998fc1f4",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M10-C10-CLASS": {
+      "changed_paths": 246,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh commerce-postgres /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-C10-CLASS-230907.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-C10-CLASS-230907.junit.xml tests/test_financial_records_append_only_postgres.py::test_the_financial_tables_are_classified_secured_guarded_and_the_role_model_is_clean",
+      "counts": {
+        "collected": 1,
+        "failed": 0,
+        "passed": 1,
+        "skipped": 0
+      },
+      "date": "2026-12-17T23:09:07+03:00",
+      "duration_s": 32.9,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-C10-CLASS-230907.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-C10-CLASS-230907.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-C10-CLASS-230907.meta"
+      ],
+      "exit_code": 0,
+      "files": 3,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "paths_sha256": "3ddde33bfdafbb6e971e2bdd9b45b62b797af070cdb50ffb219973eb45c3023f",
+      "seal": "7726ce97c1155d8f31b6f315cad5112e78193992e3217a0f4d78225286e7db9a",
+      "source": "run",
+      "status": "PASS"
+    },
+    "M10-INFRA-1": {
+      "changed_paths": 246,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-1-232155.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-1-232155.junit.xml tests/test_infrastructure_database.py tests/test_infrastructure_contract.py",
+      "counts": {
+        "collected": 115,
+        "failed": 0,
+        "passed": 115,
+        "skipped": 0
+      },
+      "date": "2026-12-17T23:21:55+03:00",
+      "duration_s": 342.4,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-1-232155.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-1-232155.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-1-232155.meta"
+      ],
+      "exit_code": 0,
+      "files": 9,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Synthetic fixtures on disposable PostgreSQL only — software verification; no real infrastructure dataset is acquired or ingested. The 100 % is the database's enforcement of the mechanism, not a measurement on real assets (none is registered).",
+      "paths_sha256": "6ccaba1a970ae9bf8241905ad617a251b57d257d2e6c7a7999dd9c1ecd63fe52",
+      "seal": "ee40d86cdf2dd491269dbcf88ef0d45cb34ec9efbfd423b5f7ade12b5330229e",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M10-INFRA-10": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-10-224853.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-10-224853.junit.xml tests/test_twin_api_infrastructure.py::test_the_coverage_answer_has_fifteen_explained_states_with_sources_and_the_additive_fields tests/test_twin_api_infrastructure.py::test_without_any_record_every_family_has_an_explicit_state_never_no_infrastructure tests/test_twin_api_infrastructure.py::test_synthetic_records_never_change_a_coverage_state_and_are_labelled_everywhere",
+      "counts": {
+        "collected": 3,
+        "failed": 0,
+        "passed": 3,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:48:53+03:00",
+      "duration_s": 40.7,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-10-224853.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-10-224853.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-10-224853.meta"
+      ],
+      "exit_code": 0,
+      "files": 8,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "paths_sha256": "0799792f4097cc4180f5103213500ba52dd9655af262f26776abb0353c5d498d",
+      "seal": "382731173022a9f28278cd391d8a2d5c5071b5291ca97ff21c496f46c8b89966",
+      "source": "run",
+      "status": "PASS"
+    },
+    "M10-INFRA-11": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-11-224934.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-11-224934.junit.xml tests/test_infrastructure_performance.py",
+      "counts": {
+        "collected": 1,
+        "failed": 0,
+        "passed": 1,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:49:34+03:00",
+      "duration_s": 68.1,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-11-224934.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-11-224934.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-11-224934.meta"
+      ],
+      "exit_code": 0,
+      "files": 8,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Synthetic workload on a shared development host; a comparison, never acceptance against a target.",
+      "paths_sha256": "e5fa001e408a5c904ac7d589af984dccafa4da38a3876f1db1f677c6ee1cc019",
+      "seal": "35a874981dc4fc36fc235d8883ee931fc683fe260668b805c871350ecb575bb0",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M10-INFRA-12": {
+      "date": "2026-12-15",
+      "limitations": "23 §8: \"NOT RUN — not applied (§10)\"; register §11.2 M10-SCHEMA likewise.",
+      "record": "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#8-acceptance-items--separate-lines-engineering-only-no-owner-acceptance",
+      "seal": "1c6d1af1796b7c55e30fc85b0aa708684d7df8fc52af008047de7fddfc68a789",
+      "source": "historical-record",
+      "status": "NOT RUN",
+      "tree": "e2b7e038 + uncommitted"
+    },
+    "M10-INFRA-13": {
+      "changed_paths": 245,
+      "command": "npx --no-install vitest run src/lib/workspace/infrastructure.test.ts --reporter=default --reporter=junit --outputFile.junit=/home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-13-225042.junit.xml",
+      "counts": {
+        "collected": 21,
+        "failed": 0,
+        "passed": 21,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:50:42+03:00",
+      "duration_s": 9.8,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-13-225042.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-13-225042.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-13-225042.meta"
+      ],
+      "exit_code": 0,
+      "files": 4,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Component tests on synthetic fixtures (jsdom) — not a browser run against a live twin API.",
+      "paths_sha256": "9c340f13dfd15a1849122b9d17c69f53af4cda4a7089b67f063b7432a646f50c",
+      "seal": "ccf4f9f65921ec3aea0976d1ca427008509008419ded984b3414e8ae1893a606",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M10-INFRA-2": {
+      "date": "2026-12-15",
+      "limitations": "23 §7: \"NOT VERIFIED — no reference sample\"; register §11.2 M10-INF-POS likewise.",
+      "record": "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#7-quality-requirements-and-their-honest-status-05-68-610",
+      "seal": "278b00c6e65a59ebbb2f5f79fcc3c83765673e705119cd084a8587597acf36cc",
+      "source": "historical-record",
+      "status": "NOT VERIFIED",
+      "tree": "e2b7e038 + uncommitted"
+    },
+    "M10-INFRA-3": {
+      "date": "2026-12-15",
+      "limitations": "23 §7: \"NOT RUN on real data (none). Synthetic: a number, NOT VERIFIED.\"",
+      "record": "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#7-quality-requirements-and-their-honest-status-05-68-610",
+      "seal": "ff2c60eefcbb573083be94c7dc78f33fb74c3404ea94b507843e29796e83bc2f",
+      "source": "historical-record",
+      "status": "NOT RUN",
+      "tree": "e2b7e038 + uncommitted"
+    },
+    "M10-INFRA-4": {
+      "date": "2026-12-15",
+      "limitations": "Register row M10-INF-DATA: \"BLOCKED — external\" (none acquired; agreements and licences outstanding, R-01). 23 §8: M10 Core acceptance BLOCKED.",
+      "record": "docs/insar-city-digital-twin/engineering-acceptance-register.md#112-m9-completion-and-m10--rows-added-2026-12-15",
+      "seal": "029c76ce07a70b790c74199f59a8f79f46b120aac3276cdb3dad853faf6600e2",
+      "source": "historical-record",
+      "status": "BLOCKED",
+      "tree": "10b4fa9 + uncommitted (published as e2b7e038)"
+    },
+    "M10-INFRA-5": {
+      "date": "2026-12-15",
+      "limitations": "23 §7: \"NOT VERIFIED (OD-M10-4)\" — 05 §6.10 names no SLA.",
+      "record": "docs/insar-city-digital-twin/23-m10-critical-infrastructure.md#7-quality-requirements-and-their-honest-status-05-68-610",
+      "seal": "57e71629eaa4134117b347081fc43e4f862b2aa0dac564370c3bde02635d14ff",
+      "source": "historical-record",
+      "status": "NOT VERIFIED",
+      "tree": "e2b7e038 + uncommitted"
+    },
+    "M10-INFRA-6": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-6-223325.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-6-223325.junit.xml tests/test_ingest_infrastructure.py tests/test_infrastructure_reconciliation.py tests/test_infrastructure_sources.py",
+      "counts": {
+        "collected": 44,
+        "failed": 0,
+        "passed": 44,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:33:25+03:00",
+      "duration_s": 183.5,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-6-223325.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-6-223325.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-6-223325.meta"
+      ],
+      "exit_code": 0,
+      "files": 10,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Synthetic fixtures on disposable PostgreSQL only — software verification; no real infrastructure dataset is acquired or ingested. Promotion of a newer source observation to the register, retirement of a record missing from a new source version and review workflows for pending_review observations are not built (23 §12.10).",
+      "paths_sha256": "11c576b7e5fb6ce32a47c877f4fbad8197a55c078bbe538219bbb23921d4e097",
+      "seal": "20a3619ff205bf0b77c3fd30412a6c5d9f1851d0a73566519ec68b07620b12fd",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M10-INFRA-7": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-7-223628.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-7-223628.junit.xml tests/test_infrastructure_migration_0027.py tests/test_infrastructure_reconciliation.py::test_a_dam_keeps_one_physical_identity_and_its_internal_components_are_linked_c4",
+      "counts": {
+        "collected": 7,
+        "failed": 0,
+        "passed": 7,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:36:28+03:00",
+      "duration_s": 110.5,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-7-223628.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-7-223628.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-7-223628.meta"
+      ],
+      "exit_code": 0,
+      "files": 9,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Synthetic fixtures on disposable PostgreSQL only — software verification; no real infrastructure dataset is acquired or ingested.",
+      "paths_sha256": "70b302f6af9115e26758302015315d5e63124f1fdca6fce750707d64efeab2ce",
+      "seal": "e6d3e682f109f8bbec41829300fa9ec5d6e326e39d0d61633890543b00ed7e18",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M10-INFRA-8": {
+      "changed_paths": 245,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-8-223819.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-8-223819.junit.xml tests/test_infrastructure_owner_decisions.py",
+      "counts": {
+        "collected": 12,
+        "failed": 0,
+        "passed": 12,
+        "skipped": 0
+      },
+      "date": "2026-12-17T22:38:19+03:00",
+      "duration_s": 108.5,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-8-223819.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-8-223819.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-8-223819.meta"
+      ],
+      "exit_code": 0,
+      "files": 8,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Synthetic test Owner key in disposable databases only: no real Owner key is registered and no real decision exists, so every C4 path stays closed in any standing database.",
+      "paths_sha256": "90b1962443f11040ebe0ac0efa2120ac6deaa21818fd861a9b3407e744c3dadb",
+      "seal": "48b88ed1897851de24bf4767882ede1bc39a5d959f014c744262af39d0748226",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    },
+    "M10-INFRA-9": {
+      "changed_paths": 246,
+      "command": "bash /home/valencen/src/PE/dev/audit/runner.sh twin /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-9-231042.log /home/valencen/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-9-231042.junit.xml tests/test_infrastructure_database.py tests/test_twin_api_infrastructure.py",
+      "counts": {
+        "collected": 50,
+        "failed": 0,
+        "passed": 50,
+        "skipped": 0
+      },
+      "date": "2026-12-17T23:10:42+03:00",
+      "duration_s": 534.8,
+      "evidence": [
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-9-231042.log",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-9-231042.junit.xml",
+        "~/.local/share/pe-evidence/2026-12-17-m12/audit/M10/M10-INFRA-9-231042.meta"
+      ],
+      "exit_code": 0,
+      "files": 10,
+      "head": "f224fb260a3a3263d2cc5498041cac79c1df473d",
+      "limitations": "Synthetic fixtures on disposable PostgreSQL only — software verification; no real infrastructure dataset is acquired or ingested.",
+      "paths_sha256": "b183e1c76274bb9a74f81ad64edf9fc9f0c0aef0c0d38c89de1ffd53a594ee0d",
+      "seal": "3d6bf91ea3c50da45e318a7d66aa6ae4f30ba91ee41ae1ea39f789149aba40fd",
+      "source": "run",
+      "status": "PASS WITH LIMITATIONS"
+    }
+  },
+  "milestone": "M10",
+  "schema": "pe-audit-result/1"
+}

@@ -7,15 +7,28 @@
  * THE BUILDING RULE. A shop is drawn under a building marker ONLY when
  *   1. Commerce lists it for that building — which Commerce does only when the twin LINKED the shop's reference to that
  *      exact canonical `wsp_id` (never proximity, never a candidate footprint, never a derived id), and
- *   2. the twin itself confirms, NOW, the identity (verifyIdentity — FAIL CLOSED): the answer of
- *      `GET /v1/assets/{wsp_id}` is a well-formed object for exactly that canonical identity, kind `building`, status
- *      `active`, an origin class that is known and not `simulated`, an admission record present
- *      (`admission_record.present === true`), and an `identity` block whose `status` is `active` and whose `current`
- *      is a well-formed array of canonical identities containing the identity itself (its own current identity).
- *      Anything missing, malformed, of another shape, not a building, simulated, retired / inactive / withdrawn,
- *      unresolved (404), or a twin timeout / outage → NO marker. A missing field is never read as "active".
- *   3. the identity is in a tile feature that is drawn NOW and its anchor is inside the current view (selectMarkers):
+ *   2. the WEESPAS door verified the identity server-side at the Twin registry for that very answer (the building entry
+ *      carries `identity.state === "eligible"`; every other building arrives as `withheld`, WITHOUT cards), and
+ *   3. the twin itself confirms, NOW, the identity to this client (verifyIdentity — FAIL CLOSED, the full lifecycle):
+ *      the answer of `GET /v1/assets/{wsp_id}` is a well-formed object for exactly that canonical identity, kind
+ *      `building`, status `active`, PERMANENT (`identity.permanent === true`), with a CURRENT validity period
+ *      (`identity.valid_from` ≤ now < `identity.valid_to` where set), an admission record present, EXACTLY ONE current
+ *      identity which is itself (`identity.current` = [wsp_id]; zero or several → withheld), and the twin's own
+ *      server-side verdict `discovery_eligibility` (contract `pe-twin-discovery-eligibility/1`) says `eligible: true`
+ *      with the origin class on the EXPLICIT allowlist of the twin's environment.
+ *      THE TWO TAPS are the SERVERS' environment settings, never a build flag of this client: a production twin admits
+ *      real-data origins only; a development twin additionally admits DEVELOPMENT identities (origin `simulated`,
+ *      `development_data: true`) — those markers, popups and cards are labelled "Development data". A simulated
+ *      origin answered by a production twin, or without the development flag, is refused here as well.
+ *      Anything missing, malformed, of another shape, not a building, provisional, retired / inactive / withdrawn,
+ *      expired, ambiguous, unresolved (404), or a twin timeout / outage → NO marker. A missing field is never read as
+ *      "active".
+ *   4. the identity is in a tile feature that is drawn NOW and its anchor is inside the current view (selectMarkers):
  *      cached data never creates a marker off the visible set.
+ *
+ * SYNTHETIC PROVENANCE. Every card and product keeps the contract's `provenance.development_data` (true / false /
+ * null = unknown); every surface that shows one labels it (provenanceLabel): "Development data" / "Provenance
+ * unavailable". An absent indicator is UNKNOWN — never genuine.
  *
  * FRESHNESS. Commerce cards and twin verdicts are cached per SESSION (key = telemetry token's `sid` + `ae`); a new
  * session, epoch or token drops every cached entry. Entries live CACHE_TTL_MS; eligible identities in view are
@@ -45,6 +58,22 @@ export const SIMULATED_PLACEMENT_LABEL = "simulated_development_placement";
 const CANONICAL_BUILDING = /^wsp:building:[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 const CANONICAL_ANY = /^wsp:[a-z_]+:[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 const ORIGINS = new Set(["satellite_derived", "field_observation", "external_reference"]);
+const DEVELOPMENT_ORIGINS = new Set(["simulated"]);
+export const ELIGIBILITY_CONTRACT = "pe-twin-discovery-eligibility/1";
+export const DEVELOPMENT_LABEL = "Development data";
+export const PROVENANCE_UNKNOWN_LABEL = "Provenance unavailable";
+
+/** Synthetic provenance of a card / product: true = development-generated, false = not recorded, null = UNKNOWN. */
+export interface Provenance { development_data: boolean | null }
+/** The label every surface shows for a record that is not positively genuine; null for a genuine one. */
+export function provenanceLabel(p: Provenance | null | undefined): string | null {
+  if (p?.development_data === false) return null;
+  return p?.development_data === true ? DEVELOPMENT_LABEL : PROVENANCE_UNKNOWN_LABEL;
+}
+const parseProvenance = (raw: unknown): Provenance => {
+  const flag = obj(raw)?.development_data;
+  return { development_data: flag === true ? true : flag === false ? false : null };
+};
 
 export interface DiscoveryRating { average: number | null; count: number | null; available: boolean; basis: "verified_purchase"; scope: "seller" }
 export interface DiscoveryBuilding { wsp_id: string; floor: string | null; unit: string | null; shop_number: string | null; entrance: string | null; wayfinding: string | null }
@@ -60,6 +89,18 @@ export interface DiscoveryCard {
   building: DiscoveryBuilding | null;
   neighbourhood: { slug: string; name: string } | null;
   rating: DiscoveryRating;
+  provenance: Provenance;
+  /** The Weespas door's registry verdict on the building Commerce names for this shop; null when it names none.
+   *  `building` is kept ONLY for "eligible" — a withheld / unverified association is never shown as a building. */
+  link: BuildingLink | null;
+}
+export interface BuildingLink { state: "eligible" | "ineligible" | "unverified"; development: boolean; reason: string | null }
+/** What a card says about where the shop is — a building only when the registry confirmed it. */
+export function whereNote(c: DiscoveryCard): string {
+  if (c.building && c.link?.state === "eligible") return c.link.development ? "In a building (development identity, confirmed by the twin)" : "In a building (linked and confirmed by the twin)";
+  if (c.link?.state === "unverified") return "Building link could not be checked (the twin did not answer) — withheld";
+  if (c.link?.state === "ineligible") return "Building link withheld — the twin did not confirm the identity";
+  return c.location.status === "mapped" ? "Own published location — not linked to a building" : "No published location";
 }
 export interface StreetCard extends DiscoveryCard { street: { along_m: number; offset_m: number } }
 export interface ShopDetail extends DiscoveryCard {
@@ -72,7 +113,7 @@ export interface ComparedShop extends ShopDetail {
 export interface ProductCard {
   id: string; shop_id: string; business_id: string; title: string; description: string | null; media_urls: string[];
   product_category: string | null; currency: string; price_cents: number; effective_price_cents: number; in_stock: boolean;
-  has_variants: boolean; shop: DiscoveryCard;
+  has_variants: boolean; shop: DiscoveryCard; provenance: Provenance;
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
@@ -91,7 +132,14 @@ export function parseCard(raw: unknown): DiscoveryCard | null {
   const b = obj(r.building);
   const nb = obj(r.neighbourhood);
   const wsp = b ? str(b.wsp_id) : null;
-  const building = b && wsp && CANONICAL_ANY.test(wsp)
+  // the door's verdict: an association is kept only when it says "eligible" with a boolean development flag —
+  // a card naming a building WITHOUT that verdict is withheld here too (fail closed)
+  const bi = obj(r.building_identity);
+  const confirmed = bi?.state === "eligible" && typeof bi.development_data === "boolean";
+  const link: BuildingLink | null = confirmed ? { state: "eligible", development: bi!.development_data === true, reason: null }
+    : bi ? { state: bi.state === "unverified" ? "unverified" : "ineligible", development: false, reason: str(bi.reason) }
+    : b ? { state: "ineligible", development: false, reason: "door-verdict-missing" } : null;
+  const building = confirmed && b && wsp && CANONICAL_BUILDING.test(wsp)
     ? { wsp_id: wsp, floor: str(b.floor), unit: str(b.unit), shop_number: str(b.shop_number), entrance: str(b.entrance), wayfinding: str(b.wayfinding) }
     : null;
   const lat = num(loc.lat), lng = num(loc.lng);
@@ -106,6 +154,8 @@ export function parseCard(raw: unknown): DiscoveryCard | null {
     rating: rat.available === true
       ? { average: num(rat.average), count: num(rat.count) ?? 0, available: true, basis: "verified_purchase", scope: "seller" }
       : { average: null, count: null, available: false, basis: "verified_purchase", scope: "seller" },
+    provenance: parseProvenance(r.provenance),
+    link: building ? link : link && link.state === "eligible" ? { state: "ineligible", development: false, reason: "not-canonical" } : link,
   };
 }
 
@@ -134,6 +184,8 @@ export function parseProduct(raw: unknown): ProductCard | null {
     product_category: str(r.product_category), currency: str(r.currency) ?? "", price_cents: num(r.price_cents) ?? 0,
     effective_price_cents: num(r.effective_price_cents) ?? num(r.price_cents) ?? 0, in_stock: r.in_stock === true,
     has_variants: r.has_variants === true, shop,
+    // a product is development data when it says so, or when its shop is; unknown stays unknown
+    provenance: shop.provenance.development_data === true ? { development_data: true } : parseProvenance(r.provenance),
   };
 }
 
@@ -203,11 +255,16 @@ export interface BuildingsAnswer {
   answered: string[];
   partial: boolean;
   reason: string | null;
+  /** Buildings with shops whose identity the Weespas door did NOT confirm at the registry (no cards came). */
+  withheld?: Map<string, ServerWithheld>;
+  /** Identity → the door's verdict says it is a DEVELOPMENT identity. */
+  development?: Map<string, boolean>;
 }
+export interface ServerWithheld { state: "ineligible" | "unverified"; reason: string; shops: number }
 
 /** Ask for the cards of these buildings, BATCH identities per request. Never rejects. */
 export async function fetchDiscoveryBuildings(wspIds: readonly string[], fetcher: typeof fetch = fetch): Promise<BuildingsAnswer> {
-  const out: BuildingsAnswer = { byWsp: new Map(), answered: [], partial: false, reason: null };
+  const out: BuildingsAnswer = { byWsp: new Map(), answered: [], partial: false, reason: null, withheld: new Map(), development: new Map() };
   const ids = [...new Set(wspIds)].filter((w) => CANONICAL_BUILDING.test(w));
   if (!getTelemetryToken() || ids.length === 0) return out;
   const batches: string[][] = [];
@@ -226,7 +283,20 @@ export async function fetchDiscoveryBuildings(wspIds: readonly string[], fetcher
       if (!e || !wsp || !asked.has(wsp) || !Array.isArray(e.shops)) continue;      // only what was asked
       const cards = (e.shops as unknown[]).map(parseCard)
         .filter((c): c is DiscoveryCard => c !== null && c.building?.wsp_id === wsp);   // each card names THIS building
-      if (cards.length) out.byWsp.set(wsp, cards);
+      if (!cards.length) continue;
+      // the door's own server-side verdict must be there, positively: an entry without it is withheld (fail closed)
+      const id = obj(e.identity);
+      if (id?.state === "eligible" && typeof id.development_data === "boolean") {
+        out.byWsp.set(wsp, cards);
+        out.development!.set(wsp, id.development_data);
+      } else out.withheld!.set(wsp, { state: "ineligible", reason: "door-verdict-missing", shops: cards.length });
+    }
+    for (const entry of Array.isArray(a.body.withheld) ? a.body.withheld as unknown[] : []) {
+      const e = obj(entry);
+      const wsp = e ? str(e.wsp_id) : null;
+      if (!e || !wsp || !asked.has(wsp)) continue;
+      out.byWsp.delete(wsp);                                                         // never both
+      out.withheld!.set(wsp, { state: e.state === "unverified" ? "unverified" : "ineligible", reason: str(e.reason) ?? "withheld", shops: num(e.shops) ?? 0 });
     }
     out.answered.push(...batch);
   }));
@@ -235,11 +305,18 @@ export async function fetchDiscoveryBuildings(wspIds: readonly string[], fetcher
 
 // ---- the twin's independent identity verification (FAIL CLOSED) -----------------------------------------------------
 export type IdentityState = "eligible" | "ineligible" | "unverified";
-export interface IdentityVerdict { state: IdentityState; reason: string }
+export interface IdentityVerdict { state: IdentityState; reason: string; /** a DEVELOPMENT identity (development tap only) */ development?: boolean }
 
-/** Is this twin answer, for `wspId`, an ACTIVE, ADMITTED, non-simulated building that is its own current identity?
+const instant = (v: unknown): number | null => {
+  if (typeof v !== "string" || !v) return null;
+  const t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T00:00:00Z` : v);
+  return Number.isFinite(t) ? t : null;
+};
+
+/** Is this twin answer, for `wspId`, an ACTIVE, PERMANENT, currently VALID, ADMITTED building that is its ONE current
+ *  identity, on the origin allowlist of the twin's environment (its server-side `discovery_eligibility` verdict)?
  *  Every check must pass positively; a missing or malformed field fails. */
-export function verifyIdentity(raw: unknown, wspId: string): IdentityVerdict {
+export function verifyIdentity(raw: unknown, wspId: string, now: number = Date.now()): IdentityVerdict {
   const no = (reason: string): IdentityVerdict => ({ state: "ineligible", reason });
   if (!CANONICAL_BUILDING.test(wspId)) return no("not-canonical");
   const a = obj(raw);
@@ -248,8 +325,8 @@ export function verifyIdentity(raw: unknown, wspId: string): IdentityVerdict {
   if (a.kind !== "building") return no("not-building");
   if (a.status !== "active") return no("inactive");
   if (typeof a.origin_class !== "string") return no("origin-missing");
-  if (a.origin_class === "simulated") return no("simulated");
-  if (!ORIGINS.has(a.origin_class)) return no("origin-unknown");
+  const origin = a.origin_class;
+  if (!ORIGINS.has(origin) && !DEVELOPMENT_ORIGINS.has(origin)) return no("origin-unknown");
   const adm = obj(a.admission_record);
   if (!adm || typeof adm.present !== "boolean") return no("admission-unknown");
   if (adm.present !== true) return no("not-admitted");
@@ -257,12 +334,34 @@ export function verifyIdentity(raw: unknown, wspId: string): IdentityVerdict {
   if (!id) return no("identity-missing");
   if (id.wsp_id !== wspId) return no("identity-other");
   if (id.status !== "active") return no("identity-inactive");
+  if (id.permanent !== true) return no("not-permanent");                       // provisional / missing: never permanent
+  if (id.valid_from !== null && id.valid_from !== undefined) {                 // a null start is an open start
+    const from = instant(id.valid_from);
+    if (from === null) return no("validity-unknown");
+    if (from > now) return no("not-yet-valid");
+  }
+  if (id.valid_to !== null && id.valid_to !== undefined) {
+    const to = instant(id.valid_to);
+    if (to === null) return no("validity-unknown");
+    if (to <= now) return no("expired");
+  }
   const current = id.current;
   if (!Array.isArray(current)) return no("identity-current-malformed");
   if (current.length === 0) return no("identity-current-empty");
   if (!current.every((c) => typeof c === "string" && CANONICAL_ANY.test(c))) return no("identity-current-malformed");
-  if (!current.includes(wspId)) return no("not-own-current");
-  return { state: "eligible", reason: "confirmed" };
+  if (current.length !== 1) return no("ambiguous-current-identity");           // exactly one, never several
+  if (current[0] !== wspId) return no("not-own-current");
+  // the twin's own server-side verdict for ITS environment (the tap) — required, well-formed, positive
+  const e = obj(a.discovery_eligibility);
+  if (!e || e.contract !== ELIGIBILITY_CONTRACT) return no("eligibility-missing");
+  if ((e.environment !== "production" && e.environment !== "development") || typeof e.eligible !== "boolean"
+    || typeof e.development_data !== "boolean" || !Array.isArray(e.origin_allowlist) || e.origin_class !== origin) return no("eligibility-malformed");
+  if (e.eligible !== true) return no(DEVELOPMENT_ORIGINS.has(origin) ? "simulated" : "twin-refused");
+  if (e.current_identities !== 1 || e.permanent !== true || e.valid_now !== true) return no("eligibility-inconsistent");
+  if (!e.origin_allowlist.includes(origin)) return no("origin-not-allowlisted");
+  const development = e.development_data || DEVELOPMENT_ORIGINS.has(origin);
+  if (development && e.environment !== "development") return no("simulated");  // production never admits development data
+  return { state: "eligible", reason: "confirmed", development };
 }
 
 /** Ask the twin about one identity, bounded by `timeoutMs`. A 404 is "unresolved" (ineligible); a timeout, an outage,
@@ -300,6 +399,9 @@ export class DiscoveryCache {
   key: string | null = null;
   readonly cards = new Map<string, Timed<DiscoveryCard[]>>();
   readonly verdicts = new Map<string, Timed<IdentityVerdict>>();
+  /** Buildings the Weespas door withheld (its server-side registry check), and the door's development flags. */
+  readonly serverWithheld = new Map<string, Timed<ServerWithheld>>();
+  readonly serverDevelopment = new Map<string, boolean>();
   constructor(readonly ttlMs = CACHE_TTL_MS) {}
 
   /** Bind to a session; a different session / epoch / token drops everything. Returns true when it was reset. */
@@ -308,6 +410,8 @@ export class DiscoveryCache {
     this.key = key;
     this.cards.clear();
     this.verdicts.clear();
+    this.serverWithheld.clear();
+    this.serverDevelopment.clear();
     return true;
   }
   fresh<T>(m: Map<string, Timed<T>>, k: string, now: number): T | undefined {
@@ -317,6 +421,21 @@ export class DiscoveryCache {
   /** Cards of `wsp` if fresh; [] when Commerce answered "no shops" for it (fresh). */
   cardsOf(wsp: string, now: number) { return this.fresh(this.cards, wsp, now); }
   verdictOf(wsp: string, now: number) { return this.fresh(this.verdicts, wsp, now); }
+  withheldOf(wsp: string, now: number) { return this.fresh(this.serverWithheld, wsp, now); }
+  /** Store one answered identity of a buildings answer. An UNVERIFIED one is not cached as cards (asked again). */
+  setAnswer(wsp: string, a: BuildingsAnswer, now: number) {
+    const held = a.withheld?.get(wsp);
+    if (held) {
+      this.serverWithheld.set(wsp, { value: held, at: now });
+      if (held.state === "unverified") this.cards.delete(wsp); else this.cards.set(wsp, { value: [], at: now });
+      this.serverDevelopment.delete(wsp);
+      return;
+    }
+    this.serverWithheld.delete(wsp);
+    this.cards.set(wsp, { value: a.byWsp.get(wsp) ?? [], at: now });
+    const dev = a.development?.get(wsp);
+    if (dev === undefined) this.serverDevelopment.delete(wsp); else this.serverDevelopment.set(wsp, dev);
+  }
   /** An identity that changed (another verdict) loses its cards too: they are asked again. */
   setVerdict(wsp: string, v: IdentityVerdict, now: number) {
     const prev = this.verdicts.get(wsp)?.value;
@@ -337,8 +456,10 @@ export interface DiscoveryBuildings {
   /** … of which the twin could not be asked (timeout / outage): unverified, not refused. */
   unverified: number;
   loading: boolean;
+  /** The shown identities that are DEVELOPMENT identities (development tap): labelled "Development data". */
+  development: ReadonlySet<string>;
 }
-const NONE: DiscoveryBuildings = { byWsp: new Map(), partial: false, reason: null, withheld: 0, unverified: 0, loading: false };
+const NONE: DiscoveryBuildings = { byWsp: new Map(), partial: false, reason: null, withheld: 0, unverified: 0, loading: false, development: new Set() };
 
 export interface BuildingsDeps {
   fetchBuildings?: typeof fetchDiscoveryBuildings;
@@ -352,15 +473,21 @@ export interface BuildingsDeps {
 export function deriveShown(visible: readonly string[], cache: DiscoveryCache, now: number, unverified: ReadonlySet<string>,
   partial: { on: boolean; reason: string | null }, loading: boolean): DiscoveryBuildings {
   const byWsp = new Map<string, DiscoveryCard[]>();
+  const development = new Set<string>();
   let withheld = 0, unv = 0;
   for (const w of new Set(visible)) {
+    const held = cache.withheldOf(w, now);                 // the door's registry check refused / could not check it
+    if (held) { withheld += 1; if (held.state === "unverified") unv += 1; continue; }
     const cards = cache.cardsOf(w, now);
     if (!cards || cards.length === 0) continue;
     const v = cache.verdictOf(w, now);
-    if (v?.state === "eligible") byWsp.set(w, cards);
-    else { withheld += 1; if (!v || unverified.has(w)) unv += 1; }
+    if (v?.state === "eligible") {
+      byWsp.set(w, cards);
+      // development when EITHER check says so (the label is never lost to a disagreement)
+      if (v.development === true || cache.serverDevelopment.get(w) === true) development.add(w);
+    } else { withheld += 1; if (!v || unverified.has(w)) unv += 1; }
   }
-  return { byWsp, partial: partial.on, reason: partial.reason, withheld, unverified: unv, loading };
+  return { byWsp, partial: partial.on, reason: partial.reason, withheld, unverified: unv, loading, development };
 }
 
 /**
@@ -414,7 +541,7 @@ export function useDiscoveryBuildings(wspIds: readonly string[], key: string, en
         const a = needCards.length ? await fetchB(needCards) : { byWsp: new Map(), answered: [], partial: false, reason: null } as BuildingsAnswer;
         if (session() !== sk) return;                                  // another session meanwhile: discard, never merge
         const t1 = now();
-        for (const w of a.answered) cache.current.cards.set(w, { value: a.byWsp.get(w) ?? [], at: t1 });
+        for (const w of a.answered) cache.current.setAnswer(w, a, t1);
         partialRef.current = a.partial ? { on: true, reason: a.reason } : needCards.length ? { on: false, reason: null } : partialRef.current;
         const withShops = visible.filter((w) => (cache.current.cardsOf(w, t1)?.length ?? 0) > 0);
         const toCheck = withShops.filter(stale);
@@ -447,11 +574,12 @@ export function useDiscoveryBuildings(wspIds: readonly string[], key: string, en
 
 // ---- markers: only for features drawn NOW and inside the view ---------------------------------------------------------
 export interface MarkerInput { wsp: string; lon: number; lat: number; top: number }
-export interface BuildingMarker { wspId: string; lon: number; lat: number; top: number; count: number }
+export interface BuildingMarker { wspId: string; lon: number; lat: number; top: number; count: number; /** a DEVELOPMENT identity */ development: boolean }
 
-/** One marker per eligible canonical building, from the features of the drawn tiles only, inside `bbox` only. */
+/** One marker per eligible canonical building, from the features of the drawn tiles only, inside `bbox` only.
+ *  `development`: the eligible identities that are development identities (their markers are labelled). */
 export function selectMarkers(features: Iterable<MarkerInput>, eligible: ReadonlyMap<string, DiscoveryCard[]>,
-  bbox: readonly [number, number, number, number] | null): BuildingMarker[] {
+  bbox: readonly [number, number, number, number] | null, development: ReadonlySet<string> = new Set()): BuildingMarker[] {
   const out: BuildingMarker[] = [];
   if (!bbox) return out;
   const [w, s, e, n] = bbox;
@@ -461,7 +589,7 @@ export function selectMarkers(features: Iterable<MarkerInput>, eligible: Readonl
     if (!cards || cards.length === 0 || seen.has(f.wsp)) continue;
     if (!(f.lon >= w && f.lon <= e && f.lat >= s && f.lat <= n)) continue;
     seen.add(f.wsp);
-    out.push({ wspId: f.wsp, lon: f.lon, lat: f.lat, top: f.top, count: cards.length });
+    out.push({ wspId: f.wsp, lon: f.lon, lat: f.lat, top: f.top, count: cards.length, development: development.has(f.wsp) });
   }
   return out;
 }
@@ -520,11 +648,25 @@ export async function fetchShops(f: ShopFilters, opts: { bbox?: string; cursor?:
   return listOf(await askDiscovery("/shops", params, fetcher), "shops", parseCard);
 }
 
-export async function fetchProducts(f: ShopFilters & { shop_id?: string }, opts: { cursor?: string; limit?: number } = {}, fetcher: typeof fetch = fetch): Promise<ListAnswer<ProductCard>> {
-  const params: [string, string][] = [...filterParams(f), ["limit", String(opts.limit ?? 30)]];
-  if (f.shop_id) params.push(["shop_id", f.shop_id]);
+export async function fetchProducts(f: ShopFilters & { shop_id?: string }, opts: { cursor?: string; limit?: number; bbox?: string; ids?: readonly string[] } = {}, fetcher: typeof fetch = fetch): Promise<ListAnswer<ProductCard>> {
+  const { shop_id: shopId, ...rest } = f;
+  const params: [string, string][] = [...filterParams(rest), ["limit", String(opts.limit ?? 30)]];
+  if (shopId) params.push(["shop_id", shopId]);
+  if (opts.bbox) params.push(["bbox", opts.bbox]);
   if (opts.cursor) params.push(["cursor", opts.cursor]);
-  return listOf(await askDiscovery("/products", params.filter(([k]) => k !== "shop_id" || !!f.shop_id), fetcher), "products", parseProduct);
+  for (const id of opts.ids ?? []) params.push(["id", id]);
+  return listOf(await askDiscovery("/products", params, fetcher), "products", parseProduct);
+}
+
+export const PRODUCT_COMPARE_MAX = 4;
+/** Up to four products side by side: exactly the chosen ones that are still discoverable, in the chosen order. */
+export async function fetchProductCompare(ids: readonly string[], fetcher: typeof fetch = fetch): Promise<ListAnswer<ProductCard>> {
+  const chosen = [...new Set(ids)].slice(0, PRODUCT_COMPARE_MAX);
+  if (chosen.length === 0) return { items: [], state: "ok", reason: null, nextCursor: null };
+  const a = await fetchProducts({}, { ids: chosen, limit: 50 }, fetcher);
+  // only what was chosen (an answer never adds a product), in the chosen order
+  if (a.items) a.items = a.items.filter((x) => chosen.includes(x.id)).sort((x, y) => chosen.indexOf(x.id) - chosen.indexOf(y.id));
+  return a;
 }
 
 export interface Neighbourhoods { items: { slug: string; name: string }[] | null; basis: string | null; wards: { available: boolean; reason: string } | null; state: ListAnswer<unknown>["state"]; reason: string | null }
@@ -537,7 +679,7 @@ export async function fetchNeighbourhoods(fetcher: typeof fetch = fetch): Promis
            wards: wards ? { available: wards.available === true, reason: str(wards.reason) ?? "" } : null };
 }
 
-/** Unlinked shops with a valid published point: standalone points (never building markers). */
+/** Shops with no CONFIRMED building and a valid published point: standalone points (never building markers). */
 export function standalonePoints(cards: readonly DiscoveryCard[] | null): DiscoveryCard[] {
   return (cards ?? []).filter((c) => c.building === null && c.location.status === "mapped" && c.location.lat !== null && c.location.lng !== null);
 }

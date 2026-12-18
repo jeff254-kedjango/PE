@@ -65,6 +65,8 @@ MIGRATION_CREATED_TABLES = frozenset({
     "listing_building_identity",                                           # f9a0b1c2d3e4 (M5.2 Workstream 2)
     "property_documents", "property_document_events",                      # a0b1c2d3e4f5 (owner-shared documents)
     "property_document_access_log",                                        # c1d2e3f4a5b6 (document row security)
+    "sf_member_grants", "sf_conversations", "sf_prompts", "sf_messages",   # e3f4a5b6c7d8 (the shop floor, M12 /
+    "sf_attachments", "sf_calls", "sf_blocks", "sf_reports", "sf_erased_files",   # WP-C12)
 })
 # Columns the post-baseline revisions add to LEGACY tables (op.add_column), with the revision.
 MIGRATION_ADDED_COLUMNS = {
@@ -72,6 +74,8 @@ MIGRATION_ADDED_COLUMNS = {
     ("properties", "verified_at"): "c3d4e5f6a7b8",
     ("users", "phone_verified_at"): "c9d0e1f2a3b4",
     ("users", "auth_epoch"): "a9b0c1d2e3f4",
+    ("users", "shop_presence_visibility"): "e3f4a5b6c7d8",      # M12 / WP-C12: what a person lets shops see
+    ("users", "share_phone_with_shops"): "e3f4a5b6c7d8",
 }
 # Without these a database is not a Weespas legacy database at all (refused, not "repaired").
 REQUIRED_CORE_TABLES = frozenset({"users", "properties", "property_categories", "agents", "addresses"})

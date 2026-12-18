@@ -190,7 +190,7 @@ def test_an_installed_database_complies_with_the_model(separated):
         assert len(owners) >= 30 and set(owners.values()) == {separated.model.owner}
         assert c.execute(text("SELECT rolcanlogin FROM pg_roles WHERE rolname = :r"),
                          {"r": separated.model.owner}).scalar() is False
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "d2e3f4a5b6c7"
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "e3f4a5b6c7d8"
         fn_owners = {r[0] for r in c.execute(text("""SELECT pg_get_userbyid(p.proowner) FROM pg_trigger t
                      JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_class k ON k.oid = t.tgrelid
                      WHERE NOT t.tgisinternal AND k.relnamespace = 'public'::regnamespace"""))}
@@ -488,9 +488,9 @@ def test_production_start_up_refuses_an_unmigrated_or_unguarded_database(fresh_s
     with eng.begin() as c:
         c.execute(text("UPDATE alembic_version SET version_num = 'd7e8f9a0b1c2'"))
     r = _boot(sep)
-    assert r.returncode == 3 and "requires d2e3f4a5b6c7" in r.stdout, r.stdout[-2000:]
+    assert r.returncode == 3 and "requires e3f4a5b6c7d8" in r.stdout, r.stdout[-2000:]
     with eng.begin() as c:
-        c.execute(text("UPDATE alembic_version SET version_num = 'd2e3f4a5b6c7'"))
+        c.execute(text("UPDATE alembic_version SET version_num = 'e3f4a5b6c7d8'"))
         c.execute(text("ALTER TABLE payment_ledger DISABLE TRIGGER trg_payment_ledger_no_update"))
     r = _boot(sep)
     assert r.returncode == 3 and "trg_payment_ledger_no_update on payment_ledger is DISABLED" in r.stdout
@@ -601,7 +601,7 @@ def test_a_previous_release_database_moves_into_the_model(pg_cluster, releases):
         seed_rows(legacy_url, tag[:4])
         eng = create_engine(sep.admin_url)
         with eng.connect() as c:
-            before = {t: c.execute(text(f"SELECT * FROM {t} ORDER BY 1")).all()
+            before = {t: [dict(r) for r in c.execute(text(f"SELECT * FROM {t} ORDER BY 1")).mappings()]
                       for t in ("users", "payment_intent", "payment_ledger", "notification_audit")}
             owners = {r[0] for r in c.execute(text("""SELECT DISTINCT pg_get_userbyid(relowner) FROM pg_class
                       c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE nspname = 'public' AND relkind = 'r'"""))}
@@ -636,8 +636,18 @@ def test_a_previous_release_database_moves_into_the_model(pg_cluster, releases):
         assert r.returncode == 0 and "upgrade: OK" in r.stdout, r.stdout[-3000:] + r.stderr[-3000:]
 
         with eng.connect() as c:
-            after = {t: c.execute(text(f"SELECT * FROM {t} ORDER BY 1")).all() for t in before}
-            assert after == before                                         # every row intact
+            after = {t: [dict(r) for r in c.execute(text(f"SELECT * FROM {t} ORDER BY 1")).mappings()]
+                     for t in before}
+            # every row intact: the same rows, and every column the previous release had holds the same value
+            for t in before:
+                assert len(after[t]) == len(before[t]), t
+                assert [{k: row[k] for k in old} for old, row in zip(before[t], after[t])] == before[t], t
+            # the only columns the upgrade added to these tables are the two of e3f4a5b6c7d8 (WP-C12), and an
+            # existing user receives their fail-closed defaults (pseudonymous presence, phone not shared)
+            added = {t: {k: row[k] for k in row if k not in old}
+                     for t in before for old, row in zip(before[t], after[t])}
+            assert added == {"users": {"shop_presence_visibility": "pseudonymous", "share_phone_with_shops": False},
+                             "payment_intent": {}, "payment_ledger": {}, "notification_audit": {}}
             assert P.audit(c, sep.model) == []
         rt = create_engine(sep.url(sep.app))
         with rt.connect() as c:

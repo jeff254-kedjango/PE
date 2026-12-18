@@ -94,6 +94,23 @@ def test_apply_refuses_without_opt_in_marker_or_with_a_privileged_login(stack, c
     assert {k: S.table_fingerprint(stack, k) for k in ("weespas", "commerce")} == before
 
 
+def test_an_operator_hold_stops_new_phases_and_writes_nothing(stack, cli):
+    """<state dir>/HOLD: an empty file holds every --apply phase; a file naming phases holds only those."""
+    S.install_write_trap(stack)
+    before = {k: S.table_fingerprint(stack, k) for k in ("weespas", "commerce")}
+    Path(cli.state_dir).mkdir(parents=True, exist_ok=True)
+    hold = Path(cli.state_dir) / "HOLD"
+    hold.write_text("")
+    for phase, py in (("accounts", "weespas"), ("commerce", "commerce"), ("sales", "commerce")):
+        r = cli("--apply", "--phase", phase, "--profile", "test", py=py)
+        assert r.returncode == 3 and "held" in r.stderr and TRAP not in r.stderr, (phase, r.stderr[-500:])
+    hold.write_text("commerce sales\n")
+    r = cli("--apply", "--phase", "commerce", "--profile", "test")
+    assert r.returncode == 3 and "holds phase commerce" in r.stderr
+    assert {k: S.table_fingerprint(stack, k) for k in ("weespas", "commerce")} == before
+    assert cli("--dry-run", "--profile", "test").returncode == 0          # a dry run is never held
+
+
 def test_dry_run_writes_nothing(stack, cli):
     S.install_write_trap(stack)
     before = {k: S.table_fingerprint(stack, k) for k in ("weespas", "commerce")}
@@ -102,7 +119,10 @@ def test_dry_run_writes_nothing(stack, cli):
     out = json.loads(r.stdout)
     assert out["writes"] == 0 and out["apply_permitted"] is True
     assert out["facts"]["twin"]["admitted_building_identities"] == 0
-    assert out["buildings"]["building_linked_shops_planned"] == 0
+    assert out["facts"]["twin"]["development_building_identities"] == 0
+    # no location source: no candidate is named, so no development identity and no link is planned
+    assert out["buildings"]["building_linked_shops_planned"] == 0 and out["buildings"]["candidates_in_plan"] is None
+    assert "no m6-tiles location source" in out["buildings"]["note"]
     # the NDC 199 allocator: every role's default target fits its block (the former 3 000-number cap is gone)
     assert out["accounts_planned"] == {"owner": 1000, "manager": 5000, "staff": 10000, "customer": 20000}
     assert "listings" in out["plan"]["reasons"] and "unmapped" in out["plan"]["reasons"]["listings"][0]
@@ -114,6 +134,148 @@ def test_dry_run_writes_nothing(stack, cli):
     r = cli("--dry-run", "--profile", "test", py="weespas")
     assert r.returncode == 0, r.stderr
     assert {k: S.table_fingerprint(stack, k) for k in ("weespas", "commerce")} == before
+
+
+# ----------------------------- the standing development environment (operator opt-in) -----------------------------
+
+def test_standing_development_needs_the_flag_and_the_marker_and_production_stays_refused():
+    """The port rule no longer makes the Owner's development environment unseedable — and never opens it by default.
+    Decided from the URL, the environment and the database's marker alone (no connection is made here)."""
+    from PE.dev.seed import safety
+    from PE.dev.seed.config import Environment
+    dev_db = safety.parse_target("commerce", "postgresql+psycopg2://commerce_app@127.0.0.1:5433/commerce")
+    system = safety.parse_target("commerce", "postgresql+psycopg2://commerce_app@127.0.0.1:5432/commerce")
+    throwaway = safety.parse_target("commerce", "postgresql+psycopg2://commerce_app@127.0.0.1:55001/sc_x")
+    off, on = Environment(allow=True), Environment(allow=True, standing_development=True)
+    # before any connection: 5433 only with the operator's flag; 5432 never
+    with pytest.raises(safety.Refused) as exc:
+        safety.refuse_for_apply(dev_db, off)
+    assert "standing cluster" in str(exc.value) and "PE_DEMO_SEED_STANDING_DEVELOPMENT=1" in str(exc.value)
+    safety.refuse_for_apply(dev_db, on)
+    for env in (off, on):
+        with pytest.raises(safety.Refused):
+            safety.refuse_for_apply(system, env)
+        safety.refuse_for_apply(throwaway, env)
+    # the marker: the standing database must be marked by its owner — a disposable marker is not accepted there,
+    # the development marker is not accepted without the flag, and an unmarked database never is
+    D, T, M = safety.DEVELOPMENT_MARKER, safety.DISPOSABLE_MARKER, safety.marker_refusal
+    assert M(dev_db, D, on) is None
+    assert "PE_DEMO_SEED_STANDING_DEVELOPMENT=1 is not set" in M(dev_db, D, off)
+    for marker in (T, safety.TEST_FIXTURE_MARKER, None, "", "production"):
+        assert M(dev_db, marker, on) and "not marked" in M(dev_db, marker, on), marker
+    assert M(throwaway, T, off) is None and M(throwaway, safety.TEST_FIXTURE_MARKER, on) is None
+    assert M(throwaway, D, off) and M(throwaway, D, on) is None
+    assert "disposable marker" in M(throwaway, None, on)
+    # --apply refusals as the dry run reports them: flag + marker + opt-in + an unprivileged login → permitted
+    login = {"login": {"session_user": "commerce_app", "superuser": False, "bypassrls": False, "createrole": False}}
+    assert safety.apply_refusals(dev_db, {**login, "marker": D}, on) == []
+    assert safety.apply_refusals(dev_db, {**login, "marker": D}, off)
+    assert safety.apply_refusals(dev_db, {**login, "marker": None}, on)
+    assert safety.apply_refusals(dev_db, {**login, "marker": D}, Environment(standing_development=True))  # no ALLOW
+    assert safety.apply_refusals(dev_db, {"login": {"session_user": "postgres", "superuser": True}, "marker": D}, on)
+    # production is refused before any of it, whatever the flag says
+    for var in safety.PRODUCTION_VARS:
+        with pytest.raises(safety.Refused):
+            safety.refuse_production({var: "production", "PE_DEMO_SEED_STANDING_DEVELOPMENT": "1"})
+
+
+def test_the_database_guard_accepts_the_two_development_markers_and_nothing_else(stack):
+    """commerce_dev_data_guard: development data is written in a database marked disposable or as the standing
+    development environment — and in no other (a production database carries neither marker)."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.exc import DBAPIError
+    db = stack.dbs["commerce"]
+    mig = create_engine(stack.cluster.url(db, "commerce_migrator"))
+    row = ("INSERT INTO synthetic_provenance (id, entity_kind, entity_id, seed_namespace, seed_run_id) "
+           "VALUES (:i, 'shop_building_link', :i, 'pe-dev-seed/v1', 'test')")
+    try:
+        for n, (marker, ok) in enumerate((("pe-demo-seed:development", True), ("pe-demo-seed:disposable", True),
+                                          ("pe-demo-seed:disposable:test-fixture", True), (None, False),
+                                          ("pe-demo-seed:developmentX", False), ("production", False),
+                                          ("x pe-demo-seed:development", False))):
+            stack.cluster.admin(f"COMMENT ON DATABASE {db} IS " + ("NULL" if marker is None else f"'{marker}'"))
+            if ok:
+                with mig.begin() as c:
+                    c.execute(text("SET ROLE commerce_owner"))
+                    c.execute(text(row), {"i": f"guard-{n}"})
+            else:
+                with pytest.raises(DBAPIError) as exc:
+                    with mig.begin() as c:
+                        c.execute(text("SET ROLE commerce_owner"))
+                        c.execute(text(row), {"i": f"guard-{n}"})
+                assert exc.value.orig.pgcode == "42501", marker
+        assert _q(stack, "commerce", "SELECT count(*) FROM synthetic_provenance")[0][0] == 3
+        # an unknown provenance kind is still refused by the table
+        stack.cluster.admin(f"COMMENT ON DATABASE {db} IS '{S.MARKER}'")
+        with pytest.raises(DBAPIError):
+            with mig.begin() as c:
+                c.execute(text("SET ROLE commerce_owner"))
+                c.execute(text(row.replace("shop_building_link", "genuine_link")), {"i": "guard-x"})
+    finally:
+        mig.dispose()
+
+
+# ----------------------------- durable state, snapshots -----------------------------
+
+def test_manifest_snapshots_and_the_durable_state_warning(tmp_path, monkeypatch):
+    """A long run must not lose its manifest with a temporary directory: the state directory is checked, and every
+    step / phase leaves a snapshot outside it."""
+    from PE.dev.seed import manifest as M
+    snaps = tmp_path / "evidence-snapshots"
+    monkeypatch.setenv("PE_DEMO_SEED_SNAPSHOT_DIR", str(snaps))
+    m = M.Manifest(tmp_path / "state" / "run1" / "manifest-commerce.json", run="run1", phase="commerce")
+    m.start()
+    m.count("listings", "nairobi", "created", 3)
+    m.mark_chunk("commerce:listings", 0, {"listings": {"created": 3}})
+    first = m.snapshot("after-listings")
+    assert first and json.loads(Path(first).read_text())["counters"]["listings"]["nairobi"]["created"] == 3
+    m.finish()
+    names = sorted(p.name for p in snaps.iterdir())
+    assert names == ["run1-commerce-after-listings.json", "run1-commerce-finished-run1.json"], names
+    assert (snaps / names[0]).stat().st_mode & 0o777 == 0o600
+    # a resumed run keeps the completed chunks and recounts outcomes; its end is another snapshot, nothing overwritten
+    m2 = M.Manifest(tmp_path / "state" / "run1" / "manifest-commerce.json", run="run1", phase="commerce")
+    assert m2.chunk_done("commerce:listings", 0)
+    m2.start()
+    m2.finish()
+    assert len(list(snaps.iterdir())) == 3
+    monkeypatch.delenv("PE_DEMO_SEED_SNAPSHOT_DIR")
+    assert m2.snapshot("x") is None                                   # off unless configured
+    # the durable-state check: a directory under the job's PE_TMP (ci/lib.sh removes it) or the system temp is flagged
+    monkeypatch.setenv("PE_TMP", str(tmp_path / "job-tmp"))
+    assert "PE_TMP" in M.state_dir_warning(str(tmp_path / "job-tmp" / "state"))
+    import tempfile
+    assert M.state_dir_warning(str(Path(tempfile.gettempdir()) / "pe-seed-state")) is not None
+    assert M.state_dir_warning(str(Path.home() / ".local" / "share" / "pe-demo-seed")) is None
+
+
+def test_request_threads_keep_dependent_items_in_order_and_run_every_item():
+    """--threads: a worker keeps several API requests in flight; items that share a key (one owner's shops, one
+    customer's orders) stay in order on one thread; every item runs exactly once; an exception fails the chunk."""
+    import threading
+    from PE.dev.seed.commerce import Tally, Worker
+    for threads in (1, 4):
+        w = object.__new__(Worker)
+        w.threads, w._executor = threads, None
+        seen, lock, names = [], threading.Lock(), set()
+
+        def one(i):
+            names.add(threading.current_thread().name)
+            time.sleep(0.002 if i % 7 == 0 else 0)
+            with lock:
+                seen.append(i)
+        w._each(range(60), one, key=lambda i: i % 6)
+        assert sorted(seen) == list(range(60))
+        for k in range(6):                                           # per key: the order of the chunk
+            assert [i for i in seen if i % 6 == k] == list(range(k, 60, 6))
+        assert (len(names) > 1) == (threads > 1)
+        with pytest.raises(ZeroDivisionError):
+            w._each(range(4), lambda i: 1 // (i - 2))
+    t = Tally()
+    w = object.__new__(Worker)
+    w.threads, w._executor = 8, None
+    w._each(range(400), lambda i: (t.add_note("n"), t.count("e", "nairobi", "created")))
+    assert t.notes == {"n": 400} and len(t.rows) == 400               # counters are not lost between threads
 
 
 # ----------------------------- the population -----------------------------
@@ -134,8 +296,11 @@ def test_apply_creates_the_population_through_the_platform(stack, cli):
     assert _totals(com, "listings")["blocked"] == 18 and _totals(com, "listings")["created"] == 0
     assert _totals(com, "orders")["skipped"] == 24
     assert fin["notes"]["financial"]["status"] == "SKIPPED"
+    # no location source: no candidate, no development identity, no link — the building phases did not run
     assert com["notes"]["buildings"]["building_linked_shops"] == 0
     assert com["notes"]["buildings"]["unlinked_shops"] == 6
+    assert not list(Path(cli.state_dir).glob("*/manifest-identities.json"))
+    assert not list(Path(cli.state_dir).glob("*/manifest-links.json"))
     for man in (acc, com, fin):
         assert man["notes"]["tripwire"]["non_loopback_connections_refused"] == 0
         assert man["notes"]["tripwire"]["provider_calls_refused"] == 0
@@ -359,6 +524,84 @@ def test_orders_and_the_financial_gate(stack, cli, redis_url):
     com = _manifest(cli.state_dir, "commerce")
     assert _totals(com, "orders")["created"] == 0 and _totals(com, "orders")["already_present"] == 24
     assert _totals(com, "listings")["already_present"] == 18
+
+
+def _stopped_before_checkout(cli, env, o):
+    """One commerce phase killed between the basket and the checkout of planned order ``o`` (stop_before_checkout.py)."""
+    e = dict(env, PE_SEED_TEST_STOP_BEFORE_CHECKOUT=str(o))
+    e["PYTHONPATH"] = os.pathsep.join(x for x in (S.import_root(), e.get("PYTHONPATH")) if x)   # a script, not -m
+    return subprocess.run([S.python("commerce"), str(Path(__file__).resolve().parent / "stop_before_checkout.py"),
+                           "--apply", "--phase", "commerce", "--profile", "test", "--workers", "1", "--batch-size", "6"],
+                          env=e, cwd=S.import_root(), capture_output=True, text=True, timeout=1200)  # nosec B603
+
+
+@pytest.mark.parametrize("stops", [1, 2])
+@pytest.mark.parametrize("stack", [S.TEST_MARKER], indirect=True)
+def test_a_run_stopped_between_basket_and_checkout_resumes_to_exactly_one_order(stack, cli, redis_url, stops):
+    """The defect of the volume run of 2026-12-17 (six orders never created): a basket opened before a stop is
+    abandoned on resume, and the basket that replaces it must not reuse the abandoned row's deterministic ids."""
+    from PE.dev.seed import commerce as C, ids
+    if not redis_url:
+        pytest.fail("PE_SEED_TEST_REDIS_URL is required (the order path checks the Redis denylist)")
+    o = 5
+    env = cli.env(PE_DEMO_SEED_TEST_FIXTURE_LOCATIONS="1")
+    assert cli("--apply", "--phase", "accounts", "--profile", "test", env=env, py="weespas").returncode == 0
+    oid = C.order_id(o)
+    first = ids.entity_id(C.basket_op(o, 0, 0), "baskets")
+    second = ids.entity_id(C.basket_op(o, 0, 1), "baskets")
+    third = ids.entity_id(C.basket_op(o, 0, 2), "baskets")
+    assert len({first, second, third}) == 3
+
+    def baskets():
+        return {r[0]: (r[1], r[2]) for r in _q(stack, "commerce",
+                                               "SELECT id::text, status, shop_order_id::text FROM baskets")}
+
+    def lines_of(basket_id):
+        return _q(stack, "commerce", f"SELECT count(*) FROM basket_lines WHERE basket_id = '{basket_id}'")[0][0]
+
+    # 1st stop: the basket of the order exists with its lines, the order does not
+    r = _stopped_before_checkout(cli, env, o)
+    assert r.returncode == -signal.SIGKILL, (r.returncode, r.stdout[-2000:], r.stderr[-2000:])
+    assert _manifest(cli.state_dir, "commerce")["status"] == "running"       # it really was cut short
+    assert baskets()[first] == ("active", None) and lines_of(first) >= 1
+    assert _q(stack, "commerce", f"SELECT count(*) FROM shop_orders WHERE id = '{oid}'")[0][0] == 0
+    planned_lines = lines_of(first)
+
+    if stops == 2:
+        # 2nd stop at the same point: the first basket is abandoned (kept), the second is open — still no order
+        r = _stopped_before_checkout(cli, env, o)
+        assert r.returncode == -signal.SIGKILL, (r.returncode, r.stdout[-2000:], r.stderr[-2000:])
+        b = baskets()
+        assert b[first] == ("abandoned", None) and b[second] == ("active", None), b
+        assert lines_of(first) == planned_lines and lines_of(second) == planned_lines
+        assert _q(stack, "commerce", f"SELECT count(*) FROM shop_orders WHERE id = '{oid}'")[0][0] == 0
+
+    # the resume: exactly one order with its lines; both abandoned baskets still abandoned; no active basket left
+    r = cli("--apply", "--phase", "commerce", "--profile", "test", "--batch-size", "6", env=env)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
+    com = _manifest(cli.state_dir, "commerce")
+    assert com["status"] == "complete"
+    tot = _totals(com, "orders")
+    assert tot["blocked"] == 0 and tot["skipped"] == 0 and tot["created"] + tot["already_present"] == 24, com["reasons"]
+    assert com["notes"]["worker_notes"]["baskets_reopened_after_an_abandoned_one"] == 1
+    assert com["notes"]["worker_notes"]["stale_baskets_abandoned"] == 1
+    assert _q(stack, "commerce", "SELECT count(*), count(DISTINCT id) FROM shop_orders")[0] == (24, 24)
+    assert _q(stack, "commerce", f"SELECT count(*) FROM shop_orders WHERE id = '{oid}'")[0][0] == 1
+    assert _q(stack, "commerce", f"SELECT count(*) FROM shop_order_lines WHERE order_id = '{oid}'")[0][0] == planned_lines
+    b = baskets()
+    abandoned, final = ([first, second], third) if stops == 2 else ([first], second)
+    for x in abandoned:
+        assert b[x] == ("abandoned", None) and lines_of(x) == planned_lines, b     # kept; nothing of it was reused
+    assert b[final] == ("checked_out", oid), b
+    assert sorted(v[0] for v in b.values()) == ["abandoned"] * stops + ["checked_out"] * 24, b    # none left active
+    assert _totals(com, "fulfilment")["blocked"] == 0 and _totals(com, "fulfilment")["skipped"] == 0
+
+    # a rerun: nothing new, no further basket
+    r = cli("--apply", "--phase", "commerce", "--profile", "test", "--batch-size", "6", env=env)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
+    com = _manifest(cli.state_dir, "commerce")
+    assert _totals(com, "orders")["created"] == 0 and _totals(com, "orders")["already_present"] == 24
+    assert len(baskets()) == 24 + stops
 
 
 def test_test_fixture_locations_are_refused_on_an_ordinary_target(stack, cli):

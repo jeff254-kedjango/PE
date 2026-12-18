@@ -1,0 +1,223 @@
+# M18 — PROPOSED EXTENSION, integrated at the Owner's instruction of 2026-12-17; not started.
+# Criteria are the roadmap's PROPOSED acceptance ids (docs/product/roadmap-m13-m23.md#m18); they require Owner approval. While `planning` is
+# "proposed" the gate answers BLOCKED. Classes / gates / checks are confirmed when the Owner approves the criteria.
+id = "M18"
+title = "Weespas Mobile, Desktop, Product Experience and Platform Control Plane"
+objective = "Proposed extension — scope, work packages and design decisions: docs/product/roadmap-m13-m23.md#m18. Not started."
+planning = "proposed"
+depends_on = ["M13", "M16"]
+mentions = ["M18"]
+design_docs = ["docs/product/roadmap-m13-m23.md"]
+implementation_records = []
+criteria_spec = "docs/product/roadmap-m13-m23.md#m18 — Acceptance approach (PROPOSED, requires Owner approval)"
+
+[[sources]]
+doc = "docs/product/roadmap-m13-m23.md"
+anchor = "m18"
+note = "M18 section: objective, work packages, design decisions, proposed acceptance"
+
+[[sources]]
+doc = "docs/product/source/03-mobile-desktop-agentic-integrations.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[sources]]
+doc = "docs/product/source/06-m13-m22-programme-proposal.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[work_packages]]
+id = "M18-A"
+title = "Weespas Mobile"
+
+[[work_packages]]
+id = "M18-B"
+title = "Weespas Desktop"
+
+[[work_packages]]
+id = "M18-C"
+title = "Product Capability Register — operational"
+
+[[work_packages]]
+id = "M18-D"
+title = "Platform Administration control plane and feature states"
+
+[[work_packages]]
+id = "M18-E"
+title = "Data and action classification matrix"
+
+[[work_packages]]
+id = "M18-F"
+title = "Sensitive-action reauthentication"
+
+[[work_packages]]
+id = "M18-G"
+title = "Encryption and key-management architecture decision"
+
+[[work_packages]]
+id = "M18-H"
+title = "Independent audit checkpoints"
+
+[[work_packages]]
+id = "M18-I"
+title = "Export controls and extraction monitoring"
+
+[[work_packages]]
+id = "M18-J"
+title = "Backup and restore proof"
+
+[[work_packages]]
+id = "M18-K"
+title = "Monitoring and incident response records"
+
+[[spec_ids]]
+doc = "docs/product/roadmap-m13-m23.md"
+pattern = 'AC-18-\d+'
+
+[[criteria]]
+id = "AC-18-1"
+statement = "Database backup stolen: Sensitive fields unreadable without separately protected keys"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-2"
+statement = "Staff acts outside its duty profile: Denied regardless of successful reauthentication"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-3"
+statement = "Attacker holds an ordinary session: Cannot perform sensitive operations without fresh verification"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-4"
+statement = "Administrator leaves a signed-in computer: Sensitive areas lock and require fresh authentication"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-5"
+statement = "Attacker alters a financial or stock event: Refused, or tampering independently detectable"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-6"
+statement = "Attacker inserts an unauthorised event: Backend, permission and database guards refuse it"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-7"
+statement = "Attacker deletes audit history: Independent audit evidence remains"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-8"
+statement = "Reauthentication succeeds, permission missing: Still denied"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-9"
+statement = "Reauthentication evidence reused for another transaction: Refused where operation-specific"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-10"
+statement = "One application service compromised: Access limited to its authorised resources"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-11"
+statement = "Primary database destroyed: Independent backup supports verified recovery"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-12"
+statement = "A disabled (OFF) or SUSPENDED service is called directly: Backend refuses; under SUSPENDED existing obligations remain manageable"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-13"
+statement = "Feature activation or suspension: Recorded with actor, scope, date, conditions and evidence; not alterable by a single low-authority administrator or by unrestricted database access"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-14"
+statement = "Mobile and Desktop: The intended user can find, reach and complete each in-scope capability on the relevant surface; the same records and permissions apply on both; an activity started on one continues on the other"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-18-15"
+statement = "Capability register: Every existing capability has an intended user, a frontend surface (or a recorded reason and schedule) and acceptance evidence; no unrecorded orphan"
+source = "roadmap-m13-m23.md#m18 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"

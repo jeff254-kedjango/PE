@@ -100,10 +100,17 @@ const shopCalls: string[][] = [];
 const card = (r: ShopRow) => ({ shop_id: r.shop_id, business_id: `biz-${r.shop_id}`, trading_name: `${r.name} Ltd`, name: r.name, shop_category: r.category,
   description: null, media: { avatar_url: null, banner_url: null }, location: { status: "mapped", lat: -1.2997, lng: 36.8003, basis: "shop_published_point" },
   building: { wsp_id: r.wsp_id, floor: "G", unit: null, shop_number: null, entrance: null, wayfinding: null }, neighbourhood: null,
+  // the Weespas door's server-side registry verdict on the card's building, and the card's synthetic provenance
+  building_identity: { state: "eligible", development_data: false }, provenance: { development_data: false, basis: "synthetic_provenance" },
   rating: { average: r.shop_id === "shop-a" ? 4.5 : null, count: r.shop_id === "shop-a" ? 2 : 0, available: true, basis: "verified_purchase", scope: "seller" } });
 /** The twin's answer for the fixture identity: an ACTIVE, ADMITTED, non-simulated building (the marker rule). */
 const ADMITTED = { wsp_id: WSP, kind: "building", status: "active", origin_class: "external_reference",
-  admission_record: { present: true, admitted_at: "2026-12-01T00:00:00Z" }, identity: { wsp_id: WSP, status: "active", current: [WSP] } };
+  admission_record: { present: true, admitted_at: "2026-12-01T00:00:00Z" },
+  identity: { wsp_id: WSP, status: "active", permanent: true, valid_from: null, valid_to: null, current: [WSP] },
+  // the twin's server-side verdict for its environment (pe-twin-discovery-eligibility/1): a genuine real-data identity
+  discovery_eligibility: { contract: "pe-twin-discovery-eligibility/1", environment: "production", eligible: true, development_data: false,
+    origin_class: "external_reference", origin_allowlist: ["satellite_derived", "field_observation", "external_reference"], evidence_class: "real_data",
+    permanent: true, valid_now: true, current_identities: 1, admission_present: true, reasons: [] } };
 let shopAnswer: (asked: string[]) => Record<string, ShopRow[]> = (asked) => (asked.includes(WSP) ? { [WSP]: SHOPS } : {});
 
 beforeEach(() => {
@@ -118,7 +125,8 @@ beforeEach(() => {
       const answer = shopAnswer(asked);
       return { ok: true, status: 200, json: async () => ({ format: "pe-commerce-discovery/1", partial: false, truncated: false,
         building_rule: "linked_by_twin_reference_only",
-        buildings: Object.entries(answer).map(([wsp, rows]) => ({ wsp_id: wsp, shops: rows.map((r) => card(r)) })) }) } as Response;
+        buildings: Object.entries(answer).map(([wsp, rows]) => ({ wsp_id: wsp, shops: rows.map((r) => card(r)),
+          identity: { state: "eligible", development_data: false, origin_class: "external_reference" } })), withheld: [] }) } as Response;
     }
     if (u.pathname.includes("/v1/assets/")) {
       // the twin's identity answer (WP-C11: asked with a bounded fetch) — served from the api.asset fixture

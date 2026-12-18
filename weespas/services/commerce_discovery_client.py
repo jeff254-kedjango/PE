@@ -24,6 +24,9 @@ redirects followed), one attempt per request. Every failure raises ``CommerceDis
 (its text never carries a token, a building identity, a shop id or a query) so the route answers an explicit
 ``partial`` / ``unavailable`` document — never an empty list standing for "no shops".
 
+SYNTHETIC PROVENANCE. ``provenance.development_data`` of every shop card and product card is a contract field and is
+kept by the allow-list below — never stripped.
+
 DEFENSIVE ALLOW-LIST. Commerce's response models are the primary allow-list (commerce/schemas/discovery.py). Weespas
 filters again (``filter_document``): only the contract's published keys, with JSON scalar values, survive; a card
 without its identifiers is dropped; anything else Commerce might add is not passed on.
@@ -168,9 +171,13 @@ _LOCATION = {"status": S, "lat": S, "lng": S, "basis": S}
 _BUILDING = {"wsp_id": S, "floor": S, "unit": S, "shop_number": S, "entrance": S, "wayfinding": S}
 _AREA = {"slug": S, "name": S}
 _RATING = {"average": S, "count": S, "available": S, "basis": S, "scope": S}
+# SYNTHETIC PROVENANCE (2026-12-17): the development-origin indicator of a card / product is part of the contract and
+# MUST survive this allow-list (it is what lets every surface label "Development data"); the production tap that
+# excludes such records is applied by the route (routers/insar_discovery.py apply_tap), never by dropping the flag.
+_PROVENANCE = {"development_data": S, "basis": S}
 CARD = {"shop_id": S, "business_id": S, "trading_name": S, "name": S, "shop_category": S, "description": S,
         "media": _MEDIA, "location": _LOCATION, "building": _opt(_BUILDING), "neighbourhood": _opt(_AREA),
-        "rating": _RATING}
+        "rating": _RATING, "provenance": _PROVENANCE}
 _HOURS = {"state": S, "open_now": S, "next_change_at": S}
 _FULFIL = {"collection_offered": S, "delivery_offered": S}
 DETAIL = {**CARD, "hours": _HOURS, "fulfilment": _FULFIL}
@@ -183,7 +190,7 @@ PRODUCT = {"id": S, "shop_id": S, "business_id": S, "title": S, "description": S
            "effective_price_cents": S, "offer": _opt(_OFFER), "in_stock": S, "has_variants": S,
            "variants": _list({"id": S, "name": S, "attributes": STRMAP, "price_cents": S, "effective_price_cents": S,
                               "offer": _opt(_OFFER), "in_stock": S}),
-           "shop": CARD}
+           "shop": CARD, "provenance": _PROVENANCE}
 DOCUMENTS = {
     "neighbourhoods": {"format": S, "neighbourhoods": _list(_AREA), "neighbourhood_basis": S,
                        "wards": {"available": S, "reason": S}},

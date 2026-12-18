@@ -1,0 +1,397 @@
+# M17 — definition. Not started: criteria are the specification's own, every check is `unspecified` until the
+# milestone starts (classes and gates are then confirmed against the specification). Status: STATUS.md.
+id = "M17"
+title = "Regional Language Accessibility, Adaptive AI-Era Cybersecurity and Post-Quantum Cryptographic Agility"
+objective = "A five initial locales with the LAN selector; B informed, explicit, revocable location choice; C threat model, compartment map, adaptive responses, containment and recovery, AI guardrails; D cryptographic inventory, algorithm / key versioning, isolated ML-KEM hybrid and ML-DSA prototypes, controlled migration."
+planning = "defined"
+depends_on = ["M16"]
+mentions = ["M17", "Milestone 17"]
+design_docs = [
+  "docs/insar-city-digital-twin/24-m17-regional-accessibility-adaptive-security-pq-agility.md",
+]
+implementation_records = []
+
+
+[[sources]]
+doc = "docs/product/roadmap-m13-m23.md"
+anchor = "m17"
+note = "M17 in the integrated roadmap M13 – M23 (scope unchanged)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M17 row"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/24-m17-regional-accessibility-adaptive-security-pq-agility.md"
+anchor = "24-acceptance-criteria-e--proposed-thresholds-are-the-owners-to-confirm"
+note = "AC-17A (thresholds proposed — the Owner's to confirm)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/24-m17-regional-accessibility-adaptive-security-pq-agility.md"
+anchor = "34-acceptance-criteria-e"
+note = "AC-17B"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/24-m17-regional-accessibility-adaptive-security-pq-agility.md"
+anchor = "44-acceptance-criteria-e"
+note = "AC-17C"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/24-m17-regional-accessibility-adaptive-security-pq-agility.md"
+anchor = "54-acceptance-criteria-e"
+note = "AC-17D"
+
+[[work_packages]]
+id = "A"
+title = "Regional multilingual accessibility"
+
+[[work_packages]]
+id = "B"
+title = "Location awareness and informed privacy consent"
+
+[[work_packages]]
+id = "C"
+title = "AI-era cybersecurity, adaptive security and compartmentalisation"
+
+[[work_packages]]
+id = "D"
+title = "Post-quantum cryptographic agility"
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/24-m17-regional-accessibility-adaptive-security-pq-agility.md"
+pattern = 'AC-17[A-D]-\d+'
+
+[[criteria]]
+id = "AC-17A-1"
+statement = "The LAN selector is present beside the logo on mobile, tablet and desktop, lists exactly the five rows of §2.1 with flag, display code and language name, is operable by keyboard and screen reader, and the logo's artwork, size and the navigation layout are pixel-unchanged outside the selector (visual regression)."
+source = "24 §2.4"
+work_package = "A"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §2.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17A-2"
+statement = "A language can be chosen before sign-in; the choice survives reload and sign-in; it can be changed at any time; no code path derives the language from IP address, device location or nationality (test + code scan)."
+source = "24 §2.4"
+work_package = "A"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §2.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17A-3"
+statement = "For each of the five locales, every screen in the inventory of §2.1 renders with 0 untranslated catalogue keys and 0 hard-coded user-visible strings (automated scan of the built application and browser journeys). No transactional, privacy or security screen falls back to English."
+source = "24 §2.4"
+work_package = "A"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §2.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17A-4"
+statement = "100% of messages classed financial, legal, contractual, privacy or security carry a human-review record (reviewer, date) in every shipped locale; the release gate fails otherwise."
+source = "24 §2.4"
+work_package = "A"
+class = "external"
+gate = "release_gate"
+safe_default = "Not started: nothing of this milestone is built, shipped or claimed. Depends on: Human translators / reviewers for the five languages (24 §6)."
+[criteria.check]
+type = "evidence"
+threshold = "as stated in the criterion (24 §2.4); thresholds are proposed — the Owner's to confirm (OD-40 … OD-45)"
+
+[[criteria]]
+id = "AC-17A-5"
+statement = "Dates, numbers, currency, measurements and plurals are correct per locale on a fixed test table; Ethiopic text renders without missing glyphs on the reference clients (05 §1.1)."
+source = "24 §2.4"
+work_package = "A"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §2.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17A-6"
+statement = "A translated listing shows that it is a translation and offers the original; the stored original is byte-identical before and after; the translation's provenance is recorded."
+source = "24 §2.4"
+work_package = "A"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §2.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17A-7"
+statement = "A message sent to an offline recipient (OTP, security notice, receipt notification) uses the recipient's stored language."
+source = "24 §2.4"
+work_package = "A"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §2.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17A-8"
+statement = "A sixth (test) locale is added with catalogue files only."
+source = "24 §2.4"
+work_package = "A"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §2.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17B-1"
+statement = "On first load and on every later load, 0 calls to the browser geolocation API occur before the person chooses \"Allow location\" (browser journey with an instrumented API, permission pre-granted and not)."
+source = "24 §3.4"
+work_package = "B"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §3.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17B-2"
+statement = "\"Not now\" and \"Choose location manually\" leave every ordinary Weespas journey usable (journey suite); manual selection yields nearby results without device coordinates."
+source = "24 §3.4"
+work_package = "B"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §3.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17B-3"
+statement = "The notice states that the VPN stays on, that Weespas does not change it, and that a VPN does not hide an explicitly shared location; it appears in each shipped locale with human-reviewed text (AC-17A-4)."
+source = "24 §3.4"
+work_package = "B"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §3.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17B-4"
+statement = "Every statement of the notice maps to a row of the data-flow inventory (traceability table reviewed by counsel); no statement lacks one."
+source = "24 §3.4"
+work_package = "B"
+class = "external"
+gate = "release_gate"
+safe_default = "Not started: nothing of this milestone is built, shipped or claimed. Depends on: Counsel review of privacy text (24 §6)."
+[criteria.check]
+type = "evidence"
+threshold = "as stated in the criterion (24 §3.4); thresholds are proposed — the Owner's to confirm (OD-40 … OD-45)"
+
+[[criteria]]
+id = "AC-17B-5"
+statement = "Precise coordinates appear in 0 application log lines and analytics events (scan of a journey's logs and events); stored precision per purpose equals the documented precision."
+source = "24 §3.4"
+work_package = "B"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §3.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17B-6"
+statement = "A revoked choice stops collection on the next action, and the stored location is deleted or retained exactly as the retention schedule states (test)."
+source = "24 §3.4"
+work_package = "B"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §3.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17B-7"
+statement = "No API response delivers a person's location to another user or a third party without a recorded authority (access tests over the route inventory)."
+source = "24 §3.4"
+work_package = "B"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §3.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17C-1"
+statement = "For each service credential and key in the compartment map, a test using only that credential reaches nothing outside its recorded purpose (database, API and storage); no credential exists that passes every service boundary (inventory + tests)."
+source = "24 §4.4"
+work_package = "C"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §4.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17C-2"
+statement = "Simulated compromise of one tenant account, one service identity and one signing key each yields 0 records of another tenant or service beyond the compromised compartment (disposable environment)."
+source = "24 §4.4"
+work_package = "C"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §4.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17C-3"
+statement = "Every key class is rotated and revoked in a drill with no failed request in unrelated services and with the revoked key refused within the documented bound."
+source = "24 §4.4"
+work_package = "C"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §4.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17C-4"
+statement = "Each abuse case of the threat model has a detection or prevention control and a passing test; the detection rules fire on the scripted attacks and stay below an agreed false-positive rate on recorded normal traffic (rate: O)."
+source = "24 §4.4"
+work_package = "C"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §4.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17C-5"
+statement = "Adaptive responses are proportionate and lock-out resistant: an attacker driving failures against a victim account cannot deny the legitimate owner access through the documented recovery path (test); authority changes and financial operations are never performed or approved by an automated response (code and test)."
+source = "24 §4.4"
+work_package = "C"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §4.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17C-6"
+statement = "Isolating any single service leaves every independent journey of the other services passing; recovery restores service with all append-only and financial records byte-identical (drill)."
+source = "24 §4.4"
+work_package = "C"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §4.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17C-7"
+statement = "If an AI feature exists: it passes the C8 conformance suite (prompt-injection corpus, cross-tenant retrieval, tool-call authorisation, no privileged effect). If none exists: recorded as NOT APPLICABLE with the evidence."
+source = "24 §4.4"
+work_package = "C"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §4.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17C-8"
+statement = "The independent assessment is closed with no open high-severity finding. No statement of immunity is made anywhere in the product or its documents."
+source = "24 §4.4"
+work_package = "C"
+class = "external"
+gate = "release_gate"
+safe_default = "Not started: nothing of this milestone is built, shipped or claimed. Depends on: Independent security reviewers (24 §6)."
+[criteria.check]
+type = "evidence"
+threshold = "as stated in the criterion (24 §4.4); thresholds are proposed — the Owner's to confirm (OD-40 … OD-45)"
+
+[[criteria]]
+id = "AC-17D-1"
+statement = "The inventory covers 100% of the uses listed in §5.1; every row names algorithm, parameters, library, key location and lifecycle; a scan finds no cryptographic call absent from it."
+source = "24 §5.4"
+work_package = "D"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §5.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17D-2"
+statement = "Every row has a category, an assessed quantum exposure and a migration priority; the four categories (password hashing, symmetric encryption, key establishment, digital signatures) are assessed separately."
+source = "24 §5.4"
+work_package = "D"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §5.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17D-3"
+statement = "Every token, assertion, hash chain and encrypted envelope carries a versioned algorithm identifier; changing the accepted algorithm for one purpose is a policy change plus keys, with 0 code changes in the consuming services (demonstrated on one signature purpose and one key-establishment hop)."
+source = "24 §5.4"
+work_package = "D"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §5.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17D-4"
+statement = "Downgrade protection: a credential or handshake using an algorithm outside the policy in force is refused, including during a migration window (tests); issuer, audience, expiry, purpose and session-revocation checks pass unchanged on the migrated path."
+source = "24 §5.4"
+work_package = "D"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §5.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17D-5"
+statement = "The ML-KEM hybrid and ML-DSA prototypes interoperate across the components of D3 that support them, with measured sizes and latencies reported against the budgets; anything unsupported is recorded, not worked around."
+source = "24 §5.4"
+work_package = "D"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §5.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17D-6"
+statement = "Rotation, revocation and rollback are exercised for a migrated purpose with no failed request outside the documented window."
+source = "24 §5.4"
+work_package = "D"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (24 §5.4); proposed — the Owner's to confirm (24 §2.4, §11.2); the check is not designed yet"
+
+[[criteria]]
+id = "AC-17D-7"
+statement = "Nothing post-quantum reaches production without the independent review of D10; no experimental or non-standardised algorithm is enabled in production (configuration test)."
+source = "24 §5.4"
+work_package = "D"
+class = "external"
+gate = "release_gate"
+safe_default = "Not started: nothing of this milestone is built, shipped or claimed. Depends on: Independent cryptographic reviewers (24 §6)."
+[criteria.check]
+type = "evidence"
+threshold = "as stated in the criterion (24 §5.4); thresholds are proposed — the Owner's to confirm (OD-40 … OD-45)"

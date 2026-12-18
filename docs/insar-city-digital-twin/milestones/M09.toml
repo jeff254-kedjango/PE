@@ -1,0 +1,493 @@
+# M9 — definition. Criteria are those of 07 §2 (M9 row), 05 §6.7, 22 (§5, §6, §8, §10.8 status per requirement), the
+# engineering acceptance register §11.2 (ids M9-LS-RUN / -SW / -REG / -AUC, CW-C9-OD30, CW-C9-UI) and 15 §7 (WP-C9:
+# AC-C9-1 … 6). Status is never written here: see STATUS.md / results/M09.json. [criteria.historical] blocks quote
+# older records.
+id = "M9"
+title = "Landslide and Slope Instability Intelligence"
+objective = "Susceptibility for 3 counties (Nakuru escarpments priority). Commerce WP-C9: shop profiles, branches, opening hours; catalogue (categories, variants, media, publishing); prices, promotions, offers; inventory ledger, transfers, suppliers; baskets, orders, fulfilment."
+planning = "active"
+depends_on = ["M3"]
+mentions = ["M9", "WP-C9", "Milestone 9"]
+design_docs = [
+  "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+  "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md",
+  "docs/commerce/shop-operations.md",
+  "docs/commerce/shop-governance.md",
+  "docs/commerce/permission-catalogue.md",
+  "docs/commerce/staff-duty-profile-proposal.md",
+]
+# 22 is the Core method / contract description and its implementation record in one document (it carries the STATUS.md
+# pointer). The engineering acceptance register (§11.2, §14) is quoted by [criteria.historical]; it is a cross-milestone
+# register without a per-milestone STATUS.md pointer, so it is not listed here.
+implementation_records = [
+  "docs/insar-city-digital-twin/22-m9-landslide-susceptibility-screening.md",
+  "docs/commerce/wp-c9-acceptance-record.md",
+]
+generators = ["commerce-permission-docs"]
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M9 row: key outputs and verification requirements (05 §6.7 AUC; labelled regional where 30 m; AC-C9-1 … 6); the M9 status note (2026-12-07) and reconciliation (2026-12-15) below the table"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/05-performance-and-quality-specification.md"
+anchor = "67-flood-and-landslide-m8--m9"
+note = "Grid resolution labelling, landslide susceptibility (ROC AUC ≥ 0.75, provisional), scenario labelling 100 %"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/22-m9-landslide-susceptibility-screening.md"
+anchor = "108-status-per-requirement--m9-core"
+note = "Core M9: validation harness (§5), twin integration and the no-validated-path rule (§6), acceptance lines (§8), status per requirement (§10.8), reconciliation on e2b7e038 (§11)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+anchor = "7-wp-c9--m9-core-shop-operations"
+note = "WP-C9 scope, acceptance criteria (item 10), verification (item 11), unresolved decisions (item 12); §7.1 record"
+
+[[work_packages]]
+id = "Core"
+title = "Landslide terrain screening: factors and index, twin registration, coverage states, fail-closed validation gate"
+
+[[work_packages]]
+id = "WP-C9"
+title = "Core shop operations"
+
+[[spec_ids]]
+doc = "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md"
+pattern = 'AC-C9-\d+'
+
+# ---- Core (ids of the acceptance register §11.2 where it has them) -------------------------------------------------
+
+[[criteria]]
+id = "M9-LS-SW"
+statement = "Landslide processing, ingestion and API software tests — processing: factor math on analytic surfaces, NoData propagation, CRS and grid refusals, block-size independence, byte-identical reproduction, verify and tamper detection."
+source = "register §11.2 M9-LS-SW; 22 §7, §8 (engineering line), §10.8 (Processing, Reproducibility)"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic rasters and invented labels only: software verification, never accuracy. The ingestion and API parts of the register row are the criteria M9-LANDSLIDE-1 … 4."
+paths = ["dev/landslide/*.py", "dev/landslide/tests/*.py", "dev/flood/pipeline.py", "dev/m3qa/geo.py"]
+[criteria.check]
+type = "command"
+argv = ["env", "PYTHONPATH=dev", "/usr/bin/python3", "-X", "faulthandler", "-m", "unittest", "discover", "-v", "-s", "dev/landslide/tests", "-t", "dev"]
+cwd = ""
+threshold = "exit 0 (all tests pass)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification"
+tree = "e2b7e038 (dev/landslide identical to the published tree)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-30-dev-landslide-unittest.log"
+note = "Row R2-M9-TESTS: landslide processing 62; ingest 104; twin API 12; frontend 21 — 0 failed, 0 skipped, \"PASS (on the published tree; the shared-tree runs r2-43/44 errored in setup on an interim 0027, since fixed)\". Earlier the same day register §11.2 M9-LS-SW: PASS WITH LIMITATIONS — no single clean run on the final tree."
+
+[[criteria]]
+id = "M9-LS-RUN"
+statement = "Core M9: the record run (m9l-411a46d3a3c5f7207fac — three counties, Nakuru first, 30 m, DSM-based factors and one screening index) verified against disk: integrity, inputs, coverage, CRS, resolution, NoData, reproducibility."
+source = "register §11.2 M9-LS-RUN; 07 §2 M9 row (susceptibility for 3 counties); 22 §3, §10.8, §11.1"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "\"Susceptibility for 3 counties\" is delivered only as a terrain screening — REGIONAL, PROVISIONAL, UNVALIDATED: nothing is trained or calibrated, the index weights (0.60 / 0.25 / 0.15) are engineering assumptions, and no hazard classes, probabilities or thresholds are produced. The run is real source data on disk outside the checkout; it is re-verified read-only, not re-run."
+[criteria.check]
+type = "evidence"
+threshold = "36 / 36 manifest files, 9 / 9 inputs, 3 / 3 counties, 15 / 15 COGs intact and labelled; stored reproductions identical (22 §11.1). No accuracy threshold applies to this criterion (see M9-LS-AUC)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification"
+tree = "e2b7e038"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-20-verify-run-readonly.json"
+note = "Row R2-M9-VERIFY (read-only, no reprocessing): 36/36 manifest files, 9/9 inputs, 3/3 counties, 15/15 COGs, 3 reproductions × 38/38 identical, labels REGIONAL / PROVISIONAL / UNVALIDATED, 0 probability / class / threshold keys. 22 §10.8 (earlier that day): Provenance PASS WITH LIMITATIONS (one hashed input dropped from the lineage at ingestion — corrected, 22 §10.4)."
+
+[[criteria]]
+id = "M9-LS-REG"
+statement = "The run is registered in the standing twin database with coverage processed_awaiting_qc."
+source = "register §11.2 M9-LS-REG; 22 §10.3, §11.3, §11.4 items 1, 3"
+work_package = "Core"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "Nothing is registered: the standing twin database (schema 25, migration 0025 and its guards applied) holds no landslide product, coverage record or generation and no county geography — its state is \"no record\", not processed_awaiting_qc. Registration needs the M3 county geography ingested first and the Project Owner's explicit authorisation to write to that database; the API answers from the contract default meanwhile."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (22 §11.4 items 1 and 3: registration and ingestion of the M3 county geography)"
+[criteria.historical]
+status = "NOT RUN"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification"
+tree = "e2b7e038"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-10-standing-db-readonly-attempt.log"
+note = "Row R2-M9-STANDING: cluster down after a host reboot, not started; state carried from the read-only observation of 2026-12-15 00:57 EAT (v25, 0025 applied, 0 M9 products / coverage / generations, no county geography). Register §11.2 M9-LS-REG: NOT RUN — nothing registered; the Owner's step."
+
+[[criteria]]
+id = "M9-LS-AUC"
+statement = "Landslide susceptibility: ROC AUC against a held-out, independent landslide inventory."
+source = "05 §6.7; 07 §2 M9 row; 22 §5, §8, §10.9; register §11.2 M9-LS-AUC"
+work_package = "Core"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No AUC was ever computed on real data. The products stay REGIONAL, PROVISIONAL, UNVALIDATED; processed_awaiting_qc is the highest state a registered product can have and the twin has no path above it (migration 0025); validation.APPROVED_PROTOCOLS ships empty, so a real comparison could only be EXPLORATORY / NOT VERIFIED."
+[criteria.check]
+type = "evidence"
+threshold = "ROC AUC ≥ 0.75 (provisional — 05 §6.7; a provisional target, not an Owner-approved acceptance threshold) against a held-out inventory meeting 22 §10.9 items 1 – 10"
+[criteria.historical]
+status = "BLOCKED"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification"
+tree = "e2b7e038"
+note = "Row R2-M9-VALID (independent validation): \"BLOCKED\" — no licensed inventory, no approved protocol. The other records of the same day word it \"NOT VERIFIED — DATA-BLOCKED\" (register §11.2 M9-LS-AUC; 22 §11.3; 07 §2 M9 reconciliation) and 22 §10.8 \"BLOCKED — NOT VERIFIED, DATA-BLOCKED\". No evidence file: none exists."
+
+[[criteria]]
+id = "M9-LANDSLIDE-1"
+statement = "Labelled regional where 30 m: every landslide product carries the resolution label regional, the labels REGIONAL / PROVISIONAL / UNVALIDATED, its scenario and scenario date and the surface model (a digital surface model, not bare earth) — enforced by the contract, by ingestion (one product that breaks it refuses the whole bundle) and by the database for every writer."
+source = "07 §2 M9 row (labelled regional where 30 m); 05 §6.7 (model grid resolution; scenario labelling); 22 §6"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/landslide_contract.py", "twin/ingest_landslide.py", "twin/migrations/0025_m9_landslide_screening.sql", "dev/landslide/spec.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_ingest_landslide.py"]
+args = ["-k", "contract"]
+threshold = "0 products stored without the label regional at 30 m; 100 % with scenario and date (05 §6.7); all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification"
+tree = "e2b7e038 (published tree, exported with git archive)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-46-twin-ingest-landslide-published-tree.log"
+note = "Row R2-M9-TESTS (ingest 104 / 104 on the published tree). On the shared checkout the same file errored 33 times in fixture set-up on another workstream's uncommitted migration 0027 (22 §11.2: not counted as passes)."
+
+[[criteria]]
+id = "M9-LANDSLIDE-2"
+statement = "No path to a validated state: the contract, ingestion, the database (for every writer, superuser included) and the API each refuse a validation status other than NOT VERIFIED, a score, an evidence class, a probability, classes or thresholds, and a coverage state above processed_awaiting_qc; a planted validated record is not believed."
+source = "22 §6 (\"No path to a validated state\"); 07 §2 M9 status note (migration 0025)"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/landslide_contract.py", "twin/ingest_landslide.py", "twin/api/landslide.py", "twin/migrations/0025_m9_landslide_screening.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_ingest_landslide.py", "twin/tests/test_twin_api_landslide.py"]
+args = ["-k", "validated or validation or lifts or contract"]
+threshold = "0 landslide layers or products in a validated state by any writer; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification"
+tree = "e2b7e038 (published tree, exported with git archive)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-46-twin-ingest-landslide-published-tree.log"
+note = "Row R2-M9-TESTS (ingest 104 / 104; twin API 12 / 12 on the published tree)."
+
+[[criteria]]
+id = "M9-LANDSLIDE-3"
+statement = "Registration / ingestion: one transaction, idempotent by bundle hash, every hashed input in the lineage of every county run, coverage recorded per layer × county × dimension with missing data recorded as missing; a landslide bundle never creates geography."
+source = "22 §6, §10.4, §10.8 (Provenance; Registration / ingestion idempotency; Coverage)"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL with a synthetic run only: the standing twin database holds no landslide record and no county geography (M9-LS-REG)."
+paths = ["twin/ingest_landslide.py", "twin/landslide_contract.py", "twin/migrations/0025_m9_landslide_screening.sql", "ops/db/privileges.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_ingest_landslide.py"]
+threshold = "a second ingest of the same bundle is a no-op; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification"
+tree = "e2b7e038 (published tree, exported with git archive)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-46-twin-ingest-landslide-published-tree.log"
+note = "Row R2-M9-TESTS (ingest 104 / 104). 22 §10.8 (earlier that day): Registration / ingestion idempotency — disposable PostgreSQL PASS, real twin database NOT RUN; Provenance PASS WITH LIMITATIONS (lineage defect corrected, §10.4)."
+
+[[criteria]]
+id = "M9-LANDSLIDE-4"
+statement = "The landslide API returns state and metadata only — never a factor or index value, a statistic of the values, a class or a file; a session is required; a point outside the three counties answers no_coverage_record, which is not a statement of low susceptibility."
+source = "22 §6, §10.5, §10.8 (API; Coverage)"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable PostgreSQL with a synthetic run; not exercised against the standing twin database (22 §10.8)."
+paths = ["twin/api/landslide.py", "twin/landslide_contract.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_twin_api_landslide.py"]
+threshold = "0 values, statistics, classes or files in any response; all pass, 0 skipped"
+min_tests = 9
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification"
+tree = "e2b7e038 (published tree, exported with git archive)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-47-twin-api-landslide-published-tree.log"
+note = "Row R2-M9-TESTS (twin API 12 / 12 on the published tree). 22 §10.8 (earlier that day, base 10b4fa9): API PASS WITH LIMITATIONS — 12 of 12 passed across two runs; not exercised against the real database."
+
+[[criteria]]
+id = "M9-LANDSLIDE-5"
+statement = "The AUC harness fails closed: a synthetic fixture is always NOT VERIFIED; an independent_real comparison is refused without the inventory record, its licence and authorisation, the run bundle or a CRS; a result is formal only under a protocol registered in validation.APPROVED_PROTOCOLS, which ships empty; no argument, file or environment variable carries an approval; the train / calibrate / validate split is blocked and leak-free."
+source = "22 §4, §5, §10.7"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Synthetic fixtures only — software verification, not accuracy. Known property (22 §10.7): with every inventory field filled in and the run bundle given, the harness computes and prints an AUC labelled EXPLORATORY although no protocol is approved; licence and authorisation are text the caller declares. Whether that is allowed is the Owner's (M9-OD-PROTOCOL)."
+paths = ["dev/landslide/validation.py", "dev/landslide/learning.py", "dev/landslide/__main__.py", "dev/landslide/tests/*.py"]
+[criteria.check]
+type = "command"
+argv = ["env", "PYTHONPATH=dev", "/usr/bin/python3", "-X", "faulthandler", "-m", "unittest", "discover", "-v", "-s", "dev/landslide/tests", "-t", "dev"]
+cwd = ""
+threshold = "exit 0 (the AucTests, EvidenceTests and LearningTests are inside this suite)"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#14-second-engineering-pass-on-e2b7e038-2026-12-15--current-verification"
+tree = "e2b7e038 (dev/landslide identical to the published tree)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/r2-30-dev-landslide-unittest.log"
+note = "Row R2-M9-TESTS (landslide processing 62 / 62, which contains the harness tests). The command-line validation-gate cases (50-validation-gate-synthetic.json) were carried from the morning, not repeated (22 §11.1)."
+
+[[criteria]]
+id = "M9-LANDSLIDE-6"
+statement = "Twin representation: the workspace shows the landslide layers as a status row with each layer's state and the API statement (REGIONAL, PROVISIONAL, UNVALIDATED; absence of a value is not absence of hazard); nothing is drawn and the row cannot be switched on in any state."
+source = "22 §10.5, §10.8 (Twin representation)"
+work_package = "Core"
+class = "engineering"
+gate = "blocking"
+limitations = "Mocked frontend with synthetic answers: status only, by design; not viewed in a browser against the real services. The workspace does not show a single layer's reason, external dependency or validation gate (22 §10.5, §10.8)."
+paths = ["InSAR-Final-main/frontend/src/lib/workspace/layers.ts", "InSAR-Final-main/frontend/src/components/workspace/LayerPanel.tsx", "InSAR-Final-main/frontend/src/components/workspace/CityWorkspace.tsx"]
+[criteria.check]
+type = "vitest"
+app = "InSAR-Final-main/frontend"
+targets = ["InSAR-Final-main/frontend/src/lib/workspace/landslideScreening.test.ts", "InSAR-Final-main/frontend/src/lib/workspace/layers.test.ts"]
+threshold = "all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/22-m9-landslide-susceptibility-screening.md#108-status-per-requirement--m9-core"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/m9-landslide/60-frontend-landslide-vitest.log"
+note = "22 §10.8 \"Twin representation\": mocked frontend; code reading; status only, by design; not viewed in a browser against the real services. The same two test files passed 21 / 21 on the published tree later that day (22 §11.2, r2-61; register §14 R2-M9-TESTS)."
+
+[[criteria]]
+id = "M9-OD-PROTOCOL"
+statement = "Independent validation protocol: the inventory source and its licence / authorisation, the metric and acceptance threshold, minimum numbers of landslide and non-landslide samples, the sampling and hold-out rules, and whether an exploratory AUC may be computed before approval."
+source = "22 §9 item 2, §10.9 item 9, §11.4 item 2"
+work_package = "Core"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "No protocol is registered: validation.APPROVED_PROTOCOLS is empty, so no result is formal; ROC AUC ≥ 0.75 is a provisional target, not an approved acceptance criterion. No inventory is on the host, so no AUC — exploratory or formal — is computed."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (0.75 is provisional, 05 §6.7)"
+
+[[criteria]]
+id = "M9-EXT-INVENTORY"
+statement = "A landslide inventory for the three counties (the inventory gap, DS-LS-004): a data-sharing agreement with the National Disaster Operations Centre / county disaster units, or a licensed published inventory (DS-LS-002 COOLR, DS-LS-001 LHASA)."
+source = "07 §2 M9 row (prerequisites: inventory gap DS-LS-004); 22 §5.1, §9 items 1, 4, §10.9 items 1 – 2"
+work_package = "Core"
+class = "external"
+gate = "release_gate"
+safe_default = "DS-LS-004 is UNAVAILABLE — no source, contact or agreement is recorded; DS-LS-001 / DS-LS-002 are NOT ACQUIRED and their licences NOT VERIFIED; nothing was downloaded. Without an inventory M9 stays a terrain screening; the inventory-dependent layers carry the coverage states unavailable / not_acquired with their reason."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION — an inventory under a recorded licence or data-sharing agreement and the Project Owner's authorisation (22 §5.1 items 1 – 5)"
+
+# ---- WP-C9 (15 §7 item 10) ---------------------------------------------------------------------------------------
+
+[[criteria]]
+id = "AC-C9-1"
+statement = "Two branches of one business keep separate staff, stock, hours and fulfilment; a transfer moves stock between them with two ledger rows and the person recorded."
+source = "15 §7 item 10"
+work_package = "WP-C9"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/models/operations.py", "commerce/services/branches.py", "commerce/services/inventory.py", "commerce/routers/branches.py", "commerce/routers/inventory.py", "commerce/core/opening_hours.py", "commerce/core/rls_operations.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = [
+  "commerce/tests/test_branches.py",
+  "commerce/tests/test_opening_hours.py",
+  "commerce/tests/test_operations_isolation_postgres.py::test_a_transfer_is_atomic_a_failure_in_its_second_half_leaves_nothing",
+  "commerce/tests/test_operations_concurrency_postgres.py::test_concurrent_transfers_never_deadlock_never_go_negative_and_conserve_stock",
+]
+threshold = "a transfer writes exactly two linked ledger rows with the responsible person; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+note = "Evidence kinds S, P, D (runs 05, 06, 07). Runs 05 and 06 as a whole exited 1: 120 passed, 1 failed — the failure is the AC-C9-5 guard test, not a test of this criterion; run 07 (database, real roles): 37 passed."
+
+[[criteria]]
+id = "AC-C9-2"
+statement = "A product with ≥ 3 variants is priced and stocked per variant; a sold variant decrements its own stock only; overselling refused (as test_order_integrity today)."
+source = "15 §7 item 10"
+work_package = "WP-C9"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/models/operations.py", "commerce/services/catalogue_items.py", "commerce/services/inventory.py", "commerce/services/shop_orders.py", "commerce/routers/catalogue.py", "commerce/core/rls_operations.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = [
+  "commerce/tests/test_catalogue_variants.py",
+  "commerce/tests/test_operations_concurrency_postgres.py::test_overselling_is_impossible_under_concurrency",
+  "commerce/tests/test_operations_concurrency_postgres.py::test_a_variant_is_never_oversold_and_the_other_variants_are_untouched",
+]
+threshold = "≥ 3 variants each with its own price and stock; 0 oversold units, also under real concurrency; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+note = "Evidence kinds S, P, D (runs 05, 06, 07; see AC-C9-1 for the exit code of runs 05 / 06)."
+
+[[criteria]]
+id = "AC-C9-3"
+statement = "A draft product is invisible in every public response; publishing makes it visible."
+source = "15 §7 item 10"
+work_package = "WP-C9"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/models/listing.py", "commerce/services/catalogue_items.py", "commerce/services/proximity.py", "commerce/services/search.py", "commerce/services/trending.py", "commerce/services/quick_buys.py", "commerce/services/flash_sales.py", "commerce/services/feed.py", "commerce/services/engagement.py", "commerce/core/rls.py", "commerce/core/rls_operations.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = [
+  "commerce/tests/test_catalogue_publishing.py",
+  "commerce/tests/test_operations_isolation_postgres.py::test_with_no_context_no_private_row_is_reachable_and_a_draft_is_no_row",
+]
+threshold = "0 drafts (or withdrawn items) in any discovery or customer response; a draft is no row without context; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+note = "Evidence kinds S, P, D (runs 05, 06, 07; see AC-C9-1 for the exit code of runs 05 / 06)."
+
+[[criteria]]
+id = "AC-C9-4"
+statement = "A basket with ≥ 3 lines becomes one order; the order moves through each fulfilment state, and a cancellation records reason and person."
+source = "15 §7 item 10"
+work_package = "WP-C9"
+class = "engineering"
+gate = "blocking"
+paths = ["commerce/models/operations.py", "commerce/services/baskets.py", "commerce/services/shop_orders.py", "commerce/routers/baskets.py", "commerce/core/rls_operations.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_basket_orders.py", "commerce/tests/test_fulfilment.py"]
+threshold = "one order from a ≥ 3-line basket; every fulfilment state reached; reason and person on a cancellation; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+note = "Evidence kinds S, P, D (runs 05, 06, 07; see AC-C9-1 for the exit code of runs 05 / 06). An M9 shop order carries financial_state \"none\": money is WP-C10."
+
+[[criteria]]
+id = "AC-C9-5"
+statement = "Each operation is refused for a Staff member without the permission and allowed with it (permission matrix test over all operations of this package)."
+source = "15 §7 item 10"
+work_package = "WP-C9"
+class = "engineering"
+gate = "blocking"
+limitations = "\"Allowed with the permission\" is shown only for the engine under a synthetic, test-only grid: no Owner-approved content of the duty profiles exists (OD-29), every bundle is empty, so in production a Staff member is refused every one of the 39 M9 operations (WP-C9 record §7.4, §7.8 no. 1)."
+paths = ["commerce/core/permissions.py", "commerce/core/shop_context.py", "commerce/services/authorisation.py", "commerce/routers/branches.py", "commerce/routers/catalogue.py", "commerce/routers/inventory.py", "commerce/routers/baskets.py", "commerce/main.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_operation_permissions.py"]
+threshold = "every M9 operation of the route table has a probe; 0 operations allowed for Staff without the permission; all pass, 0 skipped"
+min_tests = 5
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+note = "§7.4 records PASS WITH LIMITATIONS although one of the criterion's five tests — test_ac_c9_5_the_test_grid_is_not_loaded_in_production — FAILED on that working tree in runs 05 and 06 (a textual guard matched the word TEST-ONLY in another workstream's docstring). The test was corrected in the second pass (record §8: r2-c9ops-01 / -02, 6 / 6 each, PASS; register §14 R2-C9 PASS); the limitation — no approved duty-profile content — is unchanged."
+
+[[criteria]]
+id = "AC-C9-6"
+statement = "No public response carries stock levels, supplier data or sales figures (schema-level test)."
+source = "15 §7 item 10"
+work_package = "WP-C9"
+class = "engineering"
+gate = "blocking"
+limitations = "PASS is claimed for the M9 responses, every discovery / public response model and GET /me/saves only. Unchanged and not claimed: the pre-existing public fields outside 15 §14.2 and the consent-gated WeesStock sales figures (OD-25) — AC-C8-3 stays NOT VERIFIED as written (WP-C9 record §5, §7.4)."
+paths = ["commerce/schemas/operations.py", "commerce/schemas/engagement.py", "commerce/schemas/catalog.py", "commerce/schemas/discovery.py", "commerce/routers/discovery.py", "commerce/routers/engagement.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_api_disclosure.py", "commerce/tests/test_public_discovery_fields.py"]
+threshold = "0 stock, supplier or sales fields in any public or customer response model or live response; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c9-acceptance-record.md#74-acceptance-points"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/06-wpc9-operations-postgres.log"
+note = "PASS for the M9 responses, for every discovery / public response model and for GET /me/saves; the pre-existing public fields outside plan §14.2 are unchanged and not claimed. test_public_discovery_fields.py has been modified in the working tree since (later discovery work)."
+
+[[criteria]]
+id = "CW-C9-OD30"
+statement = "Manager governance as decided (OD-30) at API, engine and database; Staff restrictions (OD-29); upgrade path: a Manager invites, assigns a predefined duty profile to, deactivates, reactivates and removes Staff within the scope of its own membership — never a Manager, itself, another shop or business; Staff manage nobody and grant nothing."
+source = "register §11.2 CW-C9-OD30; WP-C9 record §7.1, §7.4 (Manager assignment; Staff restrictions; Mid-session refusal; Upgrade)"
+work_package = "WP-C9"
+class = "engineering"
+gate = "blocking"
+limitations = "Disposable databases only: the upgrade is not applied to the standing commerce database (the Owner's step, WP-C9 record §7.8). Every duty-profile bundle a Manager can assign is empty (OD-29)."
+paths = ["commerce/services/memberships.py", "commerce/core/rls_governance.py", "commerce/core/permissions.py", "commerce/models/governance.py", "commerce/routers/governance.py", "commerce/core/database.py"]
+[criteria.check]
+type = "pytest"
+profile = "commerce-postgres"
+targets = ["commerce/tests/test_staff_management.py", "commerce/tests/test_staff_management_postgres.py", "commerce/tests/test_staff_management_migration.py"]
+threshold = "0 management actions outside the Manager's scope, on a Manager or by Staff — at the API and by direct SQL with the real roles; all pass, 0 skipped"
+[criteria.historical]
+status = "PASS"
+date = "2026-12-15"
+record = "docs/insar-city-digital-twin/engineering-acceptance-register.md#112-m9-completion-and-m10--rows-added-2026-12-15"
+tree = "10b4fa9 + uncommitted (published as e2b7e038)"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/03-governance-database-realroles.log"
+note = "Row CW-C9-OD30: 175 + 175 API tests; 160 direct-SQL tests as real roles; 12 upgrade tests — \"PASS (disposable PostgreSQL, SQLite); not applied to the standing database\". The API and database parts were repeated in the second pass (register §14 R2-C9: 175 + 175, 160 — PASS)."
+
+[[criteria]]
+id = "CW-C9-UI"
+statement = "Seller-console and customer journeys against the real contract: team governance, Staff management (OD-30), shop operations and basket → order journeys in a browser on the real stack (disposable PostgreSQL / Redis, Weespas API, Commerce as commerce_app, production build of the frontend)."
+source = "register §11.2 CW-C9-UI; 15 §7 items 9, 11 (seller-console browser journeys); WP-C9 record §7.6, §8"
+work_package = "WP-C9"
+class = "engineering"
+gate = "blocking"
+limitations = "Chromium desktop only. On 2026-12-15 the 27 journeys passed only across attempts 3 and 5: one basket-orders failure (\"still placed after 200\") and one session-authority 503 were not explained (WP-C9 record §8)."
+paths = ["weespas-frontend/e2e/*.cjs", "weespas-frontend/e2e/run-auth-e2e.sh", "weespas-frontend/src/api/shopOperations.ts", "weespas-frontend/src/api/governance.ts", "commerce/routers/branches.py", "commerce/routers/catalogue.py", "commerce/routers/inventory.py", "commerce/routers/baskets.py", "commerce/routers/governance.py"]
+[criteria.check]
+type = "evidence"
+threshold = "exit 0 in one run: every journey passes, 0 skipped, 0 flaky. Browser run on the disposable stack (`ci/test-e2e.sh pr team-governance.e2e.cjs team-od30.e2e.cjs basket-orders.e2e.cjs shop-operations.e2e.cjs`); it needs a throwaway RS256 pair, which the audit tool never writes into dev/keys — run it deliberately and record the result with `pe-audit record`"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-12-15"
+record = "docs/commerce/wp-c9-acceptance-record.md#8-reconciliation-2026-12-15-second-engineering-pass-on-e2b7e038--engineering-record-not-owner-acceptance"
+tree = "e2b7e038 + uncommitted"
+evidence = "~/.local/share/pe-evidence/2026-12-15-m9-m10/wp-c9/r2-c9ops-14-e2e-shop-operations-attempt5.log"
+note = "Browser journeys, real stack: team-governance 7, team-od30 5, basket-orders 5, shop-operations 10 = 27 / 27, but across attempts 3 and 5; attempts 2 – 4 had failures (one test bug, two stale clicks fixed; two failures not explained). Same status in register §14 R2-C9-UI. Before that pass the journeys were NOT RUN (record §7.6; register §11.2 CW-C9-UI: mocked unit tests and 67 / 67 request sites only)."
+
+[[criteria]]
+id = "OD-29"
+statement = "The per-operation content of each approved duty profile for the M9 operations: which of the 39 operations each of the six predefined profiles holds, which need a Manager's approval, whether any Manager operation cell is restricted; and whether the unused planned key staff.permission.change is removed."
+source = "15 §7 item 12; 15 §16 (reconciliation 2026-12-15); WP-C9 record §7.8 nos. 1, 8, §8"
+work_package = "WP-C9"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "OD-29"
+safe_default = "Default deny: every duty-profile bundle is empty — no Staff member can run any M9 operation in production; the Owner and Managers do that work; no operation is approval-required. The regenerated grid proposal and the staff duty-profile proposal are marked NOT POLICY / NOT ACTIVATED and are refused by the loader (which refuses test / proposal markers, but still accepts an ordinary-looking text approval_reference — WP-C9 record §8); no grid is configured in production."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"

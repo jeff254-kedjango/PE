@@ -25,7 +25,8 @@ import '../components/trade/ops/ops.css';
 import RadarLoader from '../components/ui/RadarLoader';
 
 const MONEY_NOTE =
-  'No payment is taken or recorded for these orders on Weespas. An order’s state here is about fulfilment only.';
+  'An order’s state here is about fulfilment only — it says nothing about money. Whether a payment has been recorded '
+  + 'is shown on the order itself, with its receipt.';
 
 const Nav: React.FC<{ back?: boolean }> = ({ back }) => (
   <nav className="team-nav" aria-label="Shopping">

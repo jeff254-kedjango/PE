@@ -8,10 +8,11 @@ enforces, for whoever holds a credential:
     exactly when its shop order is (the shop_orders policies of the same role). No purpose role reaches any row.
   * WRITE: no runtime or purpose role writes any of the three tables (ops/db/privileges.py COMMERCE.migration_only
     revokes INSERT / UPDATE / DELETE / TRUNCATE; no write policy names commerce_app). Only the owner role — the
-    migration credential — inserts, and ONLY in a database that carries the disposable marker
-    (``COMMENT ON DATABASE <db> IS 'pe-demo-seed:disposable…'``): ``commerce_dev_data_guard`` refuses every other
-    insert, the owner's included. A production database never carries that marker, so no development row can be
-    written there by anybody.
+    migration credential — inserts, and ONLY in a database that carries a development-data marker
+    (``COMMENT ON DATABASE <db> IS 'pe-demo-seed:disposable…'`` for a throwaway database, or exactly
+    ``'pe-demo-seed:development'`` for the standing development environment its owner marked):
+    ``commerce_dev_data_guard`` refuses every other insert, the owner's included. A production database never carries
+    either marker, so no development row can be written there by anybody.
   * APPEND-ONLY: UPDATE / DELETE / TRUNCATE are refused for every role (statement trigger ``commerce_append_only``,
     core/rls_governance.py) — a provenance record, a placement or a simulated sale is never rewritten.
 """
@@ -21,6 +22,10 @@ from sqlalchemy import text
 
 DEVELOPMENT_TABLES: tuple[str, ...] = ("synthetic_provenance", "dev_shop_placements", "dev_simulated_sales")
 DISPOSABLE_MARKER_PREFIX = "pe-demo-seed:disposable"
+DEVELOPMENT_MARKER = "pe-demo-seed:development"          # the standing development environment (set by its owner)
+PROVENANCE_KINDS: tuple[str, ...] = ("account", "business", "shop", "shop_placement", "listing", "order",
+                                     "simulated_sale", "review", "browsing_session", "view_event",
+                                     "shop_building_link")
 
 # (table, policy, command, using, check, to) — the tuple shape of core/rls_financial.py FINANCIAL_POLICIES.
 DEVELOPMENT_POLICIES: tuple[tuple, ...] = (
@@ -50,8 +55,8 @@ CREATE OR REPLACE FUNCTION commerce_dev_data_guard() RETURNS trigger LANGUAGE pl
 SET search_path = pg_catalog, public AS $fn$
 BEGIN
     IF COALESCE((SELECT shobj_description(d.oid, 'pg_database') FROM pg_database d
-                  WHERE d.datname = current_database()), '') NOT LIKE 'pe-demo-seed:disposable%' THEN
-        RAISE EXCEPTION '%: development data is written only in a database marked disposable (pe-demo-seed:disposable)',
+                  WHERE d.datname = current_database()), '') !~ '^pe-demo-seed:(disposable.*|development)$' THEN
+        RAISE EXCEPTION '%: development data is written only in a database marked disposable (pe-demo-seed:disposable) or as the standing development environment (pe-demo-seed:development)',
             TG_TABLE_NAME USING ERRCODE = '42501';
     END IF;
     RETURN NEW;
@@ -87,6 +92,19 @@ END $fn$
                       AND tgrelid = 'dev_simulated_sales'::regclass AND NOT tgisinternal) THEN
         CREATE TRIGGER trg_dev_simulated_sales_dev_guard BEFORE INSERT
             ON dev_simulated_sales FOR EACH ROW EXECUTE FUNCTION commerce_dev_data_guard();
+    END IF;
+END $$""",
+    # 2026-12-17 (additive): the provenance kind 'shop_building_link' — a seeded shop linked to a DEVELOPMENT building
+    # identity by the reference workflow. A table created before it carries the earlier CHECK: it is replaced by the
+    # wider one (every row the old constraint admitted is admitted by the new one). Idempotent.
+    """DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_synthetic_provenance_kind'
+                  AND conrelid = 'synthetic_provenance'::regclass
+                  AND pg_get_constraintdef(oid) NOT LIKE '%shop_building_link%') THEN
+        ALTER TABLE synthetic_provenance DROP CONSTRAINT ck_synthetic_provenance_kind;
+        ALTER TABLE synthetic_provenance ADD CONSTRAINT ck_synthetic_provenance_kind CHECK (entity_kind IN (
+            'account', 'business', 'shop', 'shop_placement', 'listing', 'order', 'simulated_sale', 'review',
+            'browsing_session', 'view_event', 'shop_building_link'));
     END IF;
 END $$""",
 )

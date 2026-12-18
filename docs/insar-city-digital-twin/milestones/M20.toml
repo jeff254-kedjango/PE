@@ -1,0 +1,163 @@
+# M20 — PROPOSED EXTENSION, integrated at the Owner's instruction of 2026-12-17; not started.
+# Criteria are the roadmap's PROPOSED acceptance ids (docs/product/roadmap-m13-m23.md#m20); they require Owner approval. While `planning` is
+# "proposed" the gate answers BLOCKED. Classes / gates / checks are confirmed when the Owner approves the criteria.
+id = "M20"
+title = "Country-Aware Finance, Tax, Invoicing and WeesStock Funding"
+objective = "Proposed extension — scope, work packages and design decisions: docs/product/roadmap-m13-m23.md#m20. Not started."
+planning = "proposed"
+depends_on = ["M18", "M19"]
+mentions = ["M20"]
+design_docs = ["docs/product/roadmap-m13-m23.md"]
+implementation_records = []
+criteria_spec = "docs/product/roadmap-m13-m23.md#m20 — Acceptance approach (PROPOSED, requires Owner approval)"
+
+[[sources]]
+doc = "docs/product/roadmap-m13-m23.md"
+anchor = "m20"
+note = "M20 section: objective, work packages, design decisions, proposed acceptance"
+
+[[sources]]
+doc = "docs/product/source/02-product-development-strategy.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[sources]]
+doc = "docs/product/source/06-m13-m22-programme-proposal.md"
+note = "source vision document (as discussed; not a specification)"
+
+[[work_packages]]
+id = "M20-A"
+title = "Country configuration and the common invoicing model"
+
+[[work_packages]]
+id = "M20-B"
+title = "Kenya adapter — the eTIMS path"
+
+[[work_packages]]
+id = "M20-C"
+title = "Funding applications, analysis and platform review"
+
+[[work_packages]]
+id = "M20-D"
+title = "Funding products, campaigns and obligations"
+
+[[work_packages]]
+id = "M20-E"
+title = "Complete simulation"
+
+[[work_packages]]
+id = "M20-F"
+title = "Activation, suspension and obligations"
+
+[[spec_ids]]
+doc = "docs/product/roadmap-m13-m23.md"
+pattern = 'AC-20-\d+'
+
+[[criteria]]
+id = "AC-20-1"
+statement = "Unauthorised funding activation (Part K): Backend refuses"
+source = "roadmap-m13-m23.md#m20 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-20-2"
+statement = "Funding feature suspended (Part K): New activity stops; existing obligations still manageable — history, refunds, repayments, complaints, statements reachable"
+source = "roadmap-m13-m23.md#m20 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-20-3"
+statement = "Order of the funding model (WD-05 – WD-07): No opportunity is visible to funders unless Owner-initiated, analysed, platform-approved and the service is activated; a category label or a setting change never publishes one"
+source = "roadmap-m13-m23.md#m20 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-20-4"
+statement = "Separation of duties (vision §29): A score cannot approve; the applicant cannot approve; an administrator cannot release money"
+source = "roadmap-m13-m23.md#m20 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-20-5"
+statement = "Simulation coverage (vision §7 stage 2): Each listed scenario runs through the actual workflows and reconciles"
+source = "roadmap-m13-m23.md#m20 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-20-6"
+statement = "Simulated versus genuine (vision §7): Simulated accounts and money are identifiable in storage and never appear in genuine financial records, statements or WeesStock revenue"
+source = "roadmap-m13-m23.md#m20 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-20-7"
+statement = "Reauthentication reuse (Part K): Verification of one financial instruction never authorises another"
+source = "roadmap-m13-m23.md#m20 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-20-8"
+statement = "Alteration or insertion of a funding event (Part K): Refused, or independently detectable"
+source = "roadmap-m13-m23.md#m20 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-20-9"
+statement = "Country adapter boundary (integrations §7): The common model carries no Kenya-specific field or rule; the Kenya adapter is replaceable; a country with no adapter issues no document claiming official status"
+source = "roadmap-m13-m23.md#m20 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-20-10"
+statement = "eTIMS path: Exercised against a fake endpoint with offline, retry and reconciliation cases; receipts remain \"NOT A TAX INVOICE\" until the adapter is certified and activated"
+source = "roadmap-m13-m23.md#m20 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-20-11"
+statement = "Journeys (integrations §9): Application → analysis → review → approval → (simulated) campaign → obligations completes from each intended user's surface"
+source = "roadmap-m13-m23.md#m20 Acceptance approach (proposed)"
+class = "engineering"
+gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"

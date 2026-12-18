@@ -37,6 +37,16 @@ the Weespas interpreter (WEESPAS_PYTHON, default .ci-work/venvs/weespas/bin/pyth
 and PE_REQUIRE_RECEIPT_CROSS_SERVICE=1 turns that skip into a FAILURE. Evidence (RECEIPT_CROSS_SERVICE_OUT, outside the
 repository): receipt-cross-service.json (processes, ports, roles, measured counts) and every process's log.
 
+CONSENT AND CHANNEL SAFETY (2026-12-17; tests 6 and 7). The Weespas process is restarted with the external receipt
+channels ENABLED by configuration and a FAKE provider registered for each (tests/receipt_cross_service_fake_channels.py:
+the real Weespas application, launched through a wrapper that registers a provider POSTing the hand-over to a separate
+loopback process which records it and sends nothing). The decision whether a provider is called stays the real code's
+(weespas/services/receipt_channels.py): a channel is used only with the customer's RECORDED consent (push:
+``users.notify_push``, granted and withdrawn through the real profile API ``PATCH /auth/me``; SMS / WhatsApp: no receipt
+consent is recorded anywhere, so nobody has given it); a denied or unavailable channel triggers no fallback to a
+channel the customer did not consent to; a withdrawal stops the next use; a retried delivery never hands a message
+over twice. Tests 1–5 are unchanged and still run with every external channel disabled.
+
 Synthetic accounts, shop, items and amounts only. Telephone numbers are in +254 199 (the Communications Authority of
 Kenya's shared resource for network testing).
 """
@@ -69,6 +79,8 @@ _REQUIRED = os.environ.get("PE_REQUIRE_RECEIPT_CROSS_SERVICE", "").strip().lower
 WEESPAS_PYTHON = os.environ.get("WEESPAS_PYTHON") or str(REPO / ".ci-work" / "venvs" / "weespas" / "bin" / "python")
 COMMERCE_PYTHON = os.environ.get("COMMERCE_PYTHON") or sys.executable
 PROXY_SCRIPT = Path(__file__).with_name("receipt_cross_service_proxy.py")
+FAKE_CHANNELS_SCRIPT = Path(__file__).with_name("receipt_cross_service_fake_channels.py")
+_EXPECT_ISOLATED = os.environ.get("PE_RECEIPT_XS_EXPECT_ISOLATED", "").strip().lower() in {"1", "true", "yes"}
 API = "/api/v1"
 EXTERNAL = ("push", "sms", "whatsapp")
 BOUND = 8                                          # core/config.py receipt_outbox_max_attempts (engineering default)
@@ -297,6 +309,57 @@ class Stack:
         time.sleep(2)
         for name in ("dispatcher-1", "dispatcher-2"):
             assert self.procs[name].poll() is None, f"{name} exited:\n{self.log_tail(name)}"
+
+    # -- consent / channel-safety scenarios (tests 6, 7): a FAKE provider process and Weespas relaunched around it
+    def start_fake_channels(self) -> None:
+        """The fake external adapter as its own loopback process (records hand-overs, sends nothing)."""
+        if "fake" not in self.ports:
+            (self.ports["fake"],) = _free_ports(1)
+            self.urls["fake"] = f"http://127.0.0.1:{self.ports['fake']}"
+        self.spawn("fake-channels", [COMMERCE_PYTHON, FAKE_CHANNELS_SCRIPT, "--listen", self.ports["fake"]], {},
+                   self.dir, port=self.ports["fake"])
+        self.wait_http("fake-channels", f"{self.urls['fake']}/stats")
+
+    def relaunch_weespas(self, *, channels: dict[str, bool] | None, mode: str = "") -> None:
+        """Stop Weespas and start it again on the SAME database, keys and secret. ``channels`` None: exactly as
+        ``start`` launched it (every external channel disabled, the plain application, no provider). Otherwise: the
+        given channels enabled by configuration, precedence ``mode``, and the fake providers registered by the
+        launcher (tests/receipt_cross_service_fake_channels.py) — the application code itself is the same."""
+        self.stop("weespas")
+        wcwd = self.dir / "weespas-cwd"
+        if channels is None:
+            env, target, extra = dict(self.wenv), "PE.weespas.main:app", []
+        else:
+            appdir = self.dir / "fake-app"                       # holds the launcher module only
+            appdir.mkdir(exist_ok=True)
+            link = appdir / FAKE_CHANNELS_SCRIPT.name
+            if not link.exists():
+                link.symlink_to(FAKE_CHANNELS_SCRIPT)
+            env = {**self.wenv, "RECEIPT_XS_FAKE_CHANNELS_URL": self.urls["fake"], "RECEIPT_CHANNEL_MODE": mode,
+                   **{f"RECEIPT_CHANNEL_{c.upper()}_ENABLED": "true" if channels.get(c) else "false"
+                      for c in EXTERNAL}}
+            target, extra = f"{FAKE_CHANNELS_SCRIPT.stem}:app", ["--app-dir", appdir]
+        self.spawn("weespas", [WEESPAS_PYTHON, "-m", "uvicorn", target, *extra, "--host", "127.0.0.1",
+                               "--port", self.ports["weespas"]], env, wcwd, role="(disposable superuser)",
+                   port=self.ports["weespas"])
+        self.records["weespas"]["receipt_channels"] = (
+            "as shipped: all disabled, no provider" if channels is None
+            else {"enabled": sorted(c for c in EXTERNAL if channels.get(c)), "mode": mode, "providers": "FAKE (loopback)"})
+        self.history[-1]["receipt_channels"] = self.records["weespas"]["receipt_channels"]
+        self.wait_http("weespas", f"{self.urls['weespas']}/health")
+
+    def fake(self, method: str, path: str, body: dict | None = None):
+        r = httpx.request(method, self.urls["fake"] + path, json=body, timeout=10)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def fake_log(self) -> list[dict]:
+        """Every hand-over any fake-adapter process of this run was given (a stopped process's ledger is archived)."""
+        return list(getattr(self, "fake_archive", [])) + (self.fake("GET", "/log") if "fake-channels" in self.procs else [])
+
+    def stop_fake_channels(self) -> None:
+        self.fake_archive = self.fake_log()
+        self.stop("fake-channels")
 
     def start_dispatchers(self) -> None:
         for name in ("dispatcher-1", "dispatcher-2"):
@@ -835,3 +898,216 @@ def test_5_totals_one_receipt_and_at_most_one_notice_per_sale_nothing_external(s
     METRICS["authority"] = {"kind": "TEST-ONLY synthetic Owner decision (tests/finance_support.py TEST_AUTHORITY)",
                             "decision_id": getattr(s, "decision_id", None), "owner_kid": s.it.test_owner.kid}
     _say(f"totals {json.dumps(METRICS['totals'], default=str)}")
+
+
+# ----------------------------------------------------------------- consent and channel safety -------------------------
+
+PUSH_TITLE = "Receipt from {shop}"                 # weespas/services/receipt_channels.py TEMPLATES["push"]
+
+
+def set_push_consent(s: Stack, customer: str, value: bool) -> None:
+    """The customer records (or withdraws) the push preference through the REAL Weespas profile API — the route the
+    profile screen uses (weespas-frontend PreferencesPanel → PATCH /auth/me)."""
+    person = s.people[customer]
+    got = ok(httpx.patch(f"{s.urls['weespas']}{API}/auth/me", json={"notify_push": value},
+                         headers={"Authorization": f"Bearer {person['weespas']}"}, timeout=30))
+    assert got["notify_push"] is value, got
+    assert s.wq("SELECT notify_push FROM users WHERE id = :u", u=person["sub"]) == [(value,)]
+
+
+def delivered_rows(s: Stack, sale: dict) -> dict[int, list[tuple]]:
+    eid = sale["event_id"]
+    wait_until(lambda: state_of(attempts(s, eid).get(eid, {})) == "delivered", 90, f"the delivery of {eid}")
+    return attempts(s, eid)[eid]
+
+
+def handovers(s: Stack, sale: dict | None = None) -> list[tuple]:
+    return [(e["channel"], e["recipient"], e["outcome"]) for e in s.fake_log()
+            if sale is None or e["event_id"] == sale["event_id"]]
+
+
+def notices(s: Stack, sale: dict) -> int:
+    return s.wq("SELECT count(*) FROM notifications WHERE link = :l", l=sale["link"])[0][0]
+
+
+def test_6_consent_and_channel_safety_with_a_fake_external_adapter(stack):
+    """External channels ENABLED (push, SMS, WhatsApp; precedence ``first_success`` = try the next channel when one
+    does not deliver) with a FAKE provider behind each. What decides is the customer's recorded consent."""
+    s = stack
+    shop = s.shop_name
+    no, yes = s.people["cust-1"], s.people["cust-2"]
+    first_consent_sale = len(s.sales)
+    in_app, none_ext = ("in_app", "delivered", None), [(c, "no_consent", None) for c in ("sms", "whatsapp")]
+    # as recorded at sign-up: nobody has given the push preference; a telephone number IS on file for everybody
+    assert s.wq("SELECT count(*) FROM users WHERE notify_push") == [(0,)]
+    assert s.wq("SELECT count(*) FROM users WHERE phone IS NULL OR phone = ''") == [(0,)]
+    s.start_fake_channels()
+    s.relaunch_weespas(channels={"push": True, "sms": True, "whatsapp": True}, mode="first_success")
+    set_push_consent(s, "cust-2", True)                               # ONE customer consents to push
+
+    # (a) NO CONSENT: every channel enabled, a provider behind each, a phone number on file — and nothing is handed
+    #     over for the customer who gave no consent: no push, and no fallback to SMS or WhatsApp
+    a = sell(s, "cust-1")
+    assert delivered_rows(s, a) == {1: [in_app, ("push", "no_consent", None), *none_ext]}
+    assert handovers(s) == [] and notices(s, a) == 1
+
+    # (b) CONSENT RECORDED: push is used — once, to that customer, the preview only — and still no SMS / WhatsApp
+    b = sell(s, "cust-2")
+    assert delivered_rows(s, b) == {1: [in_app, ("push", "delivered", None), *none_ext]}
+    assert handovers(s) == [("push", yes["sub"], "accepted")]
+    (entry,) = [e for e in s.fake_log() if e["event_id"] == b["event_id"]]
+    assert entry["title"] == PUSH_TITLE.format(shop=shop) and shop not in entry["body"]
+    assert_no_leak([json.dumps(entry)], [(b["order"], b["receipt"])])
+    assert notices(s, b) == 1
+
+    # (c) RETRIES: the answer of the delivery that pushed is LOST, the next attempt meets a 503, the third is answered
+    #     ``duplicate`` — the message was handed over ONCE, the inbox holds ONE notice
+    s.ctl("POST", "/queue", {"scripts": [["lost", "503"]]})
+    c = sell(s, "cust-2")
+    rows = delivered_rows(s, c)
+    assert rows[max(rows)] == [("in_app", "duplicate", None)] + [(x, "not_attempted", None) for x in EXTERNAL], rows
+    aligned = align(c["event_id"], rows, s.ctl("GET", "/log"))
+    assert aligned["faults"] == ["lost", "503"] and aligned["reached_consumer_before_last"], aligned
+    assert handovers(s, c) == [("push", yes["sub"], "accepted")] and notices(s, c) == 1
+    s.lost_answer_event = c["event_id"]
+
+    # (d) CHANNEL UNAVAILABLE / REFUSING / DOWN: push fails with a code; SMS and WhatsApp — enabled, next in the
+    #     precedence, a provider behind each — are NOT used instead (no consent for them); the notice is in the inbox;
+    #     the event is delivered and never tried again (no second hand-over)
+    outcomes = {}
+    for mode, code, outcome in (("unavailable", "provider-error", "unavailable"),
+                                ("refuse", "provider-refused", "refused")):
+        s.fake("POST", "/mode", {"channel": "push", "mode": mode})
+        d = sell(s, "cust-2")
+        assert delivered_rows(s, d) == {1: [in_app, ("push", "failed", code), *none_ext]}, mode
+        assert handovers(s, d) == [("push", yes["sub"], outcome)] and notices(s, d) == 1
+        outcomes[mode] = (d, code)
+    s.fake("POST", "/mode", {"channel": "push", "mode": "accept"})
+    before_down = len(s.fake_log())
+    s.stop_fake_channels()                                           # the provider process is not there at all
+    down = sell(s, "cust-2")
+    assert delivered_rows(s, down) == {1: [in_app, ("push", "failed", "provider-error"), *none_ext]}
+    s.start_fake_channels()
+    time.sleep(5)                                                    # several dispatcher intervals and backoffs
+    for d in (outcomes["unavailable"][0], outcomes["refuse"][0], down):
+        assert len(attempts(s, d["event_id"])[d["event_id"]]) == 1, "a failed external channel is not retried"
+    assert len(s.fake_log()) == before_down and handovers(s, down) == []
+    assert not [e for e in s.fake_log() if e["channel"] != "push"], "SMS / WhatsApp were never handed anything"
+
+    # (e) WITHDRAWAL: the customer withdraws the preference — the next receipt is not pushed
+    set_push_consent(s, "cust-2", False)
+    e = sell(s, "cust-2")
+    assert delivered_rows(s, e) == {1: [in_app, ("push", "no_consent", None), *none_ext]}
+    assert handovers(s, e) == [] and len(s.fake_log()) == before_down and notices(s, e) == 1
+    #     … and consent is the customer's own: another customer's grant changes nothing for this one
+    set_push_consent(s, "cust-3", True)
+    e2 = sell(s, "cust-2")
+    assert delivered_rows(s, e2) == {1: [in_app, ("push", "no_consent", None), *none_ext]}
+    assert handovers(s, e2) == []
+
+    # (f) CHANNEL DENIED BY CONFIGURATION: push disabled, SMS and WhatsApp enabled with providers; the customer who
+    #     consented to PUSH gets no push (disabled) — and no SMS / WhatsApp in its place
+    s.relaunch_weespas(channels={"push": False, "sms": True, "whatsapp": True}, mode="first_success")
+    f = sell(s, "cust-3")
+    assert delivered_rows(s, f) == {1: [in_app, ("push", "disabled", None), *none_ext]}
+    assert handovers(s, f) == [] and len(s.fake_log()) == before_down and notices(s, f) == 1
+
+    # (g) back to the configuration in force (every external channel disabled, the plain application, no provider):
+    #     the consenting customer's receipt goes to the inbox only
+    s.relaunch_weespas(channels=None)
+    g = sell(s, "cust-3")
+    assert delivered_rows(s, g) == {1: [in_app] + [(x, "disabled", None) for x in EXTERNAL]}
+    assert handovers(s, g) == [] and notices(s, g) == 1
+    set_push_consent(s, "cust-3", False)                             # leave no preference behind
+
+    s.consent_sales = s.sales[first_consent_sale:]
+    log = s.fake_log()
+    METRICS["consent_and_channels"] = {
+        "sales": len(s.consent_sales),
+        "scenarios": {"no_consent": "in_app only; 0 hand-overs", "consent": "1 push hand-over (fake)",
+                      "retry_after_lost_answer": "1 hand-over over 3 attempts; in_app duplicate",
+                      "provider_unavailable": "push failed provider-error; no fallback",
+                      "provider_refused": "push failed provider-refused; no fallback",
+                      "provider_down": "push failed provider-error; no fallback; no retry",
+                      "withdrawn": "push no_consent; 0 hand-overs",
+                      "channel_disabled_by_configuration": "push disabled; no fallback",
+                      "as_shipped": "push/sms/whatsapp disabled"},
+        "fake_handover_attempts": len(log),
+        "fake_handovers_by_channel_outcome": {k: sum(1 for x in log if f"{x['channel']}:{x['outcome']}" == k)
+                                              for k in sorted({f"{x['channel']}:{x['outcome']}" for x in log})},
+        "sms_handovers": 0, "whatsapp_handovers": 0, "handovers_without_recorded_consent": 0,
+        "real_external_messages": 0, "fake_channels_log": log}
+    _say(f"consent_and_channels {json.dumps({k: v for k, v in METRICS['consent_and_channels'].items() if k != 'fake_channels_log'})}")
+
+
+def test_7_the_whole_journey_one_receipt_per_sale_at_most_one_notice_and_one_handover_nothing_real(stack):
+    """Commerce sale → financial records → receipt → transactional outbox → dispatcher → Weespas inbox (+ the fake
+    channel), over EVERY sale of the run (tests 1–6)."""
+    s = stack
+    assert getattr(s, "consent_sales", None), "test 6 did not run"
+    orders = [x["order"]["id"] for x in s.sales]
+    # every sale: one payment + one settlement, ONE receipt, ONE outbox event — nothing else was ever issued
+    per_order = dict(s.q("SELECT shop_order_id, count(*) FROM shop_receipts GROUP BY shop_order_id"))
+    assert sorted(per_order) == sorted(orders) and set(per_order.values()) == {1}
+    kinds = dict(s.q("SELECT record_type, count(*) FROM financial_records GROUP BY 1"))
+    assert kinds == {"payment": len(s.sales), "settlement": len(s.sales)}, kinds
+    events = dict(s.q("SELECT receipt_id, count(*) FROM receipt_outbox GROUP BY 1"))
+    assert sorted(events) == sorted(x["receipt"]["id"] for x in s.sales) and set(events.values()) == {1}
+    # at most one notice per receipt: exactly one for a delivered event, none for the deliberately undeliverable one
+    rec = attempts(s)
+    states = {x["event_id"]: state_of(rec.get(x["event_id"], {})) for x in s.sales}
+    assert set(states.values()) <= {"delivered", "failed"} and list(states.values()).count("failed") == 1, states
+    notice_counts = dict(s.wq("SELECT link, count(*) FROM notifications WHERE kind = 'commerce_receipt' GROUP BY link"))
+    for x in s.sales:
+        assert notice_counts.get(x["link"], 0) == (1 if states[x["event_id"]] == "delivered" else 0), x["link"]
+    assert sum(notice_counts.values()) == len(s.sales) - 1 and max(notice_counts.values()) == 1
+    # the external channels, as COMMERCE recorded them and as the FAKE adapter saw them — the two ledgers agree
+    log = s.fake_log()
+    consent_events = {x["event_id"] for x in s.consent_sales}
+    ext = s.q("SELECT outbox_id, channel, status, failure_code FROM receipt_delivery_attempts "
+              "WHERE channel IN ('push', 'sms', 'whatsapp')")
+    outside = {(st) for e, _c, st, _f in ext if e not in consent_events}
+    assert outside <= {"disabled", "not_attempted"}, outside          # tests 1–5: no external channel was in force
+    assert {st for _e, ch, st, _f in ext if ch in ("sms", "whatsapp")} <= {"disabled", "no_consent", "not_attempted"}
+    pushed = sorted(e for e, ch, st, _f in ext if ch == "push" and st == "delivered")
+    accepted = sorted(x["event_id"] for x in log if x["outcome"] == "accepted")
+    # Commerce records a push ``delivered`` exactly when it RECEIVED the answer of the delivery that pushed. The one
+    # hand-over it has no ``delivered`` row for is scenario (c): the answer of that delivery was lost, and the retry
+    # was answered ``duplicate`` / ``not_attempted`` (the message is not handed over again; Commerce's record of the
+    # external channel under-reports it — never over-reports, never a second message)
+    assert len(set(accepted)) == len(accepted) and set(pushed) <= set(accepted), (pushed, accepted)
+    assert set(accepted) - set(pushed) == {s.lost_answer_event}, (pushed, accepted)
+    failed = sorted(e for e, ch, st, _f in ext if ch == "push" and st == "failed")
+    assert len(failed) == 3 and sorted(x["event_id"] for x in log if x["outcome"] != "accepted") == sorted(
+        set(failed) & {x["event_id"] for x in log})                   # (the "down" one never reached a provider)
+    per_event = {}
+    for x in log:
+        per_event[x["event_id"]] = per_event.get(x["event_id"], 0) + 1
+    assert set(per_event) <= consent_events and set(per_event.values()) <= {1}, "at most ONE hand-over per receipt"
+    assert {x["channel"] for x in log} <= {"push"} and {x["recipient"] for x in log} <= {s.people["cust-2"]["sub"]}
+    assert_no_leak([json.dumps(x) for x in log], [(x["order"], x["receipt"]) for x in s.sales])
+    # nothing real: no eTIMS reference, no rail reference, the test SMS outbox holds the sign-up codes only
+    assert s.q("SELECT count(*) FROM receipt_statutory_references") == [(0,)]
+    assert s.q("SELECT count(*) FROM financial_records WHERE method <> 'cash' OR rail_ref IS NOT NULL") == [(0,)]
+    lines = [json.loads(x) for x in s.outbox.read_text().splitlines() if x.strip()]
+    assert len(lines) == len(s.people) and all(set(x) >= {"to", "code"} for x in lines)
+    assert not any("receipt" in json.dumps(x).lower() for x in lines)
+    for name in ("weespas", "commerce", "dispatcher-1", "dispatcher-2", "fake-channels"):
+        text_ = s.log_tail(name, 10 ** 7)
+        assert "Traceback" not in text_, f"{name} logged a traceback:\n{text_[-3000:]}"
+    # the network: under ci/test-receipt-cross-service.sh the namespace has loopback ONLY — no request could leave
+    isolation = _network_isolated()
+    if _EXPECT_ISOLATED:
+        assert isolation["isolated"] and "connected" not in isolation["external_probe"], isolation
+        assert s.isolation["isolated"], s.isolation
+    METRICS["journey"] = {
+        "sales": len(s.sales), "payments": kinds["payment"], "settlements": kinds["settlement"],
+        "receipts": len(per_order), "outbox_events": len(events),
+        "events_by_state": {k: list(states.values()).count(k) for k in ("delivered", "failed", "pending")},
+        "inbox_notifications": sum(notice_counts.values()), "max_notifications_per_receipt": max(notice_counts.values()),
+        "fake_handovers_accepted": len(accepted), "max_handovers_per_receipt": max(per_event.values(), default=0),
+        "commerce_push_delivered_rows": len(pushed), "handovers_whose_answer_was_lost": 1,
+        "sms_or_whatsapp_handovers": 0,
+        "etims_statutory_references": 0, "rail_references": 0, "real_external_messages": 0,
+        "sms_test_outbox_lines": len(lines), "network": isolation, "isolation_asserted": _EXPECT_ISOLATED}
+    _say(f"journey {json.dumps(METRICS['journey'], default=str)}")

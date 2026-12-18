@@ -209,7 +209,8 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     # since 0018 (OD-12 (b)) the audit of restricted reads, and since 0021 the committed restricted-read requests
     # (twin 0026, M10: two more — the Owner's grants to read C4 infrastructure and the committed requests of such reads;
     # twin 0027, M10: two more — the verified Owner decisions and the links of C4 dam-internal components to their dam)
-    assert rev_t["select"] == api_t["select"] == rev_t["total"] - 7 == api_t["total"] - 7
+    # twin 0028, M12: three more — the ownership links, the owner submissions and the BIM products (owner-controlled, C2 / C3))
+    assert rev_t["select"] == api_t["select"] == rev_t["total"] - 10 == api_t["total"] - 10
     # twin_contributor (M7): INSERT into exactly its two tables; no UPDATE / DELETE; no sequence. Until twin 0022 it
     # held "the same reads" as twin_api (83 of 86 tables, every view, every sequence's state). Now it reads FOUR tables
     # — the two readiness records, and (rows of the verified session only: row security) its submissions and its
@@ -249,6 +250,11 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     assert all(f["owner"] == "twin_verifier" and f["search_path_set"] for f in verifier), verifier
     own = [f for f in m["security_definer_functions"] if f["extension"] is None and f not in verifier]
     assert sorted(own, key=lambda f: f["function"]) == [
+        # twin 0028 (M12): the audited owner path of building condition and owner BIM — the verified session + an ownership link
+        *({"function": f, "owner": "twin_owner", "extension": None, "search_path_set": True}
+          for f in ("twin_bim_record(text,jsonb,text)", "twin_bim_withdraw(text,uuid,text,text)",
+                    "twin_condition_owner_attest(text,text,text,integer,boolean,text)",
+                    "twin_condition_read(text,text,text,text)", "twin_condition_submit(text,jsonb,text)")),
         # twin 0026 (M10): the audited read of C4 infrastructure — a committed request, then the read
         {"function": "twin_infrastructure_read(uuid)", "owner": "twin_owner", "extension": None, "search_path_set": True},
         {"function": "twin_infrastructure_read_request(jsonb,text,text)", "owner": "twin_owner", "extension": None,
@@ -275,7 +281,7 @@ def test_the_role_and_privilege_matrix_is_what_the_role_model_says(ops):
     # (twin 0026, M10: + the infrastructure register — enabled and forced, three policies — and ONE restrictive policy
     # on each of asset and wsp_identity_ledger: 11 tables, 9 forced, 29 + 3 + 2 = 34 policies; twin 0027, M10: + the
     # generalised public cells and the source observations — enabled and forced, three policies each: 13, 11, 40)
-    assert m["row_security"] == {"tables_with_row_security": 13, "tables_forced": 11, "policies": 40}
+    assert m["row_security"] == {"tables_with_row_security": 13, "tables_forced": 11, "policies": 41}   # (+1: twin 0028's RESTRICTIVE attribute_assertion_condition)
     mine = {(p["table"], p["policy"]): p for p in m["row_security_policies"] if p["table"] in ("contribution_submission",
                                                                                                "twin_operator_designation")}
     assert {k: (p["command"], p["roles"]) for k, p in mine.items()} == {
@@ -614,7 +620,8 @@ def test_the_database_hides_a_dwelling_from_every_service_credential_but_the_wor
         # (twin 0026, M10: the audited read of C4 infrastructure is the same kind of exception — exactly these four, no other)
         assert sorted(q(su, """SELECT array_agg(p.proname::text ORDER BY 1) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
                           AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.objid = p.oid AND x.deptype = 'e')""")[0][0]) \
-            == ["twin_infrastructure_read", "twin_infrastructure_read_request", "twin_restricted_read", "twin_restricted_read_request"]
+            == ["twin_bim_record", "twin_bim_withdraw", "twin_condition_owner_attest", "twin_condition_read", "twin_condition_submit",   # twin 0028, M12: the audited owner path
+                "twin_infrastructure_read", "twin_infrastructure_read_request", "twin_restricted_read", "twin_restricted_read_request"]
 
         # the worker (registration, matching, lifecycle, publication) reads every row, as the superuser counts them
         assert all(n >= 1 for n in reads(worker, d["wsp_id"]).values())

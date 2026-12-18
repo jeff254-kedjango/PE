@@ -13,6 +13,7 @@ const card = (i: number, biz: string, wsp: string | null = W): DiscoveryCard => 
   shop_id: `s${i}`, business_id: biz, trading_name: `Business ${biz}`, name: `Shop ${i}`, shop_category: "butchery", description: null,
   media: { avatar_url: null, banner_url: null }, location: { status: "mapped", lat: -1.29, lng: 36.82, basis: "shop_published_point" },
   building: wsp ? { wsp_id: wsp, floor: String(i), unit: null, shop_number: null, entrance: null, wayfinding: null } : null,
+  ...(wsp ? { building_identity: { state: "eligible", development_data: false } } : {}), provenance: { development_data: false, basis: "synthetic_provenance" },
   neighbourhood: null, rating: { average: null, count: 0, available: true, basis: "verified_purchase", scope: "seller" },
 })!;
 

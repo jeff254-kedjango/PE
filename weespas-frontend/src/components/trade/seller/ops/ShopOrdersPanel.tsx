@@ -13,6 +13,7 @@ import type { PermissionsMineOut } from '../../../../api/governance';
 import { CANCEL_REASON_MAX, CANCEL_REASON_MIN, FULFILMENT_NOTE_MAX, FULFILMENT_STATUSES, OPS_PERMISSION } from '../../../../api/shopOperations';
 import { formatWhen } from '../team/teamText';
 import OrderView from '../../ops/OrderView';
+import OrderMoneyPanel from '../finance/OrderMoneyPanel';
 import { LoadMore, NotAllowed, OpsRefusal } from '../../ops/OpsRefusal';
 import { formatMoney, fulfilmentLabel, methodLabel, permits, transitionAction } from '../../ops/opsText';
 import RadarLoader from '../../../ui/RadarLoader';
@@ -50,6 +51,7 @@ const OrderDetail: React.FC<ShopOrdersPanelProps & { orderId: string; onClose: (
         <button type="button" className="seller-btn seller-btn--tertiary team__btn" onClick={onClose}>Close</button>
       </div>
       <OrderView order={order} me={me} />
+      <OrderMoneyPanel session={session} shopId={shopId} order={order} mine={mine} me={me} />
 
       {order.allowed_transitions.length === 0 ? (
         <p className="team__note" data-testid="order-no-moves">The service offers no further move for this order.</p>
@@ -145,8 +147,8 @@ const ShopOrdersPanel: React.FC<ShopOrdersPanelProps> = ({ session, shopId, mine
         </label>
       </div>
       <p className="team__note" data-testid="shop-orders-money-note">
-        These are fulfilment records. No payment is taken or recorded for a shop order on Weespas yet — an
-        order’s state here says nothing about money.
+        These are fulfilment records: an order’s state here says nothing about money. Whether a payment has been
+        recorded for an order is shown on the order itself, under “Money”.
       </p>
 
       {orders.isLoading && <p className="team__state" role="status"><RadarLoader size="sm" decorative inline />Loading the orders…</p>}

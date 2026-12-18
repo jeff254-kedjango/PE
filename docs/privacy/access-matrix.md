@@ -139,3 +139,16 @@ Mobility (rides) holds no durable personal store today (Redis dispatch state); i
 serves building-level screening data, not personal data; its publication rules are in `SECURITY.md` §2 (the optional
 `wsp_id` it now returns names a building, never a listing or a person). Both are
 added here when their functionality that touches personal information is built.
+
+## 5. M12 — digital shop floor and building condition (added 2026-12-17)
+
+The access rules of the M12 implementation — who may read or write presence, prompts, conversations, attachments,
+calls, reports, condition assertions, BIM records and interior models, and what enforces each — are mapped in the
+[M12 DPIA draft §4](dpia-m12-building-condition-and-shop-floor.md#4-who-can-access-what) (shop floor: §4.1;
+building condition and BIM: §4.2), from the code. They are not repeated here. In summary: a customer reaches only
+their own shop-floor rows; a shop member reaches only their own shop's rows, per action, when Commerce (WP-C8)
+allows it, and never a customer's contact details; platform moderators reach reports only; a property owner reaches
+only their own building's owner-class condition record, through audited database functions; the public reaches
+public-class assertions only. The proving tests are cited in the
+[WP-C12 record](../commerce/wp-c12-acceptance-record.md) and document
+[26](../insar-city-digital-twin/26-m12-building-condition-and-property-intelligence.md), not asserted here.

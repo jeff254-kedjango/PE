@@ -1,0 +1,344 @@
+# M2 — definition. Criteria are those of 07 §2 (M2 row: verification requirements and key outputs) and of the M2
+# record 08 (§4 – §9: what M2 implemented and verified, each row naming its test). 08 §10 – §12 (performance,
+# validation commands, acceptance checklist) are placeholders in the record: see M2-REC-1.
+# Status is never written here: see STATUS.md / results/M02.json.
+id = "M2"
+title = "County-Wide Geospatial Infrastructure"
+objective = "The `twin` PostGIS database (reviewed migrations) with its own roles, credentials and fail-closed readiness; the source-neutral provenance / observation contract and the InSAR publication boundary; CRS validation; backup and restore; object storage and a STAC catalogue; boundary and hierarchy load for the three counties; coverage registry; twin-api identify / features / coverage and MVT tiles; documentation CI checks; the ODPC registration decision."
+planning = "active"
+depends_on = ["M1"]
+mentions = ["M2", "Milestone 2"]
+design_docs = [
+  "docs/insar-city-digital-twin/02-target-architecture.md",
+  "docs/insar-city-digital-twin/04-spatial-asset-data-model.md",
+  "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+  "docs/insar-city-digital-twin/decisions/ADR-0001-postgis-operational-duckdb-analytical.md",
+  "docs/insar-city-digital-twin/decisions/ADR-0002-crs-and-spatial-indexing.md",
+]
+implementation_records = [
+  "docs/insar-city-digital-twin/08-m2-spatial-foundation.md",
+]
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md"
+anchor = "2-milestone-mapping"
+note = "M2 row: key outputs; verification requirements (05 P-01 – P-05 on RD-1; boundary QC 05 §6.4; 100 % boundary provenance; coverage state for 3 / 3 counties)"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/08-m2-spatial-foundation.md"
+anchor = "1-what-m2-delivers"
+note = "The M2 record: what was delivered, verified (§4 – §9) and not delivered; remaining risks §13"
+
+[[sources]]
+doc = "docs/insar-city-digital-twin/05-performance-and-quality-specification.md"
+anchor = "31-api-and-tile-service"
+note = "P-01 … P-05 (PROPOSED / NOT MEASURED); §6.4 boundary thresholds (PROVISIONAL)"
+
+[[work_packages]]
+id = "Database"
+title = "The twin spatial database: roles, migrations, readiness, backup"
+
+[[work_packages]]
+id = "Contract"
+title = "Source-neutral provenance contract, InSAR publication boundary, spatial capability, CRS"
+
+[[work_packages]]
+id = "Roadmap"
+title = "M2 roadmap outputs of 07 §2 not covered by the 08 record (API / tile budgets, boundaries, coverage, storage, decisions)"
+
+[[criteria]]
+id = "M2-DB-1"
+statement = "A dedicated `twin` database with its own role set and credentials (no fallback to DATABASE_URL), bounded connections with server-side time limits, verified TLS for production off-host links, and fail-closed readiness: the runtime refuses a database that is not a ready twin database."
+source = "08 §4 (Identity, Credentials, Connection safety, Fail-closed readiness)"
+work_package = "Database"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/db.py", "twin/schema_check.py", "ops/db/privileges.py", "ops/db/connection_security.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_provisioning.py"]
+args = ["-k", "fresh_database or runtime_refuses or unverified_tls or connection_failure or server_side_time_limits"]
+threshold = "all pass, 0 skipped"
+
+[[criteria]]
+id = "M2-MIG-1"
+statement = "The migration runner applies checksummed migrations behind its target-safety gates: fresh initialisation, stepwise upgrade with data preserved, idempotent re-apply, refusal of an edited applied migration, of a populated foreign database (catalog unchanged), of a wrong name, a system database, a database without PostGIS, a runtime credential and an instance-pin mismatch; three consecutive isolated provisionings give byte-identical catalog fingerprints."
+source = "08 §6.1 (Verified list)"
+work_package = "Database"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/migrate.py", "twin/schema_check.py", "twin/migrations/0001_foundation.sql", "twin/migrations/0002_assets_observations.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_provisioning.py"]
+args = ["-k", "three_consecutive or idempotent or stepwise_upgrade or foreign_database or wrong_database_name or without_postgis or cannot_migrate or edited_applied_migration or instance_pin"]
+threshold = "3 / 3 provisionings with identical catalog fingerprints; every refusal case refused; all pass, 0 skipped"
+
+[[criteria]]
+id = "M2-PRIV-1"
+statement = "Roles and privileges are as tabled: `twin_worker` cannot administer, grant onwards, or update / delete any lineage row; `twin_api` is read-only; `twin_backup` reads everything and writes nothing; `twin_migrator` without SET ROLE holds nothing; the append-only and identity guards bind the owner role too."
+source = "08 §5 (table; 'proven by twin/tests/test_privileges.py and test_provisioning.py')"
+work_package = "Database"
+class = "engineering"
+gate = "blocking"
+paths = ["ops/db/privileges.py", "twin/schema_check.py", "twin/migrations/0001_foundation.sql", "twin/migrations/0002_assets_observations.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_privileges.py"]
+threshold = "0 excess privileges; every refusal in the 08 §5 table refused by the server; all pass, 0 skipped"
+
+[[criteria]]
+id = "M2-ISO-1"
+statement = "Cross-database isolation: no twin credential can connect to a provisioned Weespas database and no Weespas credential to the twin database; dblink and postgres_fdw are absent and cannot be created by a runtime role."
+source = "08 §5 (Cross-database isolation)"
+work_package = "Database"
+class = "engineering"
+gate = "blocking"
+paths = ["ops/db/privileges.py", "twin/db.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_provisioning.py::test_isolation_from_other_service_databases"]
+threshold = "unintended cross-database writes: 0 (08 §5); all pass, 0 skipped"
+
+[[criteria]]
+id = "M2-ORIGIN-1"
+statement = "The database keeps the data-origin classes apart: an observation's origin equals its provenance's origin; simulated data cannot make an area validated; satellite provenance without lineage fails at COMMIT; no origin is changed after writing; a field value never overwrites a satellite or simulated value. Each rule is exercised by a test that attempts the violation."
+source = "08 §6.2 (rule / enforcement table)"
+work_package = "Contract"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/migrations/0001_foundation.sql", "twin/migrations/0002_assets_observations.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_insar_publication.py"]
+args = ["-k", "refuses_to_promote_simulated or without_lineage_fails_at_commit or field_contract_violations or stay_distinct"]
+threshold = "every attempted violation refused; all pass, 0 skipped"
+
+[[criteria]]
+id = "M2-PUB-1"
+statement = "The InSAR publication boundary verifies manifest and Parquet hashes, the InSAR validator, the expected origin, twin readiness and immutability before writing anything; 100 % of a synthetic generation's records are labelled simulated or derived-from-simulated; 100 % of observations are traceable to provenance, run, inputs, generation and manifest; an origin mismatch, a forged, tampered, failed or unfinished generation or an unready database is refused with 0 rows written and no fallback; re-publishing is idempotent and every generation is kept."
+source = "08 §6.3 (Verified table); 08 §3.3 (no synthetic fallback)"
+work_package = "Contract"
+class = "engineering"
+gate = "blocking"
+limitations = "The 'measured' fixture is a real join_insar.measured_entry over fake, hashed MintPy files: it proves contract compatibility only and is not real-data verification (08 §6.3; R-M2-1). The InSAR-side tests of 08 §3.3 / §3.4 (InSAR-Final-main/backend/tests/test_source_switching.py, test_pipeline_tasks.py) are not run by this check."
+paths = ["twin/publish_insar.py", "twin/migrations/0001_foundation.sql", "twin/migrations/0002_assets_observations.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_insar_publication.py"]
+args = ["-k", "publishes_with_its_source_identity or simulation_identity or traceable_to_its_inputs or unmeasured_buildings or same_contract or missing_metadata_are_explicit or is_refused or switching_generations or idempotent or cannot_be_replaced"]
+threshold = "100 % of synthetic records labelled; 100 % of observations traceable; 0 rows written on a refusal; all pass, 0 skipped"
+
+[[criteria]]
+id = "M2-GIS-1"
+statement = "Spatial capability and indexing: geometry and geography; all required SRIDs with round trips below 1 mm; invalid and wrong-SRID geometry rejected; bounding-box results equal a brute-force scan; point identification, polygon intersection, ST_DWithin and KNN; the planner uses the GiST indexes with no planner setting forced."
+source = "08 §7"
+work_package = "Contract"
+class = "engineering"
+gate = "blocking"
+paths = ["twin/schema_check.py", "twin/migrations/0001_foundation.sql", "twin/migrations/0002_assets_observations.sql"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_postgis.py"]
+threshold = "SRID round trips < 1 mm; indexed results equal the brute-force scan; GiST index used; all pass, 0 skipped"
+
+[[criteria]]
+id = "M2-CRS-1"
+statement = "CRS validation against an independent geodesic reference at the test locations including western Nakuru: no transformation fails, round trips are sub-millimetre, the planar EPSG:32737 distortion is measured, and Arc 1960 coordinates mistaken for WGS 84 are shown to be hundreds of metres off."
+source = "08 §8"
+work_package = "Contract"
+class = "engineering"
+gate = "blocking"
+limitations = "Representative test points, not boundary vertices; the vertical datum and a project-specific transverse Mercator are not validated (08 §8 'Not validated')."
+paths = ["twin/crs_validation.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_crs.py"]
+threshold = "transformation failures 0; round trips sub-millimetre (08 §8); all pass, 0 skipped"
+
+[[criteria]]
+id = "M2-BKP-1"
+statement = "Backup and restore of the twin database: the backup is taken by the read-only `twin_backup` role and refuses a credential that could write; the restore drill into a second cluster passes its phases with 0 model-audit findings and equal tables, content hash and instance UUID; the drill refuses the source cluster."
+source = "08 §9"
+work_package = "Database"
+class = "engineering"
+gate = "blocking"
+paths = ["ops/backup/pg_backup.py", "ops/backup/pg_restore_drill.py", "ops/backup/app_check.py", "ops/db/privileges.py"]
+[criteria.check]
+type = "pytest"
+profile = "twin"
+targets = ["twin/tests/test_backup_restore.py"]
+threshold = "model audit 0 findings; restored content equals the source; all pass, 0 skipped"
+
+[[criteria]]
+id = "M2-REC-1"
+statement = "The M2 record states its measured performance, its validation commands and results, and its acceptance checklist (08 §10, §11, §12)."
+source = "08 §10 'Performance', §11 'Validation commands and results', §12 'Acceptance checklist' (today each section is a placeholder token)"
+work_package = "Database"
+class = "engineering"
+gate = "informational"
+[criteria.check]
+type = "doc"
+path = "docs/insar-city-digital-twin/08-m2-spatial-foundation.md"
+must_contain = ["## 10. Performance (measured, database layer, simulated data)", "## 11. Validation commands and results", "## 12. Acceptance checklist"]
+must_not_contain = ["BENCHMARK-RESULTS-PLACEHOLDER", "VALIDATION-PLACEHOLDER", "ACCEPTANCE-PLACEHOLDER"]
+threshold = "the three sections hold content, not placeholder tokens"
+
+[[criteria]]
+id = "M2-DOC-CI"
+statement = "Documentation, link and Mermaid CI checks exist (key output of the M2 row; 01 §2.5: 'no Markdown, link or diagram checks — add doc checks in M2')."
+source = "07 §2 M2 row (key outputs); 01 §2.5 (CI row)"
+work_package = "Roadmap"
+class = "engineering"
+gate = "informational"
+[criteria.check]
+type = "unspecified"
+threshold = "NEEDS OWNER DECISION — the roadmap names the output and gives no acceptance threshold; no such check was found in ci/ or .github/workflows"
+
+[[criteria]]
+id = "P-01"
+statement = "Indexed spatial query: client-observed latency of GET /identify (point) and GET /features?bbox on RD-1 + RD-2 at 25 req/s."
+source = "05 §3.1 P-01; 07 §2 M2 row ('05 P-01 – P-05 measured on RD-1')"
+work_package = "Roadmap"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Not measured. Database-layer benchmarks on a developer machine with simulated data are indicative only (08 R-M2-6); DEV-class results are never used for acceptance (05 §1.2)."
+[criteria.check]
+type = "evidence"
+threshold = "P95 ≤ 250 ms and P99 ≤ 750 ms in every run, errors ≤ 0.1 %, ≥ 10 min steady state × 3 runs on SRV-REF (05 §3.1 — PROPOSED, not Owner-approved)"
+
+[[criteria]]
+id = "P-02"
+statement = "Spatial API concurrency: 50 concurrent virtual users and 25 req/s sustained while the P-01 latency holds; no queue growth."
+source = "05 §3.1 P-02; 07 §2 M2 row"
+work_package = "Roadmap"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Not measured; no concurrency claim is made for the twin API (05 Status column: PROPOSED / NOT MEASURED)."
+[criteria.check]
+type = "evidence"
+threshold = "P-01 thresholds met at 50 VUs and 25 req/s; admission rejections ≤ 0.1 %; ≥ 10 min × 3 on SRV-REF (05 §3.1 — PROPOSED, not Owner-approved)"
+
+[[criteria]]
+id = "P-03"
+statement = "Common API operations: latency of authenticated and unauthenticated reads (asset detail, history, coverage report, provenance)."
+source = "05 §3.1 P-03; 07 §2 M2 row"
+work_package = "Roadmap"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Not measured on a reference server; DEV measurements on a bounded synthetic workload only (12 §12)."
+[criteria.check]
+type = "evidence"
+threshold = "P95 ≤ 300 ms and P99 ≤ 800 ms in every run, ≥ 10 min × 3 on SRV-REF (05 §3.1 — PROPOSED, not Owner-approved)"
+
+[[criteria]]
+id = "P-04"
+statement = "Warm tile response: client TTFB + download per tile on a cache hit, z10 – z16 over all three counties (MVT and raster)."
+source = "05 §3.1 P-04; 07 §2 M2 row"
+work_package = "Roadmap"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Not measured: 08 §1 lists the twin tiles as not delivered by M2; no MVT tile service budget is claimed."
+[criteria.check]
+type = "evidence"
+threshold = "P95 ≤ 500 ms in every run, ≥ 10,000 tile requests × 3 runs, SRV-REF with LC network shaping (05 §3.1 — PROPOSED, not Owner-approved)"
+
+[[criteria]]
+id = "P-05"
+statement = "Cold tile response: as P-04 with the cache disabled / first request, tiles generated on demand."
+source = "05 §3.1 P-05; 07 §2 M2 row"
+work_package = "Roadmap"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Not measured: 08 §1 lists the twin tiles as not delivered by M2; no MVT tile service budget is claimed."
+[criteria.check]
+type = "evidence"
+threshold = "P95 ≤ 1,500 ms in every run, ≥ 2,000 unique tiles × 3, SRV-REF with LC network (05 §3.1 — PROPOSED, not Owner-approved)"
+
+[[criteria]]
+id = "M2-BND-1"
+statement = "Boundary QC of the loaded county boundaries: child-in-parent containment, gaps / overlaps between siblings; inter-source discrepancy reported per county."
+source = "07 §2 M2 row ('boundary QC (05 §6.4)'); 05 §6.4"
+work_package = "Roadmap"
+class = "real_data"
+gate = "release_gate"
+safe_default = "geoBoundaries is the operational baseline, not a legal boundary; the OCHA COD-AB set is kept side by side; the inter-source discrepancy is reported, never hidden (09 §5.1; ADR-0012 OPEN)."
+[criteria.check]
+type = "evidence"
+threshold = "containment ≥ 99.5 % area; gaps / overlaps ≤ 0.1 % of parent area; discrepancy reported, no threshold (05 §6.4 — PROVISIONAL)"
+[criteria.historical]
+status = "PASS WITH LIMITATIONS"
+date = "2026-11-24"
+record = "docs/insar-city-digital-twin/09-m3-environmental-acceptance.md#f1-decision-technical-accepted-with-limitations--external-distribution-not-cleared-legal-review-pending"
+evidence = "dev/bench/results/m3/final/m3-final-acceptance.json"
+note = "Gate 'boundaries' of the M3 final remediation (basis: boundary_authority_adr0012; internal_engineering_use_authorized). M2 itself loaded no boundary (08 R-M2-3: 'M2 follow-up / M3'); the boundaries were loaded and checked in M3. 09 §5.1: OCHA containment 100 %, overlaps 0 %, gaps 0 % — PASS; geoBoundaries against the OCHA outline: 4 counties below 99.5 % — informational only. No commit is named by the record."
+
+[[criteria]]
+id = "M2-BND-2"
+statement = "100 % of boundary rows are traceable to their source: `source_id` + `source_version`."
+source = "07 §2 M2 row ('100 % boundary provenance'); 05 §6.4 (Source traceability)"
+work_package = "Roadmap"
+class = "real_data"
+gate = "release_gate"
+safe_default = "Boundary versions enter the twin only through the validated M3 ingestion bundle, each with its source (09 §F.3: boundary versions by source); no boundary is loaded in the standing database outside that path."
+[criteria.check]
+type = "evidence"
+threshold = "100 % of boundary rows with source_id + source_version (05 §6.4 — PROVISIONAL)"
+
+[[criteria]]
+id = "M2-COV-1"
+statement = "A coverage state is reported for each of the three counties (coverage registry)."
+source = "07 §2 M2 row ('coverage state reported for 3 / 3 counties'); ADR-0009"
+work_package = "Roadmap"
+class = "real_data"
+gate = "release_gate"
+safe_default = "No observation never means low risk or safe (README ground rule 2); 08 R-M2-3: coverage records had no admin units until the M3 ingestion."
+[criteria.check]
+type = "evidence"
+threshold = "coverage state reported for 3 / 3 counties (07 §2)"
+
+[[criteria]]
+id = "M2-EXT-STORAGE"
+statement = "Object storage and a STAC catalogue (ADR-0005): provider and region (data residency, Q-02)."
+source = "07 §2 M2 row (key outputs); 07 §3 Q-02; 08 §1 ('Object storage — the provider is not approved'), §13 R-M2-4"
+work_package = "Roadmap"
+class = "external"
+gate = "release_gate"
+owner_decision = "Q-02"
+safe_default = "No object storage: DuckDB / GeoParquet generations and rasters stay on local disk; HyP3 products (14-day expiry) are not archived (08 R-M2-4, open)."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (provider and region not approved; counsel on data residency)"
+
+[[criteria]]
+id = "M2-OD-LICENCE"
+statement = "Licence verification of DS-ADM-001 / DS-ADM-002 (prerequisite of the M2 row) and of every curated `data_source`."
+source = "07 §2 M2 row (prerequisites); 03 §4; 08 §13 R-M2-7"
+work_package = "Roadmap"
+class = "owner_decision"
+gate = "release_gate"
+owner_decision = "ADR-0008"
+safe_default = "`licence_verified = false` for every curated data_source except the in-house ones (08 R-M2-7); internal engineering use only."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (legal review; ADR-0008 OPEN)"
+
+[[criteria]]
+id = "M2-OD-ODPC"
+statement = "The ODPC registration decision (Data Protection Act 2019 s.18: registration of data controllers and processors before processing personal data at scale — 'treat as an M2 gate')."
+source = "07 §2 M2 row (key outputs); 06 §1"
+work_package = "Roadmap"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "Applicability is to be confirmed by counsel and no exemption is relied on (06 §1); the twin database holds no personal data — real dwelling records are refused by the database (M5, D-6)."
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION (counsel)"

@@ -9,6 +9,7 @@ mentions = ["M16", "Milestone 16"]
 design_docs = [
   "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md",
   "docs/insar-city-digital-twin/05-performance-and-quality-specification.md",
+  "docs/product/implementation-plan-m13-m23.md",
 ]
 implementation_records = []
 
@@ -61,3 +62,74 @@ safe_default = "No production release; no claim of an independent security test 
 [criteria.check]
 type = "evidence"
 threshold = "NEEDS OWNER DECISION (the scope and pass rule of the penetration test are not specified)"
+
+# ── Added 2026-12-19 at the Owner's instruction: hardening assignment (source 07); plan: docs/product/implementation-plan-m13-m23.md#m16-h
+
+[[sources]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+anchor = "m16-h"
+note = "M16 work packages and criteria added 2026-12-19 (step-by-step plan)"
+
+[[sources]]
+doc = "docs/product/source/07-hardening-gap-closure-assignment.md"
+note = "source document (Owner, supplied 2026-12-19)"
+
+[[spec_ids]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+pattern = 'AC-16H-\d+'
+
+[[work_packages]]
+id = "H16"
+title = "Cross-service reliability, complete journeys, capability review (2026-12-19)"
+
+[[criteria]]
+id = "AC-16H-1"
+statement = "Contract tests at every service boundary pass; failures, retries and readiness are handled explicitly and no failure is reported as success"
+source = "implementation-plan-m13-m23.md#m16-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H16"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-16H-2"
+statement = "The complete commercial journey passes as multi-service browser journeys on real service processes (0 skipped)"
+source = "implementation-plan-m13-m23.md#m16-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H16"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-16H-3"
+statement = "The capability register records, for every major capability, the eleven fields of source 07 §10; no orphan, non-functional action or midway-stopping workflow is unrecorded"
+source = "implementation-plan-m13-m23.md#m16-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H16"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-16H-4"
+statement = "Every service in production configuration refuses synthetic data at startup and per operation"
+source = "implementation-plan-m13-m23.md#m16-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H16"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"

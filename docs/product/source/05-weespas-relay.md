@@ -4,6 +4,10 @@
 > 2026-12-17. Status as stated: **agreed product direction and architectural decision** for future specification
 > and implementation within Weespas Mobility. Planned at: [`../roadmap-m13-m23.md#m22`](../roadmap-m13-m23.md#m22).
 
+> **Dated note, 2026-12-19.** The Owner re-supplied this document with the instruction to include what is not yet
+> implemented from M13 onwards. Compared with this record it is unchanged; the step sequence R1 – R8 and the
+> completing criteria AC-22-12 … 16 are in [`../implementation-plan-m13-m23.md#m22-r`](../implementation-plan-m13-m23.md#m22-r).
+
 ## 1. Vision
 Relay is an additional **delivery type within the existing Weespas Mobility service**: a parcel travels from sender
 to recipient through multiple authorised transport providers, each responsible for one section of the journey. It

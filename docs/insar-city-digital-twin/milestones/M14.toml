@@ -8,6 +8,7 @@ depends_on = ["M5"]
 mentions = ["M14", "Milestone 14"]
 design_docs = [
   "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md",
+  "docs/product/implementation-plan-m13-m23.md",
 ]
 implementation_records = []
 
@@ -36,3 +37,61 @@ gate = "blocking"
 [criteria.check]
 type = "unspecified"
 threshold = "licence check on 100 % of features (07 §2 M14 row); the check is not designed yet"
+
+# ── Added 2026-12-19 at the Owner's instruction: hardening assignment (source 07); plan: docs/product/implementation-plan-m13-m23.md#m14-h
+
+[[sources]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+anchor = "m14-h"
+note = "M14 work packages and criteria added 2026-12-19 (step-by-step plan)"
+
+[[sources]]
+doc = "docs/product/source/07-hardening-gap-closure-assignment.md"
+note = "source document (Owner, supplied 2026-12-19)"
+
+[[spec_ids]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+pattern = 'AC-14H-\d+'
+
+[[work_packages]]
+id = "H14"
+title = "Discovery and urban-analysis integrity (2026-12-19)"
+
+[[criteria]]
+id = "AC-14H-1"
+statement = "Synthetic-origin shops and development links never appear in real-only discovery or eligibility; on the development tap every such item is labelled \"Development data\" and never presented as a verified building link"
+source = "implementation-plan-m13-m23.md#m14-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H14"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-14H-2"
+statement = "Discovery responses and screens keep physical building identity, business, shop, synthetic placement and genuine building information distinct, and support several businesses and shops in one building"
+source = "implementation-plan-m13-m23.md#m14-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H14"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-14H-3"
+statement = "Discovery exposes no private customer or shop information, respects tenant scope and identity eligibility, and explains available information and limitations (browser journey)"
+source = "implementation-plan-m13-m23.md#m14-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H14"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"

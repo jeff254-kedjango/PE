@@ -7,7 +7,7 @@ objective = "Proposed extension — scope, work packages and design decisions: d
 planning = "proposed"
 depends_on = ["M18", "M20"]
 mentions = ["M21"]
-design_docs = ["docs/product/roadmap-m13-m23.md"]
+design_docs = ["docs/product/roadmap-m13-m23.md", "docs/product/implementation-plan-m13-m23.md"]
 implementation_records = []
 criteria_spec = "docs/product/roadmap-m13-m23.md#m21 — Acceptance approach (PROPOSED, requires Owner approval)"
 
@@ -253,3 +253,62 @@ gate = "blocking"
 [criteria.check]
 type = "unspecified"
 threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+# ── Added 2026-12-19 at the Owner's instruction: adaptive Commerce white paper (source 08); plan: docs/product/implementation-plan-m13-m23.md#m21-c
+
+[[sources]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+anchor = "m21-c"
+note = "M21 work packages and criteria added 2026-12-19 (step-by-step plan)"
+
+[[sources]]
+doc = "docs/product/source/08-commerce-adaptive-pos-storefronts-layouts.md"
+note = "source document (Owner, supplied 2026-12-19)"
+
+[[spec_ids]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+pattern = 'AC-21C-\d+'
+
+[[work_packages]]
+id = "M21-D"
+title = "Seat and ticketing"
+
+[[work_packages]]
+id = "M21-E"
+title = "Rental and asset"
+
+[[criteria]]
+id = "AC-21C-1"
+statement = "Seat availability is per journey: a seat sold on one departure stays available on another using the same physical seat; holds expire; manifests are correct (AVAIL-001)"
+source = "implementation-plan-m13-m23.md#m21-c; source 08 (Owner instruction 2026-12-19)"
+work_package = "M21-D"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the implementation plan — PROPOSED, requires Owner approval (OD-46, OD-62); no check is designed"
+
+[[criteria]]
+id = "AC-21C-2"
+statement = "Passenger seat sales and vehicle dispatch are separate workflows sharing one vehicle identity"
+source = "implementation-plan-m13-m23.md#m21-c; source 08 (Owner instruction 2026-12-19)"
+work_package = "M21-D"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the implementation plan — PROPOSED, requires Owner approval (OD-46, OD-62); no check is designed"
+
+[[criteria]]
+id = "AC-21C-3"
+statement = "A rental asset is booked for a period respecting turnaround and maintenance blocks, collected, returned and inspected, with deposits and damage recorded under the financial authority"
+source = "implementation-plan-m13-m23.md#m21-c; source 08 (Owner instruction 2026-12-19)"
+work_package = "M21-E"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the implementation plan — PROPOSED, requires Owner approval (OD-46, OD-62); no check is designed"

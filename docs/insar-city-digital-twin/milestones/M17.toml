@@ -8,6 +8,7 @@ depends_on = ["M16"]
 mentions = ["M17", "Milestone 17"]
 design_docs = [
   "docs/insar-city-digital-twin/24-m17-regional-accessibility-adaptive-security-pq-agility.md",
+  "docs/product/implementation-plan-m13-m23.md",
 ]
 implementation_records = []
 
@@ -395,3 +396,35 @@ safe_default = "Not started: nothing of this milestone is built, shipped or clai
 [criteria.check]
 type = "evidence"
 threshold = "as stated in the criterion (24 §5.4); thresholds are proposed — the Owner's to confirm (OD-40 … OD-45)"
+
+# ── Added 2026-12-19 at the Owner's instruction: hardening assignment (source 07); plan: docs/product/implementation-plan-m13-m23.md#m17-h
+
+[[sources]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+anchor = "m17-h"
+note = "M17 work packages and criteria added 2026-12-19 (step-by-step plan)"
+
+[[sources]]
+doc = "docs/product/source/07-hardening-gap-closure-assignment.md"
+note = "source document (Owner, supplied 2026-12-19)"
+
+[[spec_ids]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+pattern = 'AC-17H-\d+'
+
+[[work_packages]]
+id = "H17"
+title = "Continuous database-boundary drift detection (2026-12-19)"
+
+[[criteria]]
+id = "AC-17H-1"
+statement = "A scheduled control detects disabled RLS, missing or unexpected permissive policies, unjustified SECURITY DEFINER functions and runtime-role privilege growth in every database and records an alert"
+source = "implementation-plan-m13-m23.md#m17-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H17"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"

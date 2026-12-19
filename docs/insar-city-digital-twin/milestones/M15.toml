@@ -8,6 +8,7 @@ depends_on = ["M6", "M7", "M8", "M9", "M10", "M13"]
 mentions = ["M15", "Milestone 15"]
 design_docs = [
   "docs/insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md",
+  "docs/product/implementation-plan-m13-m23.md",
 ]
 implementation_records = []
 
@@ -47,3 +48,88 @@ gate = "blocking"
 [criteria.check]
 type = "unspecified"
 threshold = "as stated in the criterion (07 §2 M15 row); the check is not designed yet — wire it when the milestone starts"
+
+# ── Added 2026-12-19 at the Owner's instruction: hardening assignment (source 07); plan: docs/product/implementation-plan-m13-m23.md#m15-h
+
+[[sources]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+anchor = "m15-h"
+note = "M15 work packages and criteria added 2026-12-19 (step-by-step plan)"
+
+[[sources]]
+doc = "docs/product/source/07-hardening-gap-closure-assignment.md"
+note = "source document (Owner, supplied 2026-12-19)"
+
+[[spec_ids]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+pattern = 'AC-15H-\d+'
+
+[[work_packages]]
+id = "H15-BIM"
+title = "Modular, defensible BIM pipeline (2026-12-19)"
+
+[[criteria]]
+id = "AC-15H-1"
+statement = "The BIM pipeline runs as separate stages with a recorded, traceable outcome per stage; an upload is never reported as an import, nor a conversion as a correct georeference"
+source = "implementation-plan-m13-m23.md#m15-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H15-BIM"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-15H-2"
+statement = "Size, time and memory limits hold per stage; malformed files are rejected; archive path traversal, links and external references are refused"
+source = "implementation-plan-m13-m23.md#m15-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H15-BIM"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-15H-3"
+statement = "Units and CRS are interpreted explicitly; an unresolved spatial reference fails explicitly; georeferencing residuals are measured on fixtures and reported"
+source = "implementation-plan-m13-m23.md#m15-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H15-BIM"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-15H-4"
+statement = "Every product carries its source hash and per-stage provenance, is reliably stored and retrieved, and is reviewable by its owner in a browser journey; no screen asserts structural safety"
+source = "implementation-plan-m13-m23.md#m15-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H15-BIM"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "OD-61"
+statement = "Owner decision: the georeferencing accuracy tolerance and the formats beyond pe-bim-ifc-profile/1 admitted for the first release"
+source = "implementation-plan-m13-m23.md#m15-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H15-BIM"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "Georeferencing residuals are measured and reported without an accuracy claim; only the tested profile pe-bim-ifc-profile/1 is accepted (OD-56)."
+owner_decision = "OD-61"
+added = "2026-12-19"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"

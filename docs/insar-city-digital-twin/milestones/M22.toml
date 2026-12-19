@@ -7,7 +7,7 @@ objective = "Proposed extension — scope, work packages and design decisions: d
 planning = "proposed"
 depends_on = ["M21"]
 mentions = ["M22"]
-design_docs = ["docs/product/roadmap-m13-m23.md"]
+design_docs = ["docs/product/roadmap-m13-m23.md", "docs/product/implementation-plan-m13-m23.md"]
 implementation_records = []
 criteria_spec = "docs/product/roadmap-m13-m23.md#m22 — Acceptance approach (PROPOSED, requires Owner approval)"
 
@@ -158,6 +158,68 @@ statement = "Journeys (Relay §14): Each of the six users completes their journe
 source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed)"
 class = "engineering"
 gate = "blocking"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+# ── Added 2026-12-19 at the Owner's instruction (Relay re-supplied): completing criteria; step sequence R1 – R8 in docs/product/implementation-plan-m13-m23.md#m22-r
+
+[[sources]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+anchor = "m22-r"
+note = "Relay step-by-step sequence R1 – R8 (2026-12-19)"
+
+[[criteria]]
+id = "AC-22-12"
+statement = "Matching (Relay §6): Each leg is matched on eligibility before ranking — route, destination compatibility, capacity, vehicle suitability, availability, existing assignments and required authorisations — then on reliability, expected arrival and price; never merely the closest carrier; the whole journey's connections are checked for feasibility before commitment"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed; added 2026-12-19)"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-13"
+statement = "Coordination (Relay §7, §9): Both carriers receive arrival and delay notifications (fake adapters on the development tap); handover windows and waiting limits are enforced; a late or missed connection enters the exception workflow"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed; added 2026-12-19)"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-14"
+statement = "Operator integration (Relay §5, §15): Licensed operators and fleets connect through a controlled integration interface; registration or integration never substitutes for the verified authorisation a leg type requires"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed; added 2026-12-19)"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-15"
+statement = "Final delivery (Relay §12): Recipient or authorised-receiver verification and proof of delivery (one-time code, QR or other authorised evidence), with time and condition, are recorded before the order can close"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed; added 2026-12-19)"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+[criteria.check]
+type = "unspecified"
+threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"
+
+[[criteria]]
+id = "AC-22-16"
+statement = "Success measures (Relay §16): Every measure of Relay §16 is computed from recorded events and reported; targets are set from pilots and approved by the Owner, never invented"
+source = "roadmap-m13-m23.md#m22 Acceptance approach (proposed; added 2026-12-19)"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
 [criteria.check]
 type = "unspecified"
 threshold = "as proposed in the roadmap row — PROPOSED, requires Owner approval; no check is designed"

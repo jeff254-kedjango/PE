@@ -28,17 +28,17 @@ since; `HISTORICAL` = transcribed from an older record and not re-verified by th
 | [M10](#M10) | Critical Infrastructure Intelligence | active | **PROCEED** | 30 / 30 | HISTORICAL 5, NEEDS OWNER DECISION 5, PASS 6, PASS WITH LIMITATIONS 25 | M10-OD-FIN-AUTHORITY, OD-31, OD-32, OD-33, OD-34, OD-M10-1, OD-M10-4 | M10-INFRA-2, M10-INFRA-3, M10-INFRA-4 | 2026-12-17T23:21:55+03:00 f224fb2 + content 6ccaba1a97 |
 | [M11](#M11) | Urban Planning and Living-Conditions Intelligence | active | **PROCEED** | 23 / 23 | HISTORICAL 3, NEEDS OWNER DECISION 1, NOT VERIFIED 1, PASS 3, PASS WITH LIMITATIONS 20 | OD-39 | AC-C11-5, M11-RD-LINKED-SHOP, M11-URBAN-7, M11-URBAN-8 | 2026-12-18T04:11:31+03:00 f224fb2 + content 5f0140e5d2 |
 | [M12](#M12) | Building Condition and Property Intelligence | active | **PROCEED** | 23 / 23 | BLOCKED 1, NEEDS OWNER DECISION 7, NOT VERIFIED 2, PASS 20, PASS WITH LIMITATIONS 3 | AC-C12-8, M12-EXT-ADR-0004, OD-24, OD-25, OD-35, OD-36, OD-37 | M12-EXT-REALTIME, M12-RD-M5-IDENTITY, M12-RD-M7-INSAR | 2026-12-17T20:57:25+03:00 f224fb2 + content aeeca9c758 |
-| [M13](#M13) | Field Intelligence and Professional Verification | defined | **HARDEN** | 0 / 7 | NEEDS OWNER DECISION 1, NOT RUN 7 | OD-21 | — | — |
-| [M14](#M14) | Neighbourhood and Commerce Intelligence | defined | **HARDEN** | 0 / 1 | NOT RUN 1 | — | — | — |
-| [M15](#M15) | 4D Digital Twin and Integrated Risk Intelligence | defined | **HARDEN** | 0 / 2 | NOT RUN 2 | — | — | — |
-| [M16](#M16) | Complete UX, Production Hardening and County-Wide Release | defined | **HARDEN** | 0 / 1 | NOT RUN 1, NOT VERIFIED 2 | — | M16-REQ-1, M16-REQ-3 | — |
-| [M17](#M17) | Regional Language Accessibility, Adaptive AI-Era Cybersecurity and Post-Quantum Cryptographic Agility | defined | **HARDEN** | 0 / 26 | NOT RUN 26, NOT VERIFIED 4 | — | AC-17A-4, AC-17B-4, AC-17C-8, AC-17D-7 | — |
-| [M18](#M18) | Weespas Mobile, Desktop, Product Experience and Platform Control Plane | proposed | **BLOCKED** | 0 / 15 | NOT RUN 15 | — | — | — |
-| [M19](#M19) | Supplier Network, Procurement and WeesStock Intelligence | proposed | **BLOCKED** | 0 / 12 | NOT RUN 12 | — | — | — |
-| [M20](#M20) | Country-Aware Finance, Tax, Invoicing and WeesStock Funding | proposed | **BLOCKED** | 0 / 11 | NOT RUN 11 | — | — | — |
-| [M21](#M21) | Mobility: Fleet, Intelligent Dispatch, Multi-Stop Delivery and Delivery Assurance | proposed | **BLOCKED** | 0 / 19 | NOT RUN 19 | — | — | — |
-| [M22](#M22) | Weespas Relay — Multi-Carrier Delivery | proposed | **BLOCKED** | 0 / 11 | NOT RUN 11 | — | — | — |
-| [M23](#M23) | Controlled Agentic Services and Integrations | proposed | **BLOCKED** | 0 / 11 | NOT RUN 11 | — | — | — |
+| [M13](#M13) | Field Intelligence and Professional Verification | defined | **HARDEN** | 0 / 23 | NEEDS OWNER DECISION 3, NOT RUN 23 | OD-21, OD-59, OD-60 | — | — |
+| [M14](#M14) | Neighbourhood and Commerce Intelligence | defined | **HARDEN** | 0 / 4 | NOT RUN 4 | — | — | — |
+| [M15](#M15) | 4D Digital Twin and Integrated Risk Intelligence | defined | **HARDEN** | 0 / 6 | NEEDS OWNER DECISION 1, NOT RUN 6 | OD-61 | — | — |
+| [M16](#M16) | Complete UX, Production Hardening and County-Wide Release | defined | **HARDEN** | 0 / 5 | NOT RUN 5, NOT VERIFIED 2 | — | M16-REQ-1, M16-REQ-3 | — |
+| [M17](#M17) | Regional Language Accessibility, Adaptive AI-Era Cybersecurity and Post-Quantum Cryptographic Agility | defined | **HARDEN** | 0 / 27 | NOT RUN 27, NOT VERIFIED 4 | — | AC-17A-4, AC-17B-4, AC-17C-8, AC-17D-7 | — |
+| [M18](#M18) | Weespas Mobile, Desktop, Product Experience and Platform Control Plane | proposed | **BLOCKED** | 0 / 21 | NEEDS OWNER DECISION 1, NOT RUN 21 | OD-62 | — | — |
+| [M19](#M19) | Supplier Network, Procurement and WeesStock Intelligence | proposed | **BLOCKED** | 0 / 19 | NOT RUN 19 | — | — | — |
+| [M20](#M20) | Country-Aware Finance, Tax, Invoicing and WeesStock Funding | proposed | **BLOCKED** | 0 / 16 | NOT RUN 16 | — | — | — |
+| [M21](#M21) | Mobility: Fleet, Intelligent Dispatch, Multi-Stop Delivery and Delivery Assurance | proposed | **BLOCKED** | 0 / 22 | NOT RUN 22 | — | — | — |
+| [M22](#M22) | Weespas Relay — Multi-Carrier Delivery | proposed | **BLOCKED** | 0 / 16 | NOT RUN 16 | — | — | — |
+| [M23](#M23) | Controlled Agentic Services and Integrations | proposed | **BLOCKED** | 0 / 14 | NOT RUN 14 | — | — | — |
 
 <a id="M1"></a><a id="m1"></a>
 
@@ -682,7 +682,7 @@ Recorded limitations:
 ## M13 — Field Intelligence and Professional Verification
 
 - Definition: [M13.toml](M13.toml) · results: `results/M13.json` · planning: `defined` · depends on: M12
-- Engineering gate: **HARDEN — 0/7 blocking engineering criteria pass on the current tree**
+- Engineering gate: **HARDEN — 0/23 blocking engineering criteria pass on the current tree**
 
 | Criterion | WP | Class | Gate | State now | Recorded | Date | Tree | collected / passed / failed / skipped | Evidence | Statement |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -694,45 +694,80 @@ Recorded limitations:
 | AC-C13-3 | WP-C13 | engineering | blocking | **NOT RUN** |  |  |  |  |  | The cross-platform suite passes end to end, headless, on the CI stack (0 skips, first-time pass). |
 | AC-C13-4 | WP-C13 | engineering | blocking | **NOT RUN** |  |  |  |  |  | Every feature F-01 … F-55 is PASS in the acceptance register, or carries an owner-recorded waiver. |
 | AC-C13-5 | WP-C13 | engineering | blocking | **NOT RUN** |  |  |  |  |  | Security review of Commerce closed (no open high finding); Commerce privacy requirements all PASS. |
+| AC-13H-1 | H13-GAP | engineering | blocking | **NOT RUN** |  |  |  |  |  | Baseline recorded (HEAD, branch, ancestry of 24f9c33, tree) and a gap register lists matters A – E and every finding of §1, each with evidence, impact, authority dependency, status and acceptance criterion |
+| AC-13H-2 | H13-SF | engineering | blocking | **NOT RUN** |  |  |  |  |  | No runtime or worker role can insert, update or delete Shop Floor authority; the self-maintained grant policies are removed by a forward migration; direct SQL attempts with the runtime credential are refused |
+| AC-13H-3 | H13-SF | engineering | blocking | **NOT RUN** |  |  |  |  |  | Shop Floor database authority exists only through a Weespas-signed assertion issued after a Commerce decision, validated for issuer, audience, purpose, presenter, subject, epoch and expiry, carrying shops and per-shop capabilities, bound to the current transaction; forged, modified, expired, revoked, replayed, other-transaction and other-user assertions and user-editable settings grant nothing (fail closed) |
+| AC-13H-4 | H13-SF | engineering | blocking | **NOT RUN** |  |  |  |  |  | The nine Shop Floor capabilities are distinct and each is decided by Commerce, enforced by Weespas and enforced independently by PostgreSQL; read-only authority never performs a reply, prompt, call management, attachment write or customer control |
+| AC-13H-5 | H13-SF | engineering | blocking | **NOT RUN** |  |  |  |  |  | Per table and operation: RLS, column privileges and immutable-field protections prevent changing sender, shop, conversation, author, authority or ownership columns through a permitted UPDATE; DELETE restricted; SECURITY DEFINER functions minimal with pinned search_path and restricted EXECUTE; a catalogue test fails on disabled RLS, a missing policy or an unexpected permissive policy |
+| AC-13H-6 | H13-SF | engineering | blocking | **NOT RUN** |  |  |  |  |  | Revoked membership and account-epoch or session changes stop access at the next transaction; no cross-shop leakage through joins, attachments, messages, calls or prompts; erasure and retention protections hold — all on disposable PostgreSQL with the actual separated credentials |
+| AC-13H-7 | H13-SEED | engineering | blocking | **NOT RUN** |  |  |  |  |  | The sales phase installs the shared network guard before network activity; a fresh isolated execution reports network_guard: true; non-loopback connections and hostname resolution are refused and counted; approved loopback database access works; database-target validation preserved; the libpq limitation documented |
+| AC-13H-8 | H13-SEED | engineering | blocking | **NOT RUN** |  |  |  |  |  | The simulated-sales path cannot invoke payment, receipt, settlement, notification, messaging or tax functionality and writes no financial record, shop receipt, receipt outbox entry or financial delegation; no order is marked paid |
+| AC-13H-9 | H13-SEED | engineering | blocking | **NOT RUN** |  |  |  |  |  | A rerun never moves an established shop placement: the recorded placement is read first, a differing planned point is refused before any location change, the API-confirmed point is recorded, database placement equals the stored shop point, identical reruns are idempotent |
+| AC-13H-10 | H13-SEED | engineering | blocking | **NOT RUN** |  |  |  |  |  | Run 75ba61c48a00fe88 reconciled read-only against the database (not the manifest): counts of source 07 §1.1, link provenance, 0 genuine admissions, financial tables at 0, 250 receipts unchanged, writes: 0 |
+| AC-13H-11 | H13-SEED | engineering | blocking | **NOT RUN** |  |  |  |  |  | Ordinary seeding uses no superuser credential; target, mode, permission and write intention are explicit; production and unintended databases are refused |
+| AC-13H-12 | H13-REF | engineering | blocking | **NOT RUN** |  |  |  |  |  | Reference export and apply use the commerce_references purpose credential; the runtime role, a missing credential or a visibility failure produce a clear failure, never a success result; result arithmetic holds; reruns are idempotent (no duplicate provenance rows or identities) |
+| AC-13H-13 | H13-REF | engineering | blocking | **NOT RUN** |  |  |  |  |  | Matters B, C and D investigated and recorded with evidence: the mismatched shop, its candidate and linked identity traced with the cause; both held candidates reviewed without forced registration; the ambiguous and unresolved shops remain unlinked; no direct shops.wsp_id write, nearest-building match or fabricated identity |
+| AC-13H-15 | H13-FIN | engineering | blocking | **NOT RUN** |  |  |  |  |  | Financial authority holds on disposable PostgreSQL: default deny, role and delegation boundaries, tenant and shop isolation, atomicity, concurrent approval and submission, duplicate protection, attributable audit, valid state transitions, direct-SQL boundary |
+| AC-13H-16 | H13-FIN | engineering | blocking | **NOT RUN** |  |  |  |  |  | Every financial capability is usable through its authorised screen in a browser journey on the development tap, with no activation, no fabricated Owner approval and unapproved commissions not_assessed |
+| AC-13H-17 | H13-ORIG | engineering | blocking | **NOT RUN** |  |  |  |  |  | Record origin is carried through Commerce, Weespas, Twin, API responses, eligibility and frontend labels without loss; mismatched origins are refused when linking or deciding eligibility; the process mode defaults to real, refuses unknown values and refuses synthetic data in production at startup and per operation |
+| OD-59 | H13-ORIG | owner_decision | release_gate | **NEEDS OWNER DECISION** |  |  |  |  |  | Owner decision: whether a cross-service PE_DATA_MODE setting is introduced in addition to the existing tap settings |
+| OD-60 | H13-REF | owner_decision | release_gate | **NEEDS OWNER DECISION** |  |  |  |  |  | Owner decision: who may resolve development-identity review cases (held candidates, placement mismatch, ambiguous / unresolved references) and through which process |
 
 Safe defaults in force for what is not an engineering matter:
 - OD-21: The adaptive data-contribution platform is PLANNED only (acceptance register §ADC): no upload, purpose catalogue, quarantine or adaptation path is built as M13 scope until the Owner confirms.
+- OD-59: No new mode: each service's mode is derived from its existing tap setting (COMMERCE_ENV / TWIN_ENV / APP_ENV, CLAUDE.md §2); per-record origin is carried and enforced (AC-13H-17).
+- OD-60: Matters B, C and D stay as they are — the mismatched link recorded as an exception, both candidates held, the ambiguous and unresolved shops unlinked — with the investigation recorded; nothing is forced, overwritten or fabricated.
 
 <a id="M14"></a><a id="m14"></a>
 
 ## M14 — Neighbourhood and Commerce Intelligence
 
 - Definition: [M14.toml](M14.toml) · results: `results/M14.json` · planning: `defined` · depends on: M5
-- Engineering gate: **HARDEN — 0/1 blocking engineering criteria pass on the current tree**
+- Engineering gate: **HARDEN — 0/4 blocking engineering criteria pass on the current tree**
 
 | Criterion | WP | Class | Gate | State now | Recorded | Date | Tree | collected / passed / failed / skipped | Evidence | Statement |
 |---|---|---|---|---|---|---|---|---|---|---|
 | M14-REQ-1 | Core | engineering | blocking | **NOT RUN** |  |  |  |  |  | Per-feature licence check 100 % (DS-COM-001). |
+| AC-14H-1 | H14 | engineering | blocking | **NOT RUN** |  |  |  |  |  | Synthetic-origin shops and development links never appear in real-only discovery or eligibility; on the development tap every such item is labelled "Development data" and never presented as a verified building link |
+| AC-14H-2 | H14 | engineering | blocking | **NOT RUN** |  |  |  |  |  | Discovery responses and screens keep physical building identity, business, shop, synthetic placement and genuine building information distinct, and support several businesses and shops in one building |
+| AC-14H-3 | H14 | engineering | blocking | **NOT RUN** |  |  |  |  |  | Discovery exposes no private customer or shop information, respects tenant scope and identity eligibility, and explains available information and limitations (browser journey) |
 
 <a id="M15"></a><a id="m15"></a>
 
 ## M15 — 4D Digital Twin and Integrated Risk Intelligence
 
 - Definition: [M15.toml](M15.toml) · results: `results/M15.json` · planning: `defined` · depends on: M6, M7, M8, M9, M10, M13
-- Engineering gate: **HARDEN — 0/2 blocking engineering criteria pass on the current tree**
+- Engineering gate: **HARDEN — 0/6 blocking engineering criteria pass on the current tree**
 
 | Criterion | WP | Class | Gate | State now | Recorded | Date | Tree | collected / passed / failed / skipped | Evidence | Statement |
 |---|---|---|---|---|---|---|---|---|---|---|
 | M15-REQ-1 | Core | engineering | blocking | **NOT RUN** |  |  |  |  |  | Bi-temporal correctness tests pass. |
 | M15-REQ-2 | Core | engineering | blocking | **NOT RUN** |  |  |  |  |  | Integrated risk is never reported as safe from missing inputs (coverage-aware composition). |
+| AC-15H-1 | H15-BIM | engineering | blocking | **NOT RUN** |  |  |  |  |  | The BIM pipeline runs as separate stages with a recorded, traceable outcome per stage; an upload is never reported as an import, nor a conversion as a correct georeference |
+| AC-15H-2 | H15-BIM | engineering | blocking | **NOT RUN** |  |  |  |  |  | Size, time and memory limits hold per stage; malformed files are rejected; archive path traversal, links and external references are refused |
+| AC-15H-3 | H15-BIM | engineering | blocking | **NOT RUN** |  |  |  |  |  | Units and CRS are interpreted explicitly; an unresolved spatial reference fails explicitly; georeferencing residuals are measured on fixtures and reported |
+| AC-15H-4 | H15-BIM | engineering | blocking | **NOT RUN** |  |  |  |  |  | Every product carries its source hash and per-stage provenance, is reliably stored and retrieved, and is reviewable by its owner in a browser journey; no screen asserts structural safety |
+| OD-61 | H15-BIM | owner_decision | release_gate | **NEEDS OWNER DECISION** |  |  |  |  |  | Owner decision: the georeferencing accuracy tolerance and the formats beyond pe-bim-ifc-profile/1 admitted for the first release |
+
+Safe defaults in force for what is not an engineering matter:
+- OD-61: Georeferencing residuals are measured and reported without an accuracy claim; only the tested profile pe-bim-ifc-profile/1 is accepted (OD-56).
 
 <a id="M16"></a><a id="m16"></a>
 
 ## M16 — Complete UX, Production Hardening and County-Wide Release
 
 - Definition: [M16.toml](M16.toml) · results: `results/M16.json` · planning: `defined` · depends on: M11, M14, M15
-- Engineering gate: **HARDEN — 0/1 blocking engineering criteria pass on the current tree**
+- Engineering gate: **HARDEN — 0/5 blocking engineering criteria pass on the current tree**
 
 | Criterion | WP | Class | Gate | State now | Recorded | Date | Tree | collected / passed / failed / skipped | Evidence | Statement |
 |---|---|---|---|---|---|---|---|---|---|---|
 | M16-REQ-1 | Core | real_data | release_gate | **NOT VERIFIED** |  |  |  |  |  | 05 P-01 – P-13 all measured and passing. |
 | M16-REQ-2 | Core | engineering | blocking | **NOT RUN** |  |  |  |  |  | Disaster-recovery drill performed. |
 | M16-REQ-3 | Core | external | release_gate | **NOT VERIFIED** |  |  |  |  |  | Penetration test performed. |
+| AC-16H-1 | H16 | engineering | blocking | **NOT RUN** |  |  |  |  |  | Contract tests at every service boundary pass; failures, retries and readiness are handled explicitly and no failure is reported as success |
+| AC-16H-2 | H16 | engineering | blocking | **NOT RUN** |  |  |  |  |  | The complete commercial journey passes as multi-service browser journeys on real service processes (0 skipped) |
+| AC-16H-3 | H16 | engineering | blocking | **NOT RUN** |  |  |  |  |  | The capability register records, for every major capability, the eleven fields of source 07 §10; no orphan, non-functional action or midway-stopping workflow is unrecorded |
+| AC-16H-4 | H16 | engineering | blocking | **NOT RUN** |  |  |  |  |  | Every service in production configuration refuses synthetic data at startup and per operation |
 
 Safe defaults in force for what is not an engineering matter:
 - M16-REQ-1: P-07 / P-08 and the other reference-environment targets are NOT RUN without the reference hardware; thresholds are unchanged and no development-machine measurement is presented as acceptance.
@@ -743,7 +778,7 @@ Safe defaults in force for what is not an engineering matter:
 ## M17 — Regional Language Accessibility, Adaptive AI-Era Cybersecurity and Post-Quantum Cryptographic Agility
 
 - Definition: [M17.toml](M17.toml) · results: `results/M17.json` · planning: `defined` · depends on: M16
-- Engineering gate: **HARDEN — 0/26 blocking engineering criteria pass on the current tree**
+- Engineering gate: **HARDEN — 0/27 blocking engineering criteria pass on the current tree**
 
 | Criterion | WP | Class | Gate | State now | Recorded | Date | Tree | collected / passed / failed / skipped | Evidence | Statement |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -777,6 +812,7 @@ Safe defaults in force for what is not an engineering matter:
 | AC-17D-5 | D | engineering | blocking | **NOT RUN** |  |  |  |  |  | The ML-KEM hybrid and ML-DSA prototypes interoperate across the components of D3 that support them, with measured sizes and latencies reported against the budgets; anything unsupported is recorded, not worked around. |
 | AC-17D-6 | D | engineering | blocking | **NOT RUN** |  |  |  |  |  | Rotation, revocation and rollback are exercised for a migrated purpose with no failed request outside the documented window. |
 | AC-17D-7 | D | external | release_gate | **NOT VERIFIED** |  |  |  |  |  | Nothing post-quantum reaches production without the independent review of D10; no experimental or non-standardised algorithm is enabled in production (configuration test). |
+| AC-17H-1 | H17 | engineering | blocking | **NOT RUN** |  |  |  |  |  | A scheduled control detects disabled RLS, missing or unexpected permissive policies, unjustified SECURITY DEFINER functions and runtime-role privilege growth in every database and records an alert |
 
 Safe defaults in force for what is not an engineering matter:
 - AC-17A-4: Not started: nothing of this milestone is built, shipped or claimed. Depends on: Human translators / reviewers for the five languages (24 §6).
@@ -789,7 +825,7 @@ Safe defaults in force for what is not an engineering matter:
 ## M18 — Weespas Mobile, Desktop, Product Experience and Platform Control Plane
 
 - Definition: [M18.toml](M18.toml) · results: `results/M18.json` · planning: `proposed` · depends on: M13, M16
-- Engineering gate: **BLOCKED — 0/15 blocking engineering criteria pass on the current tree**
+- Engineering gate: **BLOCKED — 0/21 blocking engineering criteria pass on the current tree**
   - blocked by: the acceptance criteria of M18 are PROPOSED and require Owner approval (docs/product/roadmap-m13-m23.md#m18 — Acceptance approach (PROPOSED, requires Owner approval)); set planning = "active" only after that approval
 
 | Criterion | WP | Class | Gate | State now | Recorded | Date | Tree | collected / passed / failed / skipped | Evidence | Statement |
@@ -809,13 +845,23 @@ Safe defaults in force for what is not an engineering matter:
 | AC-18-13 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Feature activation or suspension: Recorded with actor, scope, date, conditions and evidence; not alterable by a single low-authority administrator or by unrestricted database access |
 | AC-18-14 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Mobile and Desktop: The intended user can find, reach and complete each in-scope capability on the relevant surface; the same records and permissions apply on both; an activity started on one continues on the other |
 | AC-18-15 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Capability register: Every existing capability has an intended user, a frontend surface (or a recorded reason and schedule) and acceptance evidence; no unrecorded orphan |
+| AC-18C-1 | M18-L | engineering | blocking | **NOT RUN** |  |  |  |  |  | A reuse map records, for every white-paper capability, the existing service reused or extended and the justification for anything new (REUSE-001) |
+| AC-18C-2 | M18-L | engineering | blocking | **NOT RUN** |  |  |  |  |  | Category, operating model, enabled capability and storefront presentation are distinct; a business enables several operating designs and a branch inherits and overrides permitted settings; category alone activates nothing (PLAT-001, PLAT-002) |
+| AC-18C-3 | M18-M | engineering | blocking | **NOT RUN** |  |  |  |  |  | Storefront modules appear only where the enabled capabilities make them applicable, inside one storefront shell (STO-001) |
+| AC-18C-4 | M18-M | engineering | blocking | **NOT RUN** |  |  |  |  |  | Product filters are data-driven from declared attributes with value counts; no empty or irrelevant filter is shown (STO-002) |
+| AC-18C-5 | M18-N | engineering | blocking | **NOT RUN** |  |  |  |  |  | A staff member completes a counter sale, a return and a receipt from the staff workspace on Desktop and Mobile; the sale is the same record the storefront and operations views show (PLAT-003, CAP-001) |
+| AC-18C-6 | M18-L | engineering | blocking | **NOT RUN** |  |  |  |  |  | A capability that is not enabled for a business or branch is refused by the backend, whatever the interface shows |
+| OD-62 | M18-L | owner_decision | release_gate | **NEEDS OWNER DECISION** |  |  |  |  |  | Owner decision: approval of the white paper's placement and the first supported set of operating designs, storefront modules and offer types |
+
+Safe defaults in force for what is not an engineering matter:
+- OD-62: The white-paper criteria stay PROPOSED; nothing of the adaptive Commerce work is built ahead of M18; existing Commerce capabilities are unchanged.
 
 <a id="M19"></a><a id="m19"></a>
 
 ## M19 — Supplier Network, Procurement and WeesStock Intelligence
 
 - Definition: [M19.toml](M19.toml) · results: `results/M19.json` · planning: `proposed` · depends on: M18
-- Engineering gate: **BLOCKED — 0/12 blocking engineering criteria pass on the current tree**
+- Engineering gate: **BLOCKED — 0/19 blocking engineering criteria pass on the current tree**
   - blocked by: the acceptance criteria of M19 are PROPOSED and require Owner approval (docs/product/roadmap-m13-m23.md#m19 — Acceptance approach (PROPOSED, requires Owner approval)); set planning = "active" only after that approval
 
 | Criterion | WP | Class | Gate | State now | Recorded | Date | Tree | collected / passed / failed / skipped | Evidence | Statement |
@@ -832,13 +878,20 @@ Safe defaults in force for what is not an engineering matter:
 | AC-19-10 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | WeesStock explanation (vision §2): Every category shown carries evidence, period, confidence and limitations; insufficient evidence is shown as insufficient evidence, never as poor performance |
 | AC-19-11 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Consent (WD-08): An unlisted business appears in no WeesStock surface; listing never implies a funding application |
 | AC-19-12 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Journeys (integrations §9): Receiving stock, inviting a supplier, a supplier joining, and viewing a business / branch profile each complete from the intended user's surface |
+| AC-19C-1 | M19-D | engineering | blocking | **NOT RUN** |  |  |  |  |  | Operational resources have stable ids independent of layout geometry; moving an element never changes identity; a resource with active obligations cannot be deleted, only retired (LAY-003) |
+| AC-19C-2 | M19-D | engineering | blocking | **NOT RUN** |  |  |  |  |  | Holds expire by policy, confirmation is authoritative and revalidated at checkout, and two concurrent customers can never confirm the same resource for the same scope (AVAIL-001) |
+| AC-19C-3 | M19-E | engineering | blocking | **NOT RUN** |  |  |  |  |  | An owner creates a layout from a blank canvas or customises a template, using add, move, resize, rotate, label, number, duplicate, group, zoom, undo / redo, preview, save and publish, by mouse, keyboard and touch (LAY-001, LAY-002) |
+| AC-19C-4 | M19-E | engineering | blocking | **NOT RUN** |  |  |  |  |  | Publishing a new layout version never rewrites history: existing orders and bookings keep their resource and layout context; live state is not stored in the layout (LAY-004) |
+| AC-19C-5 | M19-E | engineering | blocking | **NOT RUN** |  |  |  |  |  | Restaurant and vehicle-seat layouts are built with the same editor framework while keeping different typed schemas (white paper Phase 3 exit evidence) |
+| AC-19C-6 | M19-F | engineering | blocking | **NOT RUN** |  |  |  |  |  | Staff complete a table-service journey — seat, order, kitchen state, split or combined bill, clear — on the shared order and financial records |
+| AC-19C-7 | M19-G | engineering | blocking | **NOT RUN** |  |  |  |  |  | A work order moves through configured stages; material consumption and finished goods are append-only ledger movements; quality checks and rework are recorded |
 
 <a id="M20"></a><a id="m20"></a>
 
 ## M20 — Country-Aware Finance, Tax, Invoicing and WeesStock Funding
 
 - Definition: [M20.toml](M20.toml) · results: `results/M20.json` · planning: `proposed` · depends on: M18, M19
-- Engineering gate: **BLOCKED — 0/11 blocking engineering criteria pass on the current tree**
+- Engineering gate: **BLOCKED — 0/16 blocking engineering criteria pass on the current tree**
   - blocked by: the acceptance criteria of M20 are PROPOSED and require Owner approval (docs/product/roadmap-m13-m23.md#m20 — Acceptance approach (PROPOSED, requires Owner approval)); set planning = "active" only after that approval
 
 | Criterion | WP | Class | Gate | State now | Recorded | Date | Tree | collected / passed / failed / skipped | Evidence | Statement |
@@ -854,13 +907,18 @@ Safe defaults in force for what is not an engineering matter:
 | AC-20-9 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Country adapter boundary (integrations §7): The common model carries no Kenya-specific field or rule; the Kenya adapter is replaceable; a country with no adapter issues no document claiming official status |
 | AC-20-10 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | eTIMS path: Exercised against a fake endpoint with offline, retry and reconciliation cases; receipts remain "NOT A TAX INVOICE" until the adapter is certified and activated |
 | AC-20-11 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Journeys (integrations §9): Application → analysis → review → approval → (simulated) campaign → obligations completes from each intended user's surface |
+| AC-20C-1 | M20-G | engineering | blocking | **NOT RUN** |  |  |  |  |  | Promotions are qualified, priced, conflict-resolved and recorded server-side by one engine extended from the existing offers; domain offer types render appropriately; no interface applies an unvalidated discount (PROMO-001) |
+| AC-20C-2 | M20-H | engineering | blocking | **NOT RUN** |  |  |  |  |  | A trade customer receives customer-specific pricing and a quotation that becomes an order and is picked, packed and dispatched; account terms are refused without financial authority |
+| AC-20C-3 | M20-I | engineering | blocking | **NOT RUN** |  |  |  |  |  | Room bookings are date-range reservations with no double booking; check-in / out, housekeeping state and room charges work on the shared resource and financial records |
+| AC-20C-4 | M20-J | engineering | blocking | **NOT RUN** |  |  |  |  |  | A customer books, reschedules and cancels an appointment slot against staff schedules and capacity; queue state is visible to staff |
+| AC-20C-5 | M20-I | engineering | blocking | **NOT RUN** |  |  |  |  |  | One business combines accommodation, table service and retail without separate businesses or copied systems (PLAT-001, POS-001) |
 
 <a id="M21"></a><a id="m21"></a>
 
 ## M21 — Mobility: Fleet, Intelligent Dispatch, Multi-Stop Delivery and Delivery Assurance
 
 - Definition: [M21.toml](M21.toml) · results: `results/M21.json` · planning: `proposed` · depends on: M18, M20
-- Engineering gate: **BLOCKED — 0/19 blocking engineering criteria pass on the current tree**
+- Engineering gate: **BLOCKED — 0/22 blocking engineering criteria pass on the current tree**
   - blocked by: the acceptance criteria of M21 are PROPOSED and require Owner approval (docs/product/roadmap-m13-m23.md#m21 — Acceptance approach (PROPOSED, requires Owner approval)); set planning = "active" only after that approval
 
 | Criterion | WP | Class | Gate | State now | Recorded | Date | Tree | collected / passed / failed / skipped | Evidence | Statement |
@@ -884,13 +942,16 @@ Safe defaults in force for what is not an engineering matter:
 | AC-21-17 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Purpose separation (Mobility §13): A fleet permission never grants a driver's whole movement history; a buyer's order permission never grants other journeys; candidate drivers never receive exact buyer details |
 | AC-21-18 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Twin independence (Mobility §11, §15): Every journey completes in 2D with the Twin unavailable |
 | AC-21-19 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Journeys (Mobility §16): Each role completes its journey on its surface |
+| AC-21C-1 | M21-D | engineering | blocking | **NOT RUN** |  |  |  |  |  | Seat availability is per journey: a seat sold on one departure stays available on another using the same physical seat; holds expire; manifests are correct (AVAIL-001) |
+| AC-21C-2 | M21-D | engineering | blocking | **NOT RUN** |  |  |  |  |  | Passenger seat sales and vehicle dispatch are separate workflows sharing one vehicle identity |
+| AC-21C-3 | M21-E | engineering | blocking | **NOT RUN** |  |  |  |  |  | A rental asset is booked for a period respecting turnaround and maintenance blocks, collected, returned and inspected, with deposits and damage recorded under the financial authority |
 
 <a id="M22"></a><a id="m22"></a>
 
 ## M22 — Weespas Relay — Multi-Carrier Delivery
 
 - Definition: [M22.toml](M22.toml) · results: `results/M22.json` · planning: `proposed` · depends on: M21
-- Engineering gate: **BLOCKED — 0/11 blocking engineering criteria pass on the current tree**
+- Engineering gate: **BLOCKED — 0/16 blocking engineering criteria pass on the current tree**
   - blocked by: the acceptance criteria of M22 are PROPOSED and require Owner approval (docs/product/roadmap-m13-m23.md#m22 — Acceptance approach (PROPOSED, requires Owner approval)); set planning = "active" only after that approval
 
 | Criterion | WP | Class | Gate | State now | Recorded | Date | Tree | collected / passed / failed / skipped | Evidence | Statement |
@@ -906,13 +967,18 @@ Safe defaults in force for what is not an engineering matter:
 | AC-22-9 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Closure (Relay §12): The order closes only on confirmed final delivery or a recorded authorised exception |
 | AC-22-10 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Custody record integrity (Relay §13): Handover records are protected from unauthorised modification |
 | AC-22-11 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Journeys (Relay §14): Each of the six users completes their journey on their surface |
+| AC-22-12 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Matching (Relay §6): Each leg is matched on eligibility before ranking — route, destination compatibility, capacity, vehicle suitability, availability, existing assignments and required authorisations — then on reliability, expected arrival and price; never merely the closest carrier; the whole journey's connections are checked for feasibility before commitment |
+| AC-22-13 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Coordination (Relay §7, §9): Both carriers receive arrival and delay notifications (fake adapters on the development tap); handover windows and waiting limits are enforced; a late or missed connection enters the exception workflow |
+| AC-22-14 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Operator integration (Relay §5, §15): Licensed operators and fleets connect through a controlled integration interface; registration or integration never substitutes for the verified authorisation a leg type requires |
+| AC-22-15 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Final delivery (Relay §12): Recipient or authorised-receiver verification and proof of delivery (one-time code, QR or other authorised evidence), with time and condition, are recorded before the order can close |
+| AC-22-16 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Success measures (Relay §16): Every measure of Relay §16 is computed from recorded events and reported; targets are set from pilots and approved by the Owner, never invented |
 
 <a id="M23"></a><a id="m23"></a>
 
 ## M23 — Controlled Agentic Services and Integrations
 
 - Definition: [M23.toml](M23.toml) · results: `results/M23.json` · planning: `proposed` · depends on: M18, M19, M20, M21, M22
-- Engineering gate: **BLOCKED — 0/11 blocking engineering criteria pass on the current tree**
+- Engineering gate: **BLOCKED — 0/14 blocking engineering criteria pass on the current tree**
   - blocked by: the acceptance criteria of M23 are PROPOSED and require Owner approval (docs/product/roadmap-m13-m23.md#m23 — Acceptance approach (PROPOSED, requires Owner approval)); set planning = "active" only after that approval
 
 | Criterion | WP | Class | Gate | State now | Recorded | Date | Tree | collected / passed / failed / skipped | Evidence | Statement |
@@ -928,3 +994,6 @@ Safe defaults in force for what is not an engineering matter:
 | AC-23-9 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Truthfulness to records (integrations §3): An assistant's output cites the Weespas records it used; unverified information is not presented as fact |
 | AC-23-10 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Suspension (M18-D): A suspended agent service performs no new action |
 | AC-23-11 |  | engineering | blocking | **NOT RUN** |  |  |  |  |  | Journeys (integrations §9): Activation → configuration → draft → human approval → result → audit completes on Desktop and Mobile |
+| AC-23C-1 | M23-H | engineering | blocking | **NOT RUN** |  |  |  |  |  | An agent reads or acts on resources, bookings and layouts only through scoped, audited business actions; reading a layout never grants changing it; sensitive actions need human approval (AGENT-001) |
+| AC-23C-2 | M23-H | engineering | blocking | **NOT RUN** |  |  |  |  |  | An authorised agent resolves a resource by stable id and receives typed geometry, coordinate metadata, relationships, version and live-state references (AGENT-002) |
+| AC-23C-3 | M23-I | engineering | blocking | **NOT RUN** |  |  |  |  |  | No surface, document or API claims autonomous robot navigation or safety certification from layout data |

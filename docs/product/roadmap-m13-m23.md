@@ -11,6 +11,14 @@
 >   ([OD-46](../insar-city-digital-twin/m5-2/owner-decision-register.md#od-46--approval-of-m18m23-as-governing-scope-and-of-their-acceptance-criteria)).
 > - Nothing in M18 – M23 is implemented by the assignment that wrote this document. "Existing foundations" paragraphs
 >   state what the repository contains at `f224fb2` (2026-12-17), verified by reading the code.
+> - **Addendum of 2026-12-19 (Owner instruction).** Three further Owner documents were checked against this plan and
+>   the code — the [hardening assignment](source/07-hardening-gap-closure-assignment.md), the
+>   [adaptive POS / storefronts / layouts white paper](source/08-commerce-adaptive-pos-storefronts-layouts.md) and
+>   [Relay](source/05-weespas-relay.md) (re-supplied). What was not planned or not implemented is added as dated
+>   work packages and criteria, step by step, in the [implementation plan M13 – M23](implementation-plan-m13-m23.md):
+>   hardening in M13 – M17, adaptive Commerce in M18 – M21 and M23, Relay's step sequence and AC-22-12 … 16 in M22.
+>   No earlier criterion is reworded; M13 – M17 keep their existing scope and acceptance and gain hardening work
+>   packages; the new M18 – M23 criteria are PROPOSED like the rest.
 > - **Live status of every milestone is in
 >   [`milestones/STATUS.md`](../insar-city-digital-twin/milestones/STATUS.md)** (generated). It is never restated here.
 >
@@ -18,7 +26,9 @@
 > (decisions WD-01 … WD-27) · [02 development strategy](source/02-product-development-strategy.md) ·
 > [03 mobile, desktop, agentic, integrations](source/03-mobile-desktop-agentic-integrations.md) ·
 > [04 Mobility](source/04-mobility-vision.md) · [05 Relay](source/05-weespas-relay.md) ·
-> [06 the M13 – M22 programme proposal](source/06-m13-m22-programme-proposal.md).
+> [06 the M13 – M22 programme proposal](source/06-m13-m22-programme-proposal.md) ·
+> [07 hardening assignment](source/07-hardening-gap-closure-assignment.md) (2026-12-19) ·
+> [08 adaptive POS, storefronts, layouts](source/08-commerce-adaptive-pos-storefronts-layouts.md) (2026-12-19).
 > Companion documents: [two data pathways](two-tap-data-pathways.md) · [capability register](capability-register.md) ·
 > [index](README.md). Engineering roadmap: [07](../insar-city-digital-twin/07-milestone-dependencies-and-risk-register.md).
 
@@ -85,6 +95,23 @@ location permissions, agents need a control plane to be activated and suspended 
 that need them would mean retrofitting security, which the vision rules out ("security requirements are product
 acceptance requirements, not optional hardening" — vision Part K).
 
+**Addendum of 2026-12-19 — work added to M13 – M23 at the Owner's instruction** (detail, steps and criteria:
+[implementation plan](implementation-plan-m13-m23.md); the dependency graph is unchanged):
+
+| M | Added | From |
+|---|---|---|
+| M13 | H13-GAP gap register · **H13-SF Shop Floor authority and database security (critical)** · H13-SEED sales network guard, exact-point rerun protection, seeding least privilege, read-only reconciliation of run `75ba61c48a00fe88` · H13-REF reference workflow and identity review cases · H13-FIN financial capability hardening · H13-ORIG data origin — AC-13H-1 … 17, OD-59, OD-60 | 07 |
+| M14 | H14 discovery and urban-analysis integrity — AC-14H-1 … 3 | 07 §4, §8 |
+| M15 | H15-BIM modular, defensible BIM pipeline — AC-15H-1 … 4, OD-61 | 07 §7 |
+| M16 | H16 cross-service reliability, complete journeys, capability review, production refusal of synthetic data — AC-16H-1 … 4 | 07 §4, §9, §10 |
+| M17 | H17 continuous database-boundary drift detection — AC-17H-1 | 07 §3 |
+| M18 | M18-L operating profiles and reuse map · M18-M storefront composition and facets · M18-N staff workspace and Counter & Retail POS — AC-18C-1 … 6, OD-62 | 08 Phases 0, 1, 4, 6 |
+| M19 | M19-D resources and availability · M19-E POS Layout Designer · M19-F table service · M19-G production and work orders — AC-19C-1 … 7 | 08 Phases 2, 3, 6, 7 |
+| M20 | M20-G promotion engine · M20-H wholesale and project trade · M20-I accommodation · M20-J appointment and queue — AC-20C-1 … 5 | 08 Phases 5, 7 |
+| M21 | M21-D seat and ticketing · M21-E rental and asset — AC-21C-1 … 3 | 08 Phases 6, 7 |
+| M22 | Relay step sequence R1 – R8; AC-22-12 … 16 (matching rule, coordination and waiting limits, operator integration, recipient verification, success measures) | 05 |
+| M23 | M23-H agent access to resources and layouts · M23-I robotics-readiness assessment — AC-23C-1 … 3 | 08 Phase 8, §9 |
+
 ## 2. Rules that apply to every milestone
 
 These are the Owner's rules. They are stated once here and referenced by each section.
@@ -149,6 +176,9 @@ These are the Owner's rules. They are stated once here and referenced by each se
 - **Acceptance.** Existing approved criteria: 05 §6.9 and access-control tests per category (07 §2);
   **AC-C13-1 … 5** (15 §11) — every agreed feature F-01 … F-55 PASS or waived. Not rewritten here.
 - **Out of scope.** Anything of M18 – M23.
+- **Added 2026-12-19 (Owner instruction).** Hardening work packages H13-GAP, H13-SF, H13-SEED, H13-REF, H13-FIN,
+  H13-ORIG with criteria AC-13H-1 … 17 and decisions OD-59, OD-60 — [implementation plan](implementation-plan-m13-m23.md#m13-h). They are inputs to
+  AC-C13-5 (Commerce security review closed); the existing scope and criteria above are unchanged.
 
 <a id="m14"></a>
 
@@ -171,6 +201,7 @@ These are the Owner's rules. They are stated once here and referenced by each se
 - **Development tap / production tap.** Development: synthetic or fixture places, labelled. Production: per-feature
   licence check at 100 % (07 §2).
 - **Acceptance.** Existing: per-feature licence check 100 % (DS-COM-001). Not rewritten.
+- **Added 2026-12-19 (Owner instruction).** H14 discovery and urban-analysis integrity, AC-14H-1 … 3 — [implementation plan](implementation-plan-m13-m23.md#m14-h).
 
 <a id="m15"></a>
 
@@ -189,6 +220,8 @@ These are the Owner's rules. They are stated once here and referenced by each se
 - **Development tap / production tap.** Development: synthetic and development-identity data, labelled. Production:
   real hazard, InSAR and infrastructure inputs; "never 'safe' from missing inputs".
 - **Acceptance.** Existing: bi-temporal correctness tests; never "safe" from missing inputs (07 §2). Not rewritten.
+- **Added 2026-12-19 (Owner instruction).** H15-BIM, a modular, defensible BIM pipeline extending M12-BIM-1 … 7,
+  AC-15H-1 … 4 and OD-61 — [implementation plan](implementation-plan-m13-m23.md#m15-h).
 
 <a id="m16"></a>
 
@@ -208,6 +241,8 @@ These are the Owner's rules. They are stated once here and referenced by each se
 - **Development tap / production tap.** M16 is where the production tap is first operated as a release. The two-tap
   rule's production refusals (server-side exclusion of anything synthetic) are part of what it hardens.
 - **Acceptance.** Existing: 05 P-01 – P-13 measured and passing; DR drill; penetration test (07 §2). Not rewritten.
+- **Added 2026-12-19 (Owner instruction).** H16 cross-service reliability, complete commercial journeys in the
+  browser, the capability review and production refusal of synthetic data, AC-16H-1 … 4 — [implementation plan](implementation-plan-m13-m23.md#m16-h).
 
 <a id="m17"></a>
 
@@ -232,6 +267,8 @@ milestone of the original M1 – M17 programme**; the programme now continues wi
   permissions or financial actions** is the same rule M23 applies.
 - **Dependencies.** As 24 §6. M17 does not depend on M18 – M23, and no M18 – M23 work package is moved into M17.
 - **Acceptance.** Existing: AC-17A-1 … 8, AC-17B-1 … 7, AC-17C-1 … 8, AC-17D-1 … 7 (24). Not rewritten.
+- **Added 2026-12-19 (Owner instruction).** H17 continuous database-boundary drift detection, AC-17H-1 —
+  [implementation plan](implementation-plan-m13-m23.md#m17-h).
 
 ---
 
@@ -240,6 +277,9 @@ milestone of the original M1 – M17 programme**; the programme now continues wi
 ## M18 — Weespas Mobile, Desktop, Product Experience and Platform Control Plane
 
 *Extension. Acceptance criteria below are proposed — they require Owner approval.*
+
+> **Added 2026-12-19 (Owner instruction).** Adaptive Commerce foundations (white paper Phases 0, 1, 4 and the Counter & Retail design): M18-L, M18-M, M18-N, AC-18C-1 … 6, OD-62 — [implementation plan](implementation-plan-m13-m23.md#m18-c).
+> PROPOSED, requires Owner approval.
 
 ### Objective
 
@@ -431,6 +471,9 @@ configuration screens beyond the placeholders M23 fills; any change to M16 or M1
 
 *Extension. Acceptance criteria below are proposed — they require Owner approval.*
 
+> **Added 2026-12-19 (Owner instruction).** Resources and availability, the POS Layout Designer, table service and production: M19-D … G, AC-19C-1 … 7 — [implementation plan](implementation-plan-m13-m23.md#m19-c).
+> PROPOSED, requires Owner approval.
+
 ### Objective
 
 Help businesses receive stock properly, structure and grow supplier relationships, discover suppliers and invite
@@ -605,6 +648,9 @@ trader's record.
 ## M20 — Country-Aware Finance, Tax, Invoicing and WeesStock Funding
 
 *Extension. Acceptance criteria below are proposed — they require Owner approval.*
+
+> **Added 2026-12-19 (Owner instruction).** The shared promotion engine, wholesale and project trade, accommodation, appointment and queue: M20-G … J, AC-20C-1 … 5 — [implementation plan](implementation-plan-m13-m23.md#m20-c).
+> PROPOSED, requires Owner approval.
 
 ### Objective
 
@@ -784,6 +830,9 @@ readiness).
 
 *Extension. Acceptance criteria below are proposed — they require Owner approval. The Twin City Mobility view is the
 milestone's last stage.*
+
+> **Added 2026-12-19 (Owner instruction).** Seat and ticketing and rental and asset: M21-D, M21-E, AC-21C-1 … 3 — [implementation plan](implementation-plan-m13-m23.md#m21-c).
+> PROPOSED, requires Owner approval.
 
 ### Objective
 
@@ -1003,6 +1052,9 @@ activation of the 20 % deduction.
 *Extension, with its own acceptance gate. Depends on M21. Acceptance criteria below are proposed — they require
 Owner approval.*
 
+> **Added 2026-12-19 (Owner instruction).** The step sequence R1 – R8 and AC-22-12 … 16 (in the acceptance table below) — [implementation plan](implementation-plan-m13-m23.md#m22-r).
+> PROPOSED, requires Owner approval.
+
 ### Objective
 
 Add Relay as a **delivery type inside the existing Mobility service**: one parcel, one delivery order, one
@@ -1109,6 +1161,11 @@ assurance, finance). That is why M22 depends on M21 and has its own gate.
 | AC-22-9 | Closure (Relay §12) | The order closes only on confirmed final delivery or a recorded authorised exception |
 | AC-22-10 | Custody record integrity (Relay §13) | Handover records are protected from unauthorised modification |
 | AC-22-11 | Journeys (Relay §14) | Each of the six users completes their journey on their surface |
+| AC-22-12 | Matching (Relay §6) — *added 2026-12-19* | Each leg is matched on eligibility before ranking — route, destination compatibility, capacity, vehicle suitability, availability, existing assignments and required authorisations — then on reliability, expected arrival and price; never merely the closest carrier; the whole journey's connections are checked for feasibility before commitment |
+| AC-22-13 | Coordination (Relay §7, §9) — *added 2026-12-19* | Both carriers receive arrival and delay notifications (fake adapters on the development tap); handover windows and waiting limits are enforced; a late or missed connection enters the exception workflow |
+| AC-22-14 | Operator integration (Relay §5, §15) — *added 2026-12-19* | Licensed operators and fleets connect through a controlled integration interface; registration or integration never substitutes for the verified authorisation a leg type requires |
+| AC-22-15 | Final delivery (Relay §12) — *added 2026-12-19* | Recipient or authorised-receiver verification and proof of delivery (one-time code, QR or other authorised evidence), with time and condition, are recorded before the order can close |
+| AC-22-16 | Success measures (Relay §16) — *added 2026-12-19* | Every measure of Relay §16 is computed from recorded events and reported; targets are set from pilots and approved by the Owner, never invented |
 
 Success measures of Relay §16 — end-to-end completion, handover success, missed-connection rate, transfer waiting
 time, on-time delivery, matching time, loss and damage rate, reassignment rate, cost per parcel, buyer
@@ -1138,6 +1195,9 @@ and rangeland intelligence; wider industry and livelihood capability packages; o
 
 *Extension. Depends on the capabilities of M18 – M22 being verified. Acceptance criteria below are proposed — they
 require Owner approval.*
+
+> **Added 2026-12-19 (Owner instruction).** Agent access to resources and layouts and a robotics-readiness assessment: M23-H, M23-I, AC-23C-1 … 3 — [implementation plan](implementation-plan-m13-m23.md#m23-c).
+> PROPOSED, requires Owner approval.
 
 ### Objective
 
@@ -1352,6 +1412,10 @@ None is decided.
 | OD-52 | Agent model providers and routing | M23-B production tap |
 | OD-53 | The earlier settled Mobile requirements (not in the repository) | M18-A detailed scope |
 | OD-54 | Whether Weespas-assisted supplier invitations (SMS / email) are in the first release, and their lawful basis | M19-B |
+| OD-59 | A cross-service `PE_DATA_MODE` beside the existing tap settings (added 2026-12-19) | AC-13H-17 with a new variable |
+| OD-60 | Authority and process for development-identity review cases (added 2026-12-19) | resolution of seed matters B, C, D |
+| OD-61 | BIM georeferencing tolerance; formats beyond `pe-bim-ifc-profile/1` (added 2026-12-19) | H15-BIM accuracy claims |
+| OD-62 | Placement and first supported set of the adaptive Commerce white paper (added 2026-12-19) | every AC-18C … AC-23C criterion |
 
 Also open and carried into the extension: WD-04 (category definitions), OD-15, OD-23, OD-24, OD-25, OD-31 … OD-34,
 the Project-Owner signing key.
@@ -1365,5 +1429,7 @@ the Project-Owner signing key.
 - No Owner decision is created, approved or implied. Every WD status is quoted as the Owner wrote it; every OD
   keeps its status.
 - No code, schema, configuration or credential was changed for M18 – M23.
+- **2026-12-19:** the addendum adds work packages and criteria with new ids only; it rewords no criterion, moves no
+  milestone and changes no dependency. M13 – M17's existing scope and acceptance criteria stay as they were.
 - No launch geography, commercial target, funding model, regulatory interpretation, numerical readiness threshold
   or product activation is approved by this document (strategy §9).

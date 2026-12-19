@@ -1878,3 +1878,79 @@ that work exposed, filed under the existing ids. Sources:
 Deployment note recorded with these (not a decision): Weespas needs the setting `TWIN_API_URL`; left empty, every
 building-linked answer is withheld (`twin-not-configured`, fail closed). The files under `deploy/` were not edited
 in this round — adding the setting there is an operator step.
+
+# Update — 2026-12-19: hardening assignment, adaptive Commerce white paper, Relay re-supplied (OD-59 … OD-62)
+
+Engineering record. **Nothing is decided; no earlier entry's status is changed; no code, schema or credential was
+changed by this update.** Plan: [implementation plan M13 – M23](../../product/implementation-plan-m13-m23.md).
+
+| Direction | The Owner's words / instruction | How it is recorded | Effect on implementation |
+| --- | --- | --- | --- |
+| **Include unplanned and unimplemented work from M13 onwards (2026-12-19)** | *"Check if the implementation of this has been incorporated in our plans from M13 to the last milestone … if it has not been included include its implementation as step by step implementation … What has not been implemented should be part of our implementation starting from M13 going onwards … spread the work out."* Supplied with the hardening assignment, the adaptive POS / storefronts / layouts white paper (v0.1) and the Relay document | Sources [07](../../product/source/07-hardening-gap-closure-assignment.md), [08](../../product/source/08-commerce-adaptive-pos-storefronts-layouts.md), [05](../../product/source/05-weespas-relay.md) (unchanged); the implementation plan; dated criteria in `milestones/M13.toml` … `M23.toml` | Hardening work packages in M13 – M17 (governing hardening criteria); adaptive Commerce in M18 – M21, M23 and Relay completion in M22 (criteria PROPOSED, OD-46 / OD-62). The white paper's own §17 ("does not authorise changes to the roadmap") is superseded **for placement only** by this instruction; its other non-goals stand |
+
+#### OD-59 — A cross-service `PE_DATA_MODE` beside the existing tap settings
+
+- **Question.** **Should a new platform-wide setting `PE_DATA_MODE ∈ {real, synthetic}` (hardening assignment §4) be
+  introduced, or is the data mode derived from each service's existing environment setting?**
+- **Why it matters.** The two-tap direction of 2026-12-17 (CLAUDE.md §2) says the tap is each service's existing
+  setting (`COMMERCE_ENV`, `TWIN_ENV`, Weespas `APP_ENV`) — "no new mode". A second switch could disagree with the
+  first and let synthetic data run under a production environment, or the reverse.
+- **Options.** (a) No new variable: derive the mode from the existing setting, carry per-record origin; (b) add
+  `PE_DATA_MODE` as a cross-check that must agree with the environment setting or startup is refused; (c) replace the
+  per-service settings with `PE_DATA_MODE`.
+- **Recommendation.** (a), or (b) if the Owner wants one visible name across services. Reasoning: the property the
+  assignment needs — default real, unknown values refused, synthetic refused in production at startup and per
+  operation, origin carried through every service — is achieved by per-record origin plus the existing settings;
+  (b) adds a name without adding a second source of truth; (c) rewrites working guards.
+- **Implemented safely meanwhile.** (a) is the plan of AC-13H-17. Nothing is built yet.
+- **Stays gated.** Any new environment variable for the data mode.
+
+#### OD-60 — Authority and process for development-identity review cases
+
+- **Question.** **Who may resolve the review cases of the standing development seed run `75ba61c48a00fe88` — the
+  shop linked to an identity other than its placement candidate's, the two candidates held as
+  `geometry_matches_an_existing_asset`, the ambiguous and the unresolved shop reference — and through which
+  process?**
+- **Why it matters.** Resolution changes identity or reference state; the assignment forbids writing
+  `shops.wsp_id` directly, nearest-building matching, forced registration or fabricated identities.
+- **Options.** (a) The existing Twin identity review queue with a named reviewer role; (b) the Owner only;
+  (c) leave them as permanent documented exceptions of a synthetic run.
+- **Recommendation.** (a) for future cases, with (c) acceptable for these four because they are development
+  data. Reasoning: they are legitimate outcomes, not defects; forcing them would only make totals look complete.
+- **Implemented safely meanwhile.** All four stay as they are; investigation is AC-13H-13.
+- **Stays gated.** Any change to these identities, links or references.
+
+#### OD-61 — BIM georeferencing tolerance and formats beyond `pe-bim-ifc-profile/1`
+
+- **Question.** **What georeferencing accuracy may PE state for an owner BIM product, and which formats or archives
+  beyond the tested IFC profile (STEP variants, ifcZIP, other exports) are admitted in the first release?**
+- **Why it matters.** H15-BIM measures residuals; a tolerance turns a measurement into a claim. Wider formats bring
+  archive and external-reference risks (hardening assignment §7).
+- **Options.** (a) Report residuals only, no accuracy claim, narrow profile (OD-56 (a)); (b) a stated tolerance per
+  georeferencing form once genuine owner files exist; (c) admit selected formats with their own negative-case suites.
+- **Recommendation.** (a) until a genuine owner file is processed, then (b) from that evidence. No invented value.
+- **Implemented safely meanwhile.** (a).
+- **Stays gated.** Any stated georeferencing accuracy; any format outside `pe-bim-ifc-profile/1`.
+
+#### OD-62 — Placement and first supported set of the adaptive Commerce white paper
+
+- **Question.** **Does the Owner approve the white paper's placement in M18 – M21 and M23 (as the implementation plan
+  allocates it) and which operating designs, storefront modules and offer types form the first supported set?**
+- **Why it matters.** The paper describes eight designs; delivering all at once repeats the "too many capabilities"
+  risk (strategy §7). The paper proposes counter retail, table service and seat / ticketing as the proving set.
+- **Options.** (a) The plan's allocation and the paper's proving set; (b) a different order driven by pilot
+  businesses; (c) defer the paper until after M23.
+- **Recommendation.** (a). Reasoning: each design is placed where its foundations already exist (finance for
+  accommodation and wholesale, vehicles for seats and rentals), and the proving set exercises three different
+  transaction patterns over the shared foundations.
+- **Implemented safely meanwhile.** Nothing; existing Commerce capabilities unchanged; AC-18C … AC-23C criteria
+  PROPOSED.
+- **Stays gated.** Every adaptive Commerce criterion (with OD-46).
+
+| ID | Decision | Depends on | Safe default in force |
+|---|---|---|---|
+| — | Include unplanned and unimplemented work from M13 onwards | — | **INSTRUCTION (Owner, 2026-12-19)**, carried out in the plan |
+| OD-59 | Cross-service `PE_DATA_MODE` | two-tap direction | no new mode; derived from existing settings |
+| OD-60 | Development-identity review cases | Twin review queue | cases held / unlinked; investigation recorded |
+| OD-61 | BIM georeferencing tolerance; wider formats | a genuine owner file; OD-56 | residuals reported, no claim; narrow profile |
+| OD-62 | White-paper placement and first supported set | OD-46 | criteria proposed; nothing built ahead of M18 |

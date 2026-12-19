@@ -8,6 +8,7 @@ depends_on = ["M12"]
 mentions = ["M13", "WP-C13", "Milestone 13"]
 design_docs = [
   "docs/insar-city-digital-twin/15-commerce-development-plan-m7-m13.md",
+  "docs/product/implementation-plan-m13-m23.md",
 ]
 implementation_records = []
 
@@ -128,3 +129,278 @@ gate = "blocking"
 [criteria.check]
 type = "unspecified"
 threshold = "as stated in the criterion (15 §11 item 10); the check is not designed yet — wire it when the milestone starts"
+
+# ── Added 2026-12-19 at the Owner's instruction: hardening assignment (source 07); plan: docs/product/implementation-plan-m13-m23.md#m13-h
+
+[[sources]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+anchor = "m13-h"
+note = "M13 work packages and criteria added 2026-12-19 (step-by-step plan)"
+
+[[sources]]
+doc = "docs/product/source/07-hardening-gap-closure-assignment.md"
+note = "source document (Owner, supplied 2026-12-19)"
+
+[[spec_ids]]
+doc = "docs/product/implementation-plan-m13-m23.md"
+pattern = 'AC-13H-\d+'
+
+[[work_packages]]
+id = "H13-GAP"
+title = "Hardening baseline and gap register (2026-12-19)"
+
+[[work_packages]]
+id = "H13-SF"
+title = "Shop Floor authority and database security (2026-12-19)"
+
+[[work_packages]]
+id = "H13-SEED"
+title = "Seeding safety, sales network guard and location integrity (2026-12-19)"
+
+[[work_packages]]
+id = "H13-REF"
+title = "Reference workflow and identity review cases (2026-12-19)"
+
+[[work_packages]]
+id = "H13-FIN"
+title = "Financial capability hardening (2026-12-19)"
+
+[[work_packages]]
+id = "H13-ORIG"
+title = "Data origin and real / synthetic separation (2026-12-19)"
+
+[[criteria]]
+id = "AC-13H-1"
+statement = "Baseline recorded (HEAD, branch, ancestry of 24f9c33, tree) and a gap register lists matters A – E and every finding of §1, each with evidence, impact, authority dependency, status and acceptance criterion"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-GAP"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-2"
+statement = "No runtime or worker role can insert, update or delete Shop Floor authority; the self-maintained grant policies are removed by a forward migration; direct SQL attempts with the runtime credential are refused"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-SF"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-3"
+statement = "Shop Floor database authority exists only through a Weespas-signed assertion issued after a Commerce decision, validated for issuer, audience, purpose, presenter, subject, epoch and expiry, carrying shops and per-shop capabilities, bound to the current transaction; forged, modified, expired, revoked, replayed, other-transaction and other-user assertions and user-editable settings grant nothing (fail closed)"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-SF"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-4"
+statement = "The nine Shop Floor capabilities are distinct and each is decided by Commerce, enforced by Weespas and enforced independently by PostgreSQL; read-only authority never performs a reply, prompt, call management, attachment write or customer control"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-SF"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-5"
+statement = "Per table and operation: RLS, column privileges and immutable-field protections prevent changing sender, shop, conversation, author, authority or ownership columns through a permitted UPDATE; DELETE restricted; SECURITY DEFINER functions minimal with pinned search_path and restricted EXECUTE; a catalogue test fails on disabled RLS, a missing policy or an unexpected permissive policy"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-SF"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-6"
+statement = "Revoked membership and account-epoch or session changes stop access at the next transaction; no cross-shop leakage through joins, attachments, messages, calls or prompts; erasure and retention protections hold — all on disposable PostgreSQL with the actual separated credentials"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-SF"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-7"
+statement = "The sales phase installs the shared network guard before network activity; a fresh isolated execution reports network_guard: true; non-loopback connections and hostname resolution are refused and counted; approved loopback database access works; database-target validation preserved; the libpq limitation documented"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-SEED"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-8"
+statement = "The simulated-sales path cannot invoke payment, receipt, settlement, notification, messaging or tax functionality and writes no financial record, shop receipt, receipt outbox entry or financial delegation; no order is marked paid"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-SEED"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-9"
+statement = "A rerun never moves an established shop placement: the recorded placement is read first, a differing planned point is refused before any location change, the API-confirmed point is recorded, database placement equals the stored shop point, identical reruns are idempotent"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-SEED"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-10"
+statement = "Run 75ba61c48a00fe88 reconciled read-only against the database (not the manifest): counts of source 07 §1.1, link provenance, 0 genuine admissions, financial tables at 0, 250 receipts unchanged, writes: 0"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-SEED"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-11"
+statement = "Ordinary seeding uses no superuser credential; target, mode, permission and write intention are explicit; production and unintended databases are refused"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-SEED"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-12"
+statement = "Reference export and apply use the commerce_references purpose credential; the runtime role, a missing credential or a visibility failure produce a clear failure, never a success result; result arithmetic holds; reruns are idempotent (no duplicate provenance rows or identities)"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-REF"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-13"
+statement = "Matters B, C and D investigated and recorded with evidence: the mismatched shop, its candidate and linked identity traced with the cause; both held candidates reviewed without forced registration; the ambiguous and unresolved shops remain unlinked; no direct shops.wsp_id write, nearest-building match or fabricated identity"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-REF"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-15"
+statement = "Financial authority holds on disposable PostgreSQL: default deny, role and delegation boundaries, tenant and shop isolation, atomicity, concurrent approval and submission, duplicate protection, attributable audit, valid state transitions, direct-SQL boundary"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-FIN"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-16"
+statement = "Every financial capability is usable through its authorised screen in a browser journey on the development tap, with no activation, no fabricated Owner approval and unapproved commissions not_assessed"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-FIN"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "AC-13H-17"
+statement = "Record origin is carried through Commerce, Weespas, Twin, API responses, eligibility and frontend labels without loss; mismatched origins are refused when linking or deciding eligibility; the process mode defaults to real, refuses unknown values and refuses synthetic data in production at startup and per operation"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-ORIG"
+class = "engineering"
+gate = "blocking"
+added = "2026-12-19"
+kind = "hardening"
+[criteria.check]
+type = "unspecified"
+threshold = "as stated in the criterion (implementation plan, Owner assignment of 2026-12-19); disposable databases only; the check is not designed yet — wire it when the step is implemented"
+
+[[criteria]]
+id = "OD-59"
+statement = "Owner decision: whether a cross-service PE_DATA_MODE setting is introduced in addition to the existing tap settings"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-ORIG"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "No new mode: each service's mode is derived from its existing tap setting (COMMERCE_ENV / TWIN_ENV / APP_ENV, CLAUDE.md §2); per-record origin is carried and enforced (AC-13H-17)."
+owner_decision = "OD-59"
+added = "2026-12-19"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"
+
+[[criteria]]
+id = "OD-60"
+statement = "Owner decision: who may resolve development-identity review cases (held candidates, placement mismatch, ambiguous / unresolved references) and through which process"
+source = "implementation-plan-m13-m23.md#m13-h; source 07 (Owner instruction 2026-12-19)"
+work_package = "H13-REF"
+class = "owner_decision"
+gate = "release_gate"
+safe_default = "Matters B, C and D stay as they are — the mismatched link recorded as an exception, both candidates held, the ambiguous and unresolved shops unlinked — with the investigation recorded; nothing is forced, overwritten or fabricated."
+owner_decision = "OD-60"
+added = "2026-12-19"
+[criteria.check]
+type = "evidence"
+threshold = "NEEDS OWNER DECISION"

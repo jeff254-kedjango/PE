@@ -344,9 +344,13 @@ def test_cross_tenant_writes_touch_nothing_or_are_refused(ops):
                  l=it.items["a1"], s=it.a1, b=it.biz_a, u=ALICE)
         # … and it edits the shop's profile, never its point, its building or its business (the member guard)
         assert _touches(c, "UPDATE shops SET description = 'by the manager' WHERE id = :s", s=it.a1) == 1
+        # (2026-12-19) the storefront hero slides are part of the published profile
+        assert _touches(c, "UPDATE shops SET hero_media = '[{\"kind\":\"image\",\"url\":\"/uploads/h.png\"}]' "
+                           "WHERE id = :s", s=it.a1) == 1
         for sql in ("UPDATE shops SET wsp_id = 'wsp:building:X' WHERE id = :s",
                     "UPDATE shops SET lat = 0, lng = 0 WHERE id = :s",
-                    "UPDATE shops SET handle = 'taken' WHERE id = :s"):
+                    "UPDATE shops SET handle = 'taken' WHERE id = :s",
+                    "UPDATE shops SET hero_media = '[]', wsp_id = 'wsp:building:X' WHERE id = :s"):
             _refused(c, sql, "a member edits the profile", s=it.a1)
         _refused(c, "UPDATE listings SET shop_id = :other WHERE id = :l", "never changes its shop|row-level security",
                  other=it.a2, l=it.items["a1"])

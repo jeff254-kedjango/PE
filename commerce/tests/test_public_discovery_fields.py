@@ -100,7 +100,9 @@ PUBLISHED = {
     "/api/v1/shops/{shop_id}/building": {"shop_id", "wsp_id", "status"},
     "/api/v1/shops/{shop_id}/profile": {"shop_id", "seller_id", "name", "description", "contact", "avatar_url",
                                         "banner_url", "category", "property_uuid", "follower_count", "following",
-                                        "rating", "review_count"},
+                                        "rating", "review_count",
+                                        # 2026-12-19: the storefront hero slides — published shop MEDIA (§14.2)
+                                        "hero_media", "kind", "url", "alt"},
     "/api/v1/weesstock/markets": None,
     "/api/v1/weesstock/markets/{seller_id}": None,
     # --- M9 / WP-C9 (reviewed 2026-12-07 against §14.2: published name, description, media, category, variant

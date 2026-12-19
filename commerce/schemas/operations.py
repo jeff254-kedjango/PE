@@ -21,7 +21,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 from PE.commerce.core.categories import is_valid_category
 from PE.commerce.schemas.catalog import (
     DESCRIPTION_MAX_LEN, MAX_MEDIA_URLS, SHOP_CONTACT_MAX_LEN, SHOP_DESCRIPTION_MAX_CHARS,
-    SHOP_DESCRIPTION_MAX_WORDS, MediaUrl, OptionalMediaUrl,
+    SHOP_DESCRIPTION_MAX_WORDS, HeroMediaList, HeroMediaOut, MediaUrl, OptionalMediaUrl,
 )
 
 
@@ -61,12 +61,17 @@ class BranchProfileUpdate(_Request):
     avatar_url: OptionalMediaUrl = Field(default=None, max_length=512)
     banner_url: OptionalMediaUrl = Field(default=None, max_length=512)
     category: Annotated[Optional[str], AfterValidator(_shop_category)] = None
+    # The storefront hero slides, in order, REPLACED as a whole (≤ 6; each {kind: image|video, url, alt?}; every
+    # url under the media policy). [] clears; null is refused (send [] to clear).
+    hero_media: Optional[HeroMediaList] = None
 
     @model_validator(mode="after")
     def _check(self):
         _at_least_one(self)
         if "name" in self.model_fields_set and (self.name is None or not self.name.strip()):
             raise ValueError("name may not be empty")
+        if "hero_media" in self.model_fields_set and self.hero_media is None:
+            raise ValueError("hero_media may not be null (send [] to clear)")
         return self
 
 
@@ -158,6 +163,7 @@ class BranchProfileOut(BaseModel):
     contact: Optional[str] = None
     avatar_url: Optional[str] = None
     banner_url: Optional[str] = None
+    hero_media: list[HeroMediaOut] = Field(default_factory=list)
     category: Optional[str] = None
     handle: Optional[str] = None
 

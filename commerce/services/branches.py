@@ -20,11 +20,12 @@ from PE.commerce.core.config import settings
 from PE.commerce.core.database import utcnow
 from PE.commerce.models.operations import ShopHoursException, ShopOpeningHours, ShopSettings
 from PE.commerce.models.seller import Shop
+from PE.commerce.schemas.catalog import decode_hero_media, encode_hero_media
 from PE.commerce.services import businesses, operations
 from PE.commerce.services.building_identity import LINKED
 from PE.commerce.services.operations import OperationError
 
-PROFILE_FIELDS = ("name", "description", "contact", "avatar_url", "banner_url", "category")
+PROFILE_FIELDS = ("name", "description", "contact", "avatar_url", "banner_url", "category", "hero_media")
 EXCEPTIONS_PUBLIC_MAX = 60
 
 
@@ -123,7 +124,8 @@ def branch(db: Session, authority) -> dict:
     return {
         "shop_id": str(shop.id), "business_id": str(shop.business_id), "role": authority.role,
         "profile": {"name": shop.name, "description": shop.description, "contact": shop.contact,
-                    "avatar_url": shop.avatar_url, "banner_url": shop.banner_url, "category": shop.category,
+                    "avatar_url": shop.avatar_url, "banner_url": shop.banner_url,
+                    "hero_media": decode_hero_media(shop.hero_media), "category": shop.category,
                     "handle": shop.handle},
         "location": {"floor": shop.floor, "unit": shop.unit, "shop_number": shop.shop_number,
                      "entrance": shop.entrance, "wayfinding": shop.wayfinding,
@@ -145,8 +147,8 @@ def _locked_shop(db: Session, shop_id: str) -> Shop:
 
 
 def update_profile(db: Session, authority, values: dict) -> dict:
-    """The published profile of THIS shop: name, description, contact, logo, banner, shop category. Nothing else —
-    not the handle, not the point, not the building association."""
+    """The published profile of THIS shop: name, description, contact, logo, banner, storefront hero slides, shop
+    category. Nothing else — not the handle, not the point, not the building association."""
     shop = _locked_shop(db, authority.shop_id)
     for field in PROFILE_FIELDS:
         if field not in values:
@@ -157,6 +159,8 @@ def update_profile(db: Session, authority, values: dict) -> dict:
             if not value:
                 db.rollback()
                 raise OperationError(422, "name-required")
+        elif field == "hero_media":
+            value = encode_hero_media(value)              # the validated, ordered slides (schemas: ≤ 6, media policy)
         elif field != "category":
             value = (value or "").strip() or None
         setattr(shop, field, value)

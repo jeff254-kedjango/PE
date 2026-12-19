@@ -66,8 +66,9 @@ from .test_property_document_events_guard import (  # noqa: F401  (own_world: a 
 )
 
 # M7 security hardening: d2e3f4a5b6c7 (the verified document principal) follows c1d2e3f4a5b6 (row-level security).
-# M12 / WP-C12 (2026-12-17): the shop floor (e3f4a5b6c7d8) follows the verified principal and is the head.
-HEAD, ROW_SECURITY_REV, PREVIOUS = "e3f4a5b6c7d8", "c1d2e3f4a5b6", "b0c1d2e3f4a5"
+# M12 / WP-C12 (2026-12-17): the shop floor (e3f4a5b6c7d8) follows the verified principal; platform memos
+# (f4a5b6c7d8e9, 2026-12-19) follow it and are the head.
+HEAD, ROW_SECURITY_REV, PREVIOUS = "f4a5b6c7d8e9", "c1d2e3f4a5b6", "b0c1d2e3f4a5"
 VERIFIED_PRINCIPAL_REV = "d2e3f4a5b6c7"
 MIGRATION = REPO / "weespas/migrations/versions/d2e3f4a5b6c7_property_document_verified_principal.py"
 ROW_SECURITY_MIGRATION = REPO / "weespas/migrations/versions/c1d2e3f4a5b6_property_document_row_security.py"

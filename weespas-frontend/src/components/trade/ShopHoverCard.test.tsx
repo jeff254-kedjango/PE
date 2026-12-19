@@ -17,7 +17,7 @@ const SESSION: CommerceSession = { token: 'tok', commerce_url: 'http://c' };
 
 function profile(over: Partial<ShopProfile> = {}): ShopProfile {
   return {
-    shop_id: 'shop1', seller_id: 'sel1', name: 'Mama Njeri Groceries', avatar_url: null, banner_url: null,
+    shop_id: 'shop1', seller_id: 'sel1', name: 'Mama Njeri Groceries', avatar_url: null, banner_url: null, hero_media: [],
     description: 'Fresh produce daily, picked this morning.', contact: '0712 000 000',
     category: null,
     property_uuid: null, follower_count: 4, following: false, rating: 4.5, review_count: 12,

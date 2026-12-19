@@ -432,10 +432,10 @@ BEGIN
        OR EXISTS (SELECT 1 FROM businesses b WHERE b.id = OLD.business_id AND b.owner_user_uuid = p) THEN
         RETURN NEW;
     END IF;
-    IF (to_jsonb(NEW) - 'name' - 'description' - 'contact' - 'avatar_url' - 'banner_url' - 'category' - 'floor'
-            - 'unit' - 'shop_number' - 'entrance' - 'wayfinding')
+    IF (to_jsonb(NEW) - 'name' - 'description' - 'contact' - 'avatar_url' - 'banner_url' - 'hero_media' - 'category'
+            - 'floor' - 'unit' - 'shop_number' - 'entrance' - 'wayfinding')
        IS DISTINCT FROM (to_jsonb(OLD) - 'name' - 'description' - 'contact' - 'avatar_url' - 'banner_url'
-            - 'category' - 'floor' - 'unit' - 'shop_number' - 'entrance' - 'wayfinding') THEN
+            - 'hero_media' - 'category' - 'floor' - 'unit' - 'shop_number' - 'entrance' - 'wayfinding') THEN
         RAISE EXCEPTION 'shops: a member edits the profile and the location details only (the point, the building association, the handle and the ownership are the Owner''s and the twin''s)'
             USING ERRCODE = '42501';
     END IF;

@@ -1,12 +1,14 @@
 // src/App.tsx
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { reportSessionGeo } from './api/analytics';
-import { BrowserRouter as Router, Routes, Route, Navigate, useMatch, useNavigate } from 'react-router';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useMatch, useNavigate } from 'react-router';
 import Navbar from './components/layout/Navbar';
 import Hero from './components/layout/Hero';
 import SearchPanel from './components/layout/SearchPanel';
 import PropertyGallery from './components/layout/PropertyGallery';
 import Footer from './components/layout/Footer';
+import AppFooter from './components/layout/AppFooter';
+import MemoBar from './components/memos/MemoBar';
 import MobileBottomNav from './components/layout/MobileBottomNav';
 import ScrollToTop from './components/layout/ScrollToTop';
 import PropertyList from './components/listings/PropertyList';
@@ -47,7 +49,7 @@ const ShopTeamPage = lazy(() => import('./pages/ShopTeamPage'));
 const ShopOperationsPage = lazy(() => import('./pages/ShopOperationsPage'));
 const ShopFloorConsolePage = lazy(() => import('./pages/ShopFloorConsolePage'));
 const SuppliersPage = lazy(() => import('./pages/SuppliersPage'));
-const ShopBasketPage = lazy(() => import('./pages/ShopBasketPage'));
+const ShopByIdRedirect = lazy(() => import('./pages/ShopPage').then((m) => ({ default: m.ShopByIdRedirect })));
 // M11 / WP-C11: discovery of PE's own shops and products (Commerce's public discovery contract)
 const DiscoverPage = lazy(() => import('./pages/DiscoverPage'));
 const MyShopOrdersPage = lazy(() => import('./pages/MyShopOrdersPage'));
@@ -93,6 +95,8 @@ const AppContent: React.FC = () => {
   // feed and start playback at that exact short. Null means "open at the top".
   const [videoFeedInitialId, setVideoFeedInitialId] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const { pathname } = useLocation();
+  const appSurface = /^\/(trade|shop|markets)(\/|$)/.test(pathname);
 
   // Report browser geolocation once per session for analytics (silent — only if already granted).
   useEffect(() => {
@@ -410,7 +414,8 @@ const AppContent: React.FC = () => {
         <Route path="/trade/sell/shops/:shopId/floor" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ShopFloorConsolePage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/sell/shops/:shopId/:tab?" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ShopOperationsPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/sell/businesses/:businessId/suppliers" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><SuppliersPage /></Suspense></SessionGate></RouteErrorBoundary>} />
-        <Route path="/trade/shops/:shopId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ShopBasketPage /></Suspense></SessionGate></RouteErrorBoundary>} />
+        {/* The former basket page: resolves to the shop's ONE storefront (/shop/…?branch=<shop id>). */}
+        <Route path="/trade/shops/:shopId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><ShopByIdRedirect /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/discover" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><DiscoverPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/orders" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><MyShopOrdersPage /></Suspense></SessionGate></RouteErrorBoundary>} />
         <Route path="/trade/orders/:orderId" element={<RouteErrorBoundary><SessionGate fallback={<RouteLoader />}><Suspense fallback={<RouteLoader />}><MyShopOrdersPage /></Suspense></SessionGate></RouteErrorBoundary>} />
@@ -455,7 +460,10 @@ const AppContent: React.FC = () => {
           handleSearch();
         }}
       />
-      <Footer />
+      {/* App surfaces (trade, storefronts, the business workspace, markets) end with a slim app footer; the
+          full marketing footer with its contact form belongs to the marketing pages. */}
+      {appSurface ? <AppFooter /> : <Footer />}
+      <MemoBar placement="everywhere" />
       <MobileBottomNav
         favoriteCount={favoriteCount}
         viewMode={viewMode}

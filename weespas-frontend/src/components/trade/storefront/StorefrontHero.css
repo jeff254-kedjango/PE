@@ -1,0 +1,118 @@
+/* StorefrontHero — the advert space of a shop. Slides are stacked; the active one is opaque and the
+   others fade out, so image ↔ video changes are one dissolve. */
+.st-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--radius-2xl);
+  min-height: clamp(260px, 34vw, 440px);
+  background:
+    radial-gradient(120% 140% at 85% 0%, color-mix(in srgb, var(--st-hero-tint, var(--color-primary)) 55%, transparent) 0%, transparent 60%),
+    linear-gradient(135deg, var(--media-placeholder-from), var(--media-placeholder-to));
+  color: var(--color-text-inverse);
+  box-shadow: var(--shadow-elevated);
+}
+
+.st-hero__stage { position: absolute; inset: 0; }
+
+.st-hero__slide {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: scale(1.04);
+  transition: opacity 1100ms var(--ease-in-out), transform 7000ms linear;
+}
+.st-hero__slide--active { opacity: 1; transform: scale(1); }
+
+.st-hero__media {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Legibility of the identity block over any photo: a bottom-left weighted scrim. */
+.st-hero__scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(var(--ink-shadow-rgb), 0) 35%, rgba(var(--ink-shadow-rgb), 0.78) 100%),
+    linear-gradient(90deg, rgba(var(--ink-shadow-rgb), 0.45) 0%, rgba(var(--ink-shadow-rgb), 0) 60%);
+}
+.st-hero--plain .st-hero__scrim { background: linear-gradient(180deg, transparent 40%, rgba(var(--ink-shadow-rgb), 0.35)); }
+
+.st-hero__content {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: var(--space-8);
+  z-index: 1;
+}
+
+.st-hero__controls {
+  position: absolute;
+  top: var(--space-5);
+  right: var(--space-5);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px 8px;
+  border-radius: var(--radius-full);
+  background: rgba(var(--ink-shadow-rgb), 0.35);
+  backdrop-filter: blur(10px);
+}
+
+.st-hero__dots { display: flex; gap: 6px; }
+
+.st-hero__dot {
+  position: relative;
+  width: 22px;
+  height: 6px;
+  border: 0;
+  padding: 0;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  overflow: hidden;
+  transition: width var(--duration-normal) var(--ease-out);
+}
+.st-hero__dot--active { width: 40px; background: rgba(255, 255, 255, 0.35); }
+.st-hero__dot--active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--color-accent);
+  transform-origin: left;
+  animation: st-hero-progress var(--st-dot-ms, 0ms) linear forwards;
+}
+.st-hero__dot--active:not([style])::after { animation: none; }
+
+@keyframes st-hero-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+.st-hero__pause {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  letter-spacing: -1px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+  cursor: pointer;
+}
+.st-hero__pause:hover { background: rgba(255, 255, 255, 0.28); }
+
+@media (max-width: 720px) {
+  .st-hero { border-radius: var(--radius-xl); min-height: 300px; }
+  .st-hero__content { padding: var(--space-5); }
+  .st-hero__controls { top: var(--space-3); right: var(--space-3); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-hero__slide { transition: opacity 1ms; transform: none; }
+  .st-hero__dot--active::after { animation: none; transform: scaleX(1); }
+}

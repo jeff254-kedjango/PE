@@ -35,7 +35,9 @@ test.describe.configure({ mode: 'serial' });
 const S = { calls: [] };   // shared state of the serial scenario
 const opsUrl = (shopId, tab) => `/trade/sell/shops/${encodeURIComponent(shopId)}${tab ? `/${tab}` : ''}`;
 const suppliersUrl = (businessId) => `/trade/sell/businesses/${encodeURIComponent(businessId)}/suppliers`;
-const tab = (page, name) => page.getByRole('tab', { name, exact: true });
+// The workspace's sections are links in its rail (WorkspaceShell); `name` is the section's label.
+const SECTION_IDS = { Orders: 'orders', Catalogue: 'catalogue', Offers: 'offers', Stock: 'stock', Transfers: 'transfers', Money: 'money', Branch: 'branch', Hours: 'hours' };
+const tab = (page, name) => page.getByTestId(`ws-nav-${SECTION_IDS[name]}`);
 const panel = (page) => page.locator('#ops-tabpanel');
 
 /** Where a customer could meet an item: the shop's public items, the single public read, the feed, search
@@ -106,9 +108,12 @@ test('(a) the Owner sets different hours and settings on two branches; a change 
   await expectClearOfNavbar(page, entry, 'the "Run <shop>" entry');
   await entry.click();
   await expect(page).toHaveURL(new RegExp(`/trade/sell/shops/${S.A.id}$`));
-  await expectClearOfNavbar(page, page.getByRole('heading', { level: 1, name: 'Run the shop' }), 'the page heading');
+  // The workspace opens on its Orders section; the rail names the shop and the role the backend returned.
+  await expectClearOfNavbar(page, page.getByRole('heading', { level: 1, name: 'Orders' }), 'the page heading');
   await expect(page.getByTestId('shop-ops-role')).toContainText(`${S.A.name} · your role: Owner`);
   await expect(page.getByTestId('ops-provisional')).toHaveCount(0);
+  await tab(page, 'Branch').click();
+  await expect(page).toHaveURL(new RegExp(`/trade/sell/shops/${S.A.id}/branch$`));
 
   // Branch A — nothing configured yet: the server reports "unknown", which the screen does not call closed.
   await expect(page.getByTestId('open-status')).toHaveAttribute('data-state', 'unknown');
@@ -285,8 +290,11 @@ test('(b) a draft with three variants is invisible to a visitor and to another c
     const onShopPage = await shopper.getByTestId('shop-item').filter({ hasText: title }).count();
     await shopper.goto(`/shop/${S.A.sellerId}`);
     await expect(shopper.getByTestId('storefront')).toBeVisible();
-    await expect(shopper.getByTestId('storefront-card').or(shopper.getByTestId('storefront-catalogue-empty')).first()).toBeVisible();
-    const onStorefront = await shopper.getByTestId('storefront-card').filter({ hasText: title }).count();
+    // The storefront by the seller's address: the same ONE page as the shop's own address.
+    // (A business with nothing on sale anywhere shows its "no shop open to customers" state there.)
+    await expect(shopper.getByTestId('shop-item').or(shopper.getByTestId('shop-items-empty'))
+      .or(shopper.getByTestId('storefront-catalogue-empty')).first()).toBeVisible();
+    const onStorefront = await shopper.getByTestId('shop-item').filter({ hasText: title }).count();
     await shopper.goto('/trade');
     // The feed the browser asks for at ITS location (this run's point), once the location is known.
     const here = (c) => /\/api\/v1\/feed\?/.test(c.path) && c.path.includes(`lat=${S.point.lat}`) && c.status === 200;
@@ -305,7 +313,7 @@ test('(b) a draft with three variants is invisible to a visitor and to another c
   await visitor.goto(`/shop/${S.A.sellerId}`);
   await expect(visitor.getByTestId('shop-page')).toBeVisible();
   await visitor.goto(`/trade/shops/${S.A.id}`);
-  await expect(visitor.locator('.seller-console--gate').getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await expect(visitor.getByTestId('shop-redirect-gate').getByRole('link', { name: 'Sign in' })).toBeVisible();
   expect(await visitor.locator('body').innerText()).not.toContain(title);
   expect(visitorLog.filter((c) => c.status < 400 && c.method !== 'OPTIONS')).toEqual([]);
 
@@ -321,7 +329,12 @@ test('(b) a draft with three variants is invisible to a visitor and to another c
   // The customer's shop page offers the three variants, each with its own price — and no quantity.
   await shopper.goto(`/trade/shops/${S.A.id}`);
   const card = shopper.getByTestId('shop-item').filter({ hasText: title });
-  await expect(card.getByTestId('item-variant').locator('option')).toHaveText(['Choose…', 'S — KES 1,200', 'M — KES 1,300', 'L — KES 1,400']);
+  // One chip per variant; choosing one shows that variant's own price.
+  await expect(card.getByTestId('item-variant')).toHaveText(['S', 'M', 'L']);
+  for (const [v, price] of [['S', 'KES 1,200'], ['M', 'KES 1,300'], ['L', 'KES 1,400']]) {
+    await card.getByTestId('item-variant').filter({ hasText: new RegExp(`^${v}$`) }).click();
+    await expect(card.getByTestId('item-price')).toHaveText(price);
+  }
   await expectNoSidewaysScroll(shopper, 'The customer’s shop page');
 
   // ---- WITHDRAW (with a reason) → gone again; nothing is deleted.
@@ -577,8 +590,10 @@ test('offers: the Owner creates one through the form; the customer’s price is 
   const shopper = S.customerPage;
   await shopper.goto(`/trade/shops/${S.A.id}`);
   const card = shopper.getByTestId('shop-item').filter({ hasText: S.title });
-  await expect(card.getByTestId('item-variant').locator('option')).toHaveText(['Choose…', 'S — KES 1,080', 'M — KES 1,300', 'L — KES 1,400']);
-  await card.getByTestId('item-variant').selectOption(S.variants.S);
+  await expect(card.getByTestId('item-variant')).toHaveText(['S', 'M', 'L']);
+  await card.locator(`[data-testid="item-variant"][data-variant-id="${S.variants.M}"]`).click();
+  await expect(card.getByTestId('item-price')).toHaveText('KES 1,300');
+  await card.locator(`[data-testid="item-variant"][data-variant-id="${S.variants.S}"]`).click();
   await expect(card.getByTestId('item-price')).toHaveText('KES 1,080 KES 1,200');
   await expect(card.getByTestId('item-offer')).toContainText(name);
 
@@ -793,7 +808,7 @@ test('(f) another business’s Owner: the uniform 404 for every M9 route — in 
   // Their own shop works (they ARE an Owner) …
   await page.goto(opsUrl(S.rivalShop.id));
   await expect(page.getByTestId('shop-ops-role')).toContainText('your role: Owner');
-  await expect(page.getByTestId('branch-panel')).toBeVisible();
+  await expect(page.getByTestId('ops-section-orders')).toBeVisible();          // the workspace opens on Orders
 
   // … and the other tenant's addresses are the backend's refusal: no tabs, no rows, no names, no ids.
   for (const url of [opsUrl(S.A.id), opsUrl(S.A.id, 'catalogue'), opsUrl(S.A.id, 'stock'), opsUrl(S.A.id, 'transfers'),

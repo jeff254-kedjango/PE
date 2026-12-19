@@ -9,8 +9,15 @@ vi.mock("../../../../api/shopOperations", async (importOriginal) => {
 });
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
 vi.mock("../../../../context/ToastContext", () => ({ useToast: () => ({ toast }) }));
+// The Weespas session token is the upload pipeline's credential (the storefront hero's media uploads).
+vi.mock("../../../../context/AuthContext", () => ({ useAuth: () => ({ token: "weespas-token", isAuthenticated: true }) }));
+vi.mock("../../../../api/commerce", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../../api/commerce")>()),
+  uploadTradeMedia: vi.fn(() => Promise.reject(new Error("unexpected call: uploadTradeMedia"))),
+}));
 
 import * as ops from "../../../../api/shopOperations";
+import { uploadTradeMedia, type HeroMedia } from "../../../../api/commerce";
 import type { PermissionsMineOut } from "../../../../api/governance";
 import { CATEGORY_SLUGS, categoryLabel } from "../../../../utils/categories";
 import { SHOP_OPS_NETWORK_FUNCTIONS } from "../../../../test-utils/shopOpsMock";
@@ -22,6 +29,8 @@ const getBranch = vi.mocked(ops.getBranch);
 const updateProfile = vi.mocked(ops.updateBranchProfile);
 const updateLocation = vi.mocked(ops.updateBranchLocation);
 const updateSettings = vi.mocked(ops.updateShopSettings);
+
+const upload = vi.mocked(uploadTradeMedia);
 
 const WRITES = [updateProfile, updateLocation, updateSettings];
 
@@ -413,5 +422,137 @@ describe("BranchPanel — loading and load errors", () => {
     expect(alert).toHaveTextContent("Couldn’t load the branch. Couldn’t reach the service. Check your connection and try again.");
     expect(screen.queryByTestId("branch-panel")).not.toBeInTheDocument();
     expect(getBranch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("BranchPanel — the storefront hero", () => {
+  const IMG: HeroMedia = { kind: "image", url: "/uploads/trade/images/a.webp", alt: "Fresh greens" };
+  const VID: HeroMedia = { kind: "video", url: "/uploads/trade/videos/b.mp4", alt: null };
+  const IMG2: HeroMedia = { kind: "image", url: "/uploads/trade/images/c.jpg", alt: null };
+  const withSlides = (hero_media: HeroMedia[]) => branch({ profile: { ...branch().profile, hero_media } });
+  const heroForm = () => within(screen.getByRole("form", { name: "Storefront hero" }));
+  const kinds = () => screen.queryAllByTestId("hero-slide").map((li) => li.getAttribute("data-kind"));
+  const pick = (testid: string, file: File) => fireEvent.change(screen.getByTestId(testid), { target: { files: [file] } });
+  const uploaded = (url: string, video = false) => ({
+    uploaded: 1,
+    images: video ? [] : [{ url, thumbnail_url: url, mime_type: "image/png", file_size: 10 }],
+    video: video ? { url, thumbnail_url: url, mime_type: "video/mp4", file_size: 10 } : null,
+  });
+
+  it("shows the slides in order: a thumbnail or a muted video preview and the kind of each", async () => {
+    getBranch.mockResolvedValue(withSlides([IMG, VID]));
+    renderPanel();
+    await screen.findByRole("form", { name: "Storefront hero" });
+    expect(kinds()).toStrictEqual(["image", "video"]);
+    const [first, second] = screen.getAllByTestId("hero-slide");
+    expect(first).toHaveTextContent("Image");
+    expect(second).toHaveTextContent("Video");
+    const video = within(second).getByTestId("hero-video-preview") as HTMLVideoElement;
+    expect(video.muted).toBe(true);
+    expect(video.getAttribute("src")).toMatch(/\/uploads\/trade\/videos\/b\.mp4$/);
+    expect(screen.getByLabelText(/^Description/, { selector: "#hero-alt-0" })).toHaveValue("Fresh greens");
+    expect(heroForm().getByRole("button", { name: "Save storefront hero" })).toBeDisabled();   // nothing changed
+    expect(screen.getByRole("button", { name: "Move slide 1 up" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move slide 2 down" })).toBeDisabled();
+  });
+
+  it("no slides: said, and an older service that sends no hero_media is the same", async () => {
+    renderPanel();
+    expect(await screen.findByTestId("hero-empty")).toHaveTextContent("No slides yet.");
+    expect(kinds()).toStrictEqual([]);
+  });
+
+  it("reorder and remove, then save: the whole list is sent through the profile route, in the new order", async () => {
+    getBranch.mockResolvedValue(withSlides([IMG, VID, IMG2]));
+    updateProfile.mockResolvedValue(withSlides([IMG2, VID]));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Move slide 3 up" }));       // IMG, IMG2, VID
+    expect(kinds()).toStrictEqual(["image", "image", "video"]);
+    fireEvent.click(screen.getByRole("button", { name: "Move slide 2 up" }));              // IMG2, IMG, VID
+    fireEvent.click(screen.getByRole("button", { name: "Remove slide 2" }));               // IMG2, VID
+    expect(kinds()).toStrictEqual(["image", "video"]);
+    fireEvent.click(heroForm().getByRole("button", { name: "Save storefront hero" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Storefront hero saved."));
+    expect(updateProfile.mock.calls).toStrictEqual([[SESSION, SHOP, { hero_media: [IMG2, VID] }]]);
+    expect(updateLocation).not.toHaveBeenCalled();
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("add an image: uploaded through the Weespas pipeline with the Weespas token, appended, then saved", async () => {
+    getBranch.mockResolvedValue(withSlides([VID]));
+    upload.mockResolvedValue(uploaded("/uploads/trade/images/new.png"));
+    updateProfile.mockResolvedValue(branch());
+    renderPanel();
+    await screen.findByRole("form", { name: "Storefront hero" });
+    const file = new File(["x"], "new.png", { type: "image/png" });
+    pick("hero-image-input", file);
+    await waitFor(() => expect(kinds()).toStrictEqual(["video", "image"]));
+    expect(upload.mock.calls).toStrictEqual([["weespas-token", { images: [file] }]]);
+    type(screen.getByLabelText(/^Description/, { selector: "#hero-alt-1" }), "  New stock  ");
+    fireEvent.click(heroForm().getByRole("button", { name: "Save storefront hero" }));
+    await waitFor(() => expect(updateProfile).toHaveBeenCalled());
+    expect(updateProfile.mock.calls).toStrictEqual([[SESSION, SHOP, {
+      hero_media: [VID, { kind: "image", url: "/uploads/trade/images/new.png", alt: "New stock" }],
+    }]]);
+  });
+
+  it("add a video: uploaded as the request's video, appended as a video slide", async () => {
+    upload.mockResolvedValue(uploaded("/uploads/trade/videos/new.mp4", true));
+    updateProfile.mockResolvedValue(branch());
+    renderPanel();
+    await screen.findByRole("form", { name: "Storefront hero" });
+    const file = new File(["x"], "clip.mp4", { type: "video/mp4" });
+    pick("hero-video-input", file);
+    await waitFor(() => expect(kinds()).toStrictEqual(["video"]));
+    expect(upload.mock.calls).toStrictEqual([["weespas-token", { images: [], video: file }]]);
+    fireEvent.click(heroForm().getByRole("button", { name: "Save storefront hero" }));
+    await waitFor(() => expect(updateProfile).toHaveBeenCalled());
+    expect(updateProfile.mock.calls).toStrictEqual([[SESSION, SHOP, {
+      hero_media: [{ kind: "video", url: "/uploads/trade/videos/new.mp4", alt: null }],
+    }]]);
+  });
+
+  it("a failed upload adds nothing and says so", async () => {
+    upload.mockRejectedValue(new Error("413"));
+    renderPanel();
+    await screen.findByRole("form", { name: "Storefront hero" });
+    pick("hero-video-input", new File(["x"], "big.mp4", { type: "video/mp4" }));
+    expect(await screen.findByTestId("hero-upload-error")).toHaveTextContent("The video could not be uploaded. Nothing was added.");
+    expect(kinds()).toStrictEqual([]);
+    noWrite();
+  });
+
+  it("six slides: no more can be added", async () => {
+    getBranch.mockResolvedValue(withSlides([IMG, VID, IMG2, IMG, VID, IMG2]));
+    renderPanel();
+    await screen.findByRole("form", { name: "Storefront hero" });
+    expect(heroForm().getByRole("button", { name: "Add image" })).toBeDisabled();
+    expect(heroForm().getByRole("button", { name: "Add video" })).toBeDisabled();
+    expect(heroForm().getByText(/6 slides is the most/)).toBeInTheDocument();
+  });
+
+  it("a refusal of the save is shown in the hero form only; the edited list is kept", async () => {
+    getBranch.mockResolvedValue(withSlides([IMG, VID]));
+    updateProfile.mockRejectedValue(new ops.ShopOpsError(422, "validation", null, null, {}, [{ field: "body.hero_media.0.url", message: "media URL is not on an approved media origin" }]));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove slide 1" }));
+    fireEvent.click(heroForm().getByRole("button", { name: "Save storefront hero" }));
+    const alert = await heroForm().findByTestId("ops-refusal");
+    expect(alert).toHaveAttribute("data-code", "validation");
+    expect(profileForm().queryByTestId("ops-refusal")).not.toBeInTheDocument();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(kinds()).toStrictEqual(["video"]);
+  });
+
+  it("hidden without the profile permission: no editor, no upload, nothing sent", async () => {
+    getBranch.mockResolvedValue(withSlides([IMG, VID]));
+    renderPanel(opsPermissions("manager", { "shop_profile.profile.update": "denied" }));
+    expect(await screen.findByLabelText("Shop name")).toBeDisabled();
+    expect(screen.queryByRole("form", { name: "Storefront hero" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("hero-slide")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add (image|video)/ })).not.toBeInTheDocument();
+    noWrite();
+    expect(upload).not.toHaveBeenCalled();
   });
 });

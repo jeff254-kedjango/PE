@@ -9,7 +9,7 @@ import React from 'react';
 import { useParams } from 'react-router';
 import { useMyMemberships, useMyShopPermissions, usePermissionCatalogue } from '../hooks/useGovernance';
 import type { CommerceSession } from '../api/commerce';
-import TeamShell from '../components/trade/seller/team/TeamShell';
+import WorkspaceShell from '../components/trade/workspace/WorkspaceShell';
 import MyPermissions from '../components/trade/seller/team/MyPermissions';
 import ApprovalsPanel from '../components/trade/seller/team/ApprovalsPanel';
 import Refusal from '../components/trade/seller/team/Refusal';
@@ -48,9 +48,9 @@ const ShopTeam: React.FC<{ session: CommerceSession; shopId: string }> = ({ sess
 const ShopTeamPage: React.FC = () => {
   const { shopId = '' } = useParams<{ shopId: string }>();
   return (
-    <TeamShell title="Permissions and approvals" backToRoles admin>
-      {(session) => <ShopTeam session={session} shopId={shopId} />}
-    </TeamShell>
+    <WorkspaceShell shopId={shopId} section="team" title="Permissions and approvals" subtitle="Your effective permissions here, and the shop’s approval requests." gateText="Sign in to see your roles and invitations.">
+      {({ session }) => <ShopTeam session={session} shopId={shopId} />}
+    </WorkspaceShell>
   );
 };
 

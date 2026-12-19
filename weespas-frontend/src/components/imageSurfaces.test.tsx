@@ -30,6 +30,11 @@ vi.mock('../api/commerce', async () => {
     postShopHeartbeat: vi.fn().mockResolvedValue(undefined),
   };
 });
+// The storefront's items, basket and hours come from the shop-operations client (public shapes only).
+vi.mock('../api/shopOperations', async (importOriginal) => {
+  const { mockShopOpsApi } = await import('../test-utils/shopOpsMock');
+  return mockShopOpsApi(await importOriginal<typeof import('../api/shopOperations')>());
+});
 vi.mock('../hooks/useListingRisk', () => ({
   useListingRisk: () => ({ data: undefined, isLoading: false, isError: true }),
 }));
@@ -55,6 +60,8 @@ vi.mock('./map/PropertyLocationMap', () => ({ default: () => <div data-testid="l
 import { API_BASE_URL } from '../api/config';
 import { fetchFeaturedProperties } from '../api/properties';
 import { getPublicStorefront, getSellerReviews, getShopProfile } from '../api/commerce';
+import * as ops from '../api/shopOperations';
+import { basket, basketLine, page, publicHours, publicItem } from '../test-utils/shopOpsHarness';
 import type { CommerceSession, FlashSaleItem, PublicStorefront, QuickBuyItem, ShopProfile } from '../api/commerce';
 import type { PropertyShort } from '../api/shorts';
 import type { Property, PropertyImage } from '../types/propertyApi';
@@ -442,29 +449,37 @@ describe('short-video tiles (ShortCard / ShortItem): the poster is an image, the
   });
 });
 
-describe('public storefront (Storefront): banner, shop avatar, listing covers', () => {
-  const storefront = (cover: string): PublicStorefront => ({
+describe('public storefront (Storefront): hero banner, shop avatar, item covers, basket thumbnails', () => {
+  const storefront = (): PublicStorefront => ({
     seller_id: 'sel1', display_name: 'Njeri', rating: 4.5, review_count: 12,
     shops: [{
       shop: { id: 'shop1', seller_id: 'sel1', name: 'Mama Njeri Groceries', handle: null, property_uuid: null, lat: -1.29, lng: 36.82, created_at: '2026-06-29T00:00:00Z' },
-      listings: [
-        { id: 'l1', shop_id: 'shop1', seller_id: 'sel1', property_uuid: null, title: 'Fresh tomatoes', price_cents: 5000, currency: 'KES', media_urls: [cover], pricing_mode: 'fixed', created_at: '2026-06-29T00:00:00Z' },
-        { id: 'l2', shop_id: 'shop1', seller_id: 'sel1', property_uuid: null, title: 'Onions', price_cents: 3000, currency: 'KES', media_urls: ['/uploads/trade/images/onions.jpg'], pricing_mode: 'bargain', created_at: '2026-06-29T00:00:00Z' },
-      ],
+      listings: [],
     }],
   } as PublicStorefront);
-  const profile = (url: string): ShopProfile => ({
-    shop_id: 'shop1', seller_id: 'sel1', name: 'Mama Njeri Groceries', avatar_url: url, banner_url: url,
+  const profile = (url: string, hero: ShopProfile['hero_media'] = []): ShopProfile => ({
+    shop_id: 'shop1', seller_id: 'sel1', name: 'Mama Njeri Groceries', avatar_url: url, banner_url: url, hero_media: hero,
     description: null, contact: null, category: 'greengrocer', property_uuid: null,
     follower_count: 4, following: false, rating: 4.5, review_count: 12,
   } as ShopProfile);
 
-  async function renderStorefront(url: string) {
-    vi.mocked(getPublicStorefront).mockResolvedValue(storefront(url));
-    vi.mocked(getShopProfile).mockResolvedValue(profile(url));
+  async function renderStorefront(url: string, hero: ShopProfile['hero_media'] = []) {
+    vi.mocked(getPublicStorefront).mockResolvedValue(storefront());
+    vi.mocked(getShopProfile).mockResolvedValue(profile(url, hero));
     vi.mocked(getSellerReviews).mockResolvedValue({ summary: { average: 4.5, count: 0 }, items: [], next_cursor: null } as never);
+    vi.mocked(ops.getPublicHours).mockResolvedValue(publicHours({ shop_id: 'shop1' }));
+    vi.mocked(ops.getCatalogueCategories).mockResolvedValue({ categories: [] });
+    vi.mocked(ops.listPublicItems).mockResolvedValue({ shop_id: 'shop1', ...page('items', [
+      publicItem({ id: 'l1', shop_id: 'shop1', title: 'Fresh tomatoes', media_urls: [url] }),
+      publicItem({ id: 'l2', shop_id: 'shop1', title: 'Onions', media_urls: ['/uploads/trade/images/onions.jpg'] }),
+    ]) });
+    vi.mocked(ops.getBasket).mockResolvedValue(basket([
+      basketLine({ line_id: 'b1', listing_id: 'l1', title: 'Fresh tomatoes', media_url: url }),
+      basketLine({ line_id: 'b2', listing_id: 'l2', title: 'Onions', media_url: '/uploads/trade/images/onions.jpg' }),
+    ], { shop_id: 'shop1' }));
     const view = render(withProviders(<Storefront session={SESSION} entry={{ sellerId: 'sel1' }} />));
-    await view.findByTestId('storefront-catalogue');
+    await view.findAllByTestId('shop-item');
+    await view.findAllByTestId('basket-line');
     await view.findByText('Mama Njeri Groceries');
     // Let the profile query (banner + avatar) settle too.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -474,27 +489,58 @@ describe('public storefront (Storefront): banner, shop avatar, listing covers', 
   it('shows legitimate uploads', async () => {
     const { container } = await renderStorefront('/uploads/trade/images/cover.jpg');
     const expected = `${BACKEND}/uploads/trade/images/cover.jpg`;
-    expect(container.querySelector('img.storefront__banner-img')!.getAttribute('src')).toBe(expected);
+    // The banner is the hero's single slide when the shop published no hero media.
+    expect(container.querySelector('.st-hero__slide img')!.getAttribute('src')).toBe(expected);
     expect(container.querySelector('[data-testid="shop-avatar-img"]')!.getAttribute('src')).toBe(expected);
-    expect(Array.from(container.querySelectorAll('.storefront__card-media img')).map((i) => i.getAttribute('src'))).toEqual([
+    expect(Array.from(container.querySelectorAll('.st-card__media img')).map((i) => i.getAttribute('src'))).toEqual([
+      expected,
+      `${BACKEND}/uploads/trade/images/onions.jpg`,
+    ]);
+    expect(Array.from(container.querySelectorAll('.st-line__thumb img')).map((i) => i.getAttribute('src'))).toEqual([
       expected,
       `${BACKEND}/uploads/trade/images/onions.jpg`,
     ]);
   });
 
-  it.each(UNTRUSTED)('%s → empty banner, initials, empty cover; the trusted listing still shows', async (_label, url) => {
+  it.each(UNTRUSTED)('%s → plain hero, initials, empty cover and thumbnail; the trusted item still shows', async (_label, url) => {
     const { container } = await renderStorefront(url);
-    expect(container.querySelector('img.storefront__banner-img')).toBeNull();
-    expect(container.querySelector('.storefront__banner--empty')).not.toBeNull();
+    expect(container.querySelector('.st-hero__slide')).toBeNull();
+    expect(container.querySelector('.st-hero--plain')).not.toBeNull();
     expect(container.querySelector('[data-testid="shop-avatar-img"]')).toBeNull();
     expect(container.querySelector('[data-testid="shop-avatar-initial"]')!.textContent).toBe('M');
-    const media = container.querySelectorAll('.storefront__card-media');
+    const media = container.querySelectorAll('.st-card__media');
     expect(media).toHaveLength(2);
     expect(media[0].querySelector('img')).toBeNull();
-    expect(media[0].querySelector('.storefront__card-media--empty')).not.toBeNull();
+    expect(media[0].querySelector('.st-card__media-fallback')).not.toBeNull();
     expect(media[1].querySelector('img')!.getAttribute('src')).toBe(`${BACKEND}/uploads/trade/images/onions.jpg`);
+    const thumbs = container.querySelectorAll('.st-line__thumb');
+    expect(thumbs).toHaveLength(2);
+    expect(thumbs[0].querySelector('img')).toBeNull();
+    expect(thumbs[1].querySelector('img')!.getAttribute('src')).toBe(`${BACKEND}/uploads/trade/images/onions.jpg`);
     expect(container.textContent).toContain('Fresh tomatoes');
     expectNoUntrustedImage(container);
+  });
+
+  it.each(UNTRUSTED)('%s as hero media (image and video) → the slide is dropped; the trusted slides still show', async (_label, url) => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+    const { container } = await renderStorefront('/uploads/trade/images/cover.jpg', [
+      { kind: 'image', url, alt: 'bad image' },
+      { kind: 'video', url, alt: 'bad video' },
+      { kind: 'image', url: '/uploads/trade/images/hero.jpg', alt: 'Hero' },
+      { kind: 'video', url: '/uploads/trade/videos/hero.mp4', alt: 'Hero video' },
+    ]);
+    const slides = container.querySelectorAll('[data-testid="storefront-hero-slide"]');
+    expect(Array.from(slides).map((s) => s.getAttribute('data-kind'))).toEqual(['image', 'video']);
+    expect(slides[0].querySelector('img')!.getAttribute('src')).toBe(`${BACKEND}/uploads/trade/images/hero.jpg`);
+    const videos = container.querySelectorAll('video');
+    expect(videos).toHaveLength(1);
+    expect(videos[0].getAttribute('src')).toBe(`${BACKEND}/uploads/trade/videos/hero.mp4`);
+    // Not even a <video> may name the hostile URL.
+    expect(container.innerHTML).not.toContain('evil.example');
+    expect(container.innerHTML).not.toContain('data:image');
+    expectNoUntrustedImage(container);
+    vi.restoreAllMocks();
   });
 });
 

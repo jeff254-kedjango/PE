@@ -629,6 +629,25 @@ export const COMMENT_MAX_LEN = 2000;
 
 /** A shop's public profile card (the hovercard over a post's seller avatar). Mirrors commerce
  *  schemas.catalog.ShopProfileOut — seller-published business fields + social proof, no PII. */
+/** One storefront hero slide (commerce schemas.catalog HeroMediaItem): an image OR a video, its url under the
+ *  same media policy as banner_url (an /uploads/… path or an approved media origin). */
+export type HeroMedia = { kind: 'image' | 'video'; url: string; alt?: string | null };
+
+/** The most slides a shop's storefront hero holds (commerce HERO_MEDIA_MAX). */
+export const HERO_MEDIA_MAX = 6;
+
+/** The hero slides of a response, tolerant of an older commerce that does not send them (missing ⇒ []) and of
+ *  anything that is not a slide (dropped). */
+export function heroMediaOf(value: unknown): HeroMedia[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((s): s is HeroMedia => !!s && typeof s === 'object'
+      && ((s as HeroMedia).kind === 'image' || (s as HeroMedia).kind === 'video')
+      && typeof (s as HeroMedia).url === 'string' && (s as HeroMedia).url !== '')
+    .slice(0, HERO_MEDIA_MAX)
+    .map((s) => ({ kind: s.kind, url: s.url, alt: typeof s.alt === 'string' ? s.alt : null }));
+}
+
 export interface ShopProfile {
   shop_id: string;
   seller_id: string;
@@ -637,6 +656,9 @@ export interface ShopProfile {
   avatar_url: string | null;
   /** Wide banner / cover image for the shop profile — a media URL; null ⇒ plain header. */
   banner_url: string | null;
+  /** Storefront hero slides, in order (≤ HERO_MEDIA_MAX). An older service omits it: read through
+   *  heroMediaOf(), which treats missing as []. */
+  hero_media: HeroMedia[];
   /** Seller-published "about" blurb (≤200 words), or null when unset. */
   description: string | null;
   /** Seller-published public contact line (e.g. a WhatsApp/phone they elect to show), or null. */
@@ -662,10 +684,12 @@ export interface FollowToggle {
 /** A shop's public profile for the hovercard. Any authenticated buyer may view any shop. 404 maps
  *  to a thrown error the caller surfaces as "couldn't load". */
 export async function getShopProfile(session: CommerceSession, shopId: string): Promise<ShopProfile> {
-  return fetchJson<ShopProfile>(
+  const profile = await fetchJson<ShopProfile>(
     `${apiBase(session.commerce_url)}/shops/${encodeURIComponent(shopId)}/profile`,
     { ...crossOrigin, headers: authHeaders(session.token) },
   );
+  // An older commerce sends no hero_media: the storefront then simply has no slides.
+  return { ...profile, hero_media: heroMediaOf((profile as { hero_media?: unknown }).hero_media) };
 }
 
 /** Toggle the caller's follow ("Notify") on a shop — subscribe to its updates. Idempotent

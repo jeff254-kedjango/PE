@@ -255,6 +255,25 @@ Work packages: **M19-D** operational resources and availability (Phase 2) · **M
 | C19.6 | Table service: seat guests, orders linked to tables on the shop-order records, kitchen / course state, waiter assignment, split and combined bills through the financial records, clearing; table states domain-specific | AC-19C-6 |
 | C19.7 | Production & work orders: stage workflow, workstations, assignment, material allocation and consumption as ledger movements, quality checks and rework, finished goods into inventory | AC-19C-7 |
 
+**Design direction for the floor view (Owner reference, 2026-12-19).** The Owner supplied the reference for
+how hotels and restaurants manage their floors on Weespas (a "Manage Tables" screen). C19.3 – C19.6 follow it:
+
+- **Zones as segmented tabs** across the top (e.g. *Main dining · Terrace · Outdoor*) — each a layout zone of the
+  published layout version.
+- **Live status legend** — *Available · Reserved · Seated (on dine)* — colours are role tokens, never hard-coded,
+  and every status is also written in text (colour is never the only signal).
+- **Tables drawn with their chairs**: rectangular / square tables sized by capacity, each chair a separate mark
+  coloured by occupancy, the table label and party size in the middle; the drawing is the M19-E layout (structure),
+  the colours are table-service state (M19-F) — state is never stored in the layout.
+- **Left column: today's bookings and seated parties** — time chip (or *On dine* / *Free*), guest name, table and
+  party size, phone only where OD-25 allows it, payment state only as the financial authority records it; a date
+  stepper and customer search above; a primary *Add new reservation* action at the bottom.
+- **Same workspace shell** as every other section (rail + Weespas memos), so the floor is one section of the POS,
+  not a separate application.
+
+Until M19-D / E / F exist there is **no** floor screen: a drawing with no resources or table state behind it would
+be a frontend-only capability (roadmap §2 rule 1).
+
 | Id | Work package | Criterion (PROPOSED — requires Owner approval) |
 |---|---|---|
 | AC-19C-1 | M19-D | Operational resources have stable ids independent of layout geometry; moving an element never changes identity; a resource with active obligations cannot be deleted, only retired (LAY-003) |

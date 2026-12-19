@@ -159,7 +159,10 @@ takes another shop's id, so a change to one branch cannot alter another.
 {
   "shop_id": "…", "business_id": "…", "role": "manager",
   "profile": {"name": "Mama Mboga — Westlands", "description": "…", "contact": "0700 000000",
-              "avatar_url": "/uploads/…", "banner_url": null, "category": "greengrocer", "handle": "mama-mboga"},
+              "avatar_url": "/uploads/…", "banner_url": null,
+              "hero_media": [{"kind": "image", "url": "/uploads/trade/images/…", "alt": "Fresh greens"},
+                             {"kind": "video", "url": "/uploads/trade/videos/…", "alt": null}],
+              "category": "greengrocer", "handle": "mama-mboga"},
   "location": {"floor": "1", "unit": "B4", "shop_number": null, "entrance": "North gate", "wayfinding": "…",
                "location_status": "mapped", "wsp_id": "wsp:building:…", "building_identity_status": "linked"},
   "settings": {"timezone": "Africa/Nairobi", "collection_offered": true, "delivery_offered": false,
@@ -181,6 +184,13 @@ clears), `contact` (≤ 255; clears likewise), `avatar_url`, `banner_url` (Weesp
 policy: a relative `/uploads/…` path or an allowed media origin; `null` clears), `category` (a shop-category slug of
 `core/categories.py`; `null` clears). `200` → the §4.1 object. Errors: `422` (validation, unknown category, disallowed
 media URL, empty body). **Never changes** `wsp_id`, the point, the handle, the business or the seller.
+
+`hero_media` (2026-12-19) — the storefront hero slides, the whole ordered list REPLACED: at most 6 items, each
+`{"kind": "image" | "video", "url": <media URL>, "alt": <≤ 140 chars, optional>}` (unknown keys refused). Every `url`
+passes the same media policy as `avatar_url` / `banner_url` — a video gets no looser rule; `[]` clears, `null` is a
+`422`. Stored on `shops.hero_media` (JSON text, NULL = none); also returned on the public `GET /shops/{shop_id}/profile`.
+Same permission (`shop_profile.profile.update`) and attribution row as the other profile fields; independent of
+`banner_url`.
 
 ### 4.3 `PATCH /shops/{shop_id}/branch/location`
 

@@ -1,54 +1,36 @@
-/* ==========================================================================
-   SHOP PAGE — page-mount chrome around the <Storefront>.
-   Owns ONLY the top-bar (back link). The storefront body owns its own styling
-   in Storefront.css so both mounts (page + sheet) look identical inside.
-   ========================================================================== */
-
+/* SHOP PAGE — the page chrome around <Storefront>: clears the fixed navbar and carries the breadcrumb. */
 .shop-page {
-  /* ShopPage now owns the outer chrome (page centering + horizontal padding + back-link topbar).
-     Storefront is a plain body element that fills its parent. Chunk A collapsed the sheet mount
-     so there is only ONE mount class on Storefront now, and the page width is owned here. */
-  max-width: 960px;
+  /* Top padding clears the FIXED navbar (--navbar-total); without it the breadcrumb lies under the bar,
+     where a pointer cannot reach it (found by e2e/basket-orders.e2e.cjs, 2026-12-07). */
+  padding-top: calc(var(--navbar-total, 88px) + var(--space-2));
+  min-height: 100vh;
+}
+
+.shop-page__crumbs {
+  max-width: 1360px;
   margin: 0 auto;
-  /* Top padding clears the FIXED navbar (--navbar-total), as the seller console and the trade page do.
-     Without it the top bar — "Back to Trade" and the M9 "Order from <shop>" links — lay UNDER the navbar,
-     where a pointer cannot reach them (found by e2e/basket-orders.e2e.cjs, 2026-12-07). */
-  padding: calc(var(--navbar-total, 88px) + var(--space-2)) var(--space-4) 0;
-}
-
-.shop-page__topbar {
+  padding: var(--space-3) var(--space-6);
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
+  align-items: center;
   gap: var(--space-2);
-  align-items: center;
-  padding: var(--space-3) 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-tertiary);
 }
+.shop-page__crumbs [aria-current] { color: var(--color-text-secondary); font-weight: 600; }
 
-/* "← Back to Trade" link — plain link tone, generous tap target (touch users). Deliberately not
-   a button: this is navigation, not an action, so a semantic <a> (react-router <Link>) is right. */
 .shop-page__back {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2, 6px);
-  padding: var(--space-2) var(--space-3);
-  color: var(--color-text-primary);
-  font-size: 0.9rem;
-  font-weight: var(--weight-semibold, 600);
+  color: var(--color-text-secondary);
+  font-weight: 600;
   text-decoration: none;
-  border-radius: var(--radius-pill, 999px);
-  transition: background 120ms ease;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border-radius: var(--radius-full);
 }
+.shop-page__back:hover { background: rgba(var(--tint-rgb), 0.05); color: var(--color-text); }
+.shop-page__back:focus-visible { outline: 2px solid var(--focus-ring-color-soft); outline-offset: 2px; }
 
-.shop-page__back:hover {
-  background: var(--color-surface-alt, rgba(var(--tint-rgb), 0.04));
+.shop-page--gate { max-width: 560px; margin: 0 auto; text-align: center; display: grid; gap: var(--space-4); justify-items: center; }
+
+@media (max-width: 640px) {
+  .shop-page__crumbs { padding: var(--space-2) var(--space-3); }
 }
-
-.shop-page__back:focus-visible {
-  outline: 2px solid var(--focus-ring-color-soft);
-  outline-offset: 2px;
-}
-
-/* No .storefront--page override needed after Chunk A — Storefront no longer sets its own
-   max-width/margin; ShopPage owns the outer chrome. Kept the comment to explain why this file
-   is otherwise thin. */

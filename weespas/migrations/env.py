@@ -73,7 +73,9 @@ MANAGED_TABLES = {"building_link", "building_link_candidate",
                   # M12 / WP-C12 (e3f4a5b6c7d8): the digital shop floor — models in PE.weespas.shopfloor.models,
                   # registered for this walk by PE.weespas.models.shop_floor
                   "sf_member_grants", "sf_conversations", "sf_prompts", "sf_messages", "sf_attachments",
-                  "sf_calls", "sf_blocks", "sf_reports", "sf_erased_files"}
+                  "sf_calls", "sf_blocks", "sf_reports", "sf_erased_files",
+                  # platform memos (f4a5b6c7d8e9): staff notices shown as dismissible banners — models/memo.py
+                  "memos", "memo_dismissals"}
 # auth_store_state / auth_revocation_workers (pre-M3 propagation) are retired: no longer mapped,
 # kept in the database (and fenced) by d7e8f9a0b1c2, and outside this set so autogenerate never
 # proposes dropping them before the contract migration does it deliberately.

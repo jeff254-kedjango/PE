@@ -37,6 +37,7 @@ from .test_migration_upgrade import REPO
 from .test_privilege_separation import _boot, _drop, _env, _migrate, _run, fresh_separated  # noqa: F401
 
 HEAD, PREVIOUS = "e3f4a5b6c7d8", "d2e3f4a5b6c7"
+TREE_HEAD = "f4a5b6c7d8e9"      # platform memos (2026-12-19) follow the shop floor and are the head of the tree
 MIGRATION = REPO / "weespas/migrations/versions/e3f4a5b6c7d8_shop_floor.py"
 SECRET = "ROW-SECRET-51d2"
 
@@ -138,7 +139,7 @@ def test_the_migration_carries_exactly_the_model_sql_and_is_the_single_head():
     assert tuple(mod.ROW_SECURITY_SQL) == tuple(security.ROW_SECURITY_SQL)
     assert set(mod.POLICIES) == set(security.ROW_SECURITY_TABLES) == set(m.TABLES)
     assert {t: tuple(n for n, _ in spec) for t, spec in security.POLICY_SPEC.items()} == dict(mod.POLICIES)
-    assert ScriptDirectory.from_config(Config(str(REPO / "weespas/alembic.ini"))).get_heads() == [HEAD]
+    assert ScriptDirectory.from_config(Config(str(REPO / "weespas/alembic.ini"))).get_heads() == [TREE_HEAD]
     # the generator agrees with the file in the tree (nobody edited one without the other)
     spec = importlib.util.spec_from_file_location("sf_sync", REPO / "dev/scripts/sync_weespas_shop_floor_migration.py")
     sync = importlib.util.module_from_spec(spec)
@@ -177,7 +178,7 @@ def test_a_fresh_install_has_the_row_security_in_force_and_starts(fresh_separate
         for table, name in c.execute(text("SELECT tablename, policyname FROM pg_policies WHERE tablename LIKE 'sf\\_%'")):
             got.setdefault(table, set()).add(name)
         assert got == {t: {n for n, _ in spec} for t, spec in security.POLICY_SPEC.items()}
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == TREE_HEAD
         # the interim defaults are the columns' own defaults
         cols = dict(c.execute(text("SELECT column_name, column_default FROM information_schema.columns "
                                    "WHERE table_name = 'users' AND column_name IN "

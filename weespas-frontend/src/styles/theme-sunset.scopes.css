@@ -32,6 +32,8 @@
   --color-border: rgba(253, 240, 213, 0.22);
   --color-border-subtle: rgba(253, 240, 213, 0.07);
   --color-border-strong: rgba(253, 240, 213, 0.5);
+  --color-hairline: rgba(253, 240, 213, 0.14);
+  --color-hairline-strong: rgba(253, 240, 213, 0.28);
   --color-surface-alt: rgba(253, 240, 213, 0.08);
   --color-surface-2: rgba(253, 240, 213, 0.06);
   --color-surface-sunken: rgba(253, 240, 213, 0.08);
@@ -148,7 +150,7 @@
   color: var(--color-text);
 }
 
-/* ── surface — 160 selectors ── */
+/* ── surface — 186 selectors ── */
 :root[data-theme="sunset"] .secondary-button,
 :root[data-theme="sunset"] .analytics-tile,
 :root[data-theme="sunset"] .analytics-chart-card,
@@ -166,6 +168,8 @@
 :root[data-theme="sunset"] .tier-chooser__close,
 :root[data-theme="sunset"] .tier-card,
 :root[data-theme="sunset"] .tier-chooser__cancel:hover,
+:root[data-theme="sunset"] .cond-section,
+:root[data-theme="sunset"] .app-footer,
 :root[data-theme="sunset"] .mega-menu,
 :root[data-theme="sunset"] .mad__ctl,
 :root[data-theme="sunset"] .mad__card,
@@ -187,6 +191,7 @@
 :root[data-theme="sunset"] .bcm__option,
 :root[data-theme="sunset"] .property-map,
 :root[data-theme="sunset"] .map-popup-container .leaflet-popup-tip,
+:root[data-theme="sunset"] .memo,
 :root[data-theme="sunset"] .edit-profile-panel,
 :root[data-theme="sunset"] .edit-input,
 :root[data-theme="sunset"] .prefs-panel,
@@ -198,6 +203,18 @@
 :root[data-theme="sunset"] .sf-modal,
 :root[data-theme="sunset"] .sf-modal__input,
 :root[data-theme="sunset"] .sf-modal__textarea,
+:root[data-theme="sunset"] .sf-window--expanded,
+:root[data-theme="sunset"] .sf-btn,
+:root[data-theme="sunset"] .sf-icon-btn,
+:root[data-theme="sunset"] .sf-prompt,
+:root[data-theme="sunset"] .sf-prompt-notice,
+:root[data-theme="sunset"] .sf-call,
+:root[data-theme="sunset"] .sf-mic-indicator,
+:root[data-theme="sunset"] .sf-indicator,
+:root[data-theme="sunset"] .sf-menu,
+:root[data-theme="sunset"] .sf-emoji,
+:root[data-theme="sunset"] .sf-dialog,
+:root[data-theme="sunset"] .sfc-section,
 :root[data-theme="sunset"] .short-card,
 :root[data-theme="sunset"] .shorts-shelf__nav-btn,
 :root[data-theme="sunset"] .shorts-shelf__nav-btn:hover:not(:disabled),
@@ -224,9 +241,6 @@
 :root[data-theme="sunset"] .qb-field input,
 :root[data-theme="sunset"] .qb-chip,
 :root[data-theme="sunset"] .shop-hovercard__panel,
-:root[data-theme="sunset"] .storefront,
-:root[data-theme="sunset"] .storefront__card-btn,
-:root[data-theme="sunset"] .storefront__review,
 :root[data-theme="sunset"] .trending-rail,
 :root[data-theme="sunset"] .trending-rail__search-input,
 :root[data-theme="sunset"] .trending-rail__card,
@@ -248,6 +262,20 @@
 :root[data-theme="sunset"] .seller-field textarea,
 :root[data-theme="sunset"] .team__panel,
 :root[data-theme="sunset"] .team__filter select,
+:root[data-theme="sunset"] .st-about,
+:root[data-theme="sunset"] .st-tabs,
+:root[data-theme="sunset"] .st-chip,
+:root[data-theme="sunset"] .st-search,
+:root[data-theme="sunset"] .st-card,
+:root[data-theme="sunset"] .st-shop__panel,
+:root[data-theme="sunset"] .st-segment__option--on,
+:root[data-theme="sunset"] .st-field textarea,
+:root[data-theme="sunset"] .st-state--boxed,
+:root[data-theme="sunset"] .st-review,
+:root[data-theme="sunset"] .ws-content .team__panel,
+:root[data-theme="sunset"] .ws-root input:not([type='checkbox']):not([type='radio']),
+:root[data-theme="sunset"] .ws-root select,
+:root[data-theme="sunset"] .ws-root textarea,
 :root[data-theme="sunset"] .prop-textarea:focus,
 :root[data-theme="sunset"] .prop-select:focus,
 :root[data-theme="sunset"] .adv-modal,
@@ -333,6 +361,8 @@
   --color-border: rgba(0, 48, 73, 0.18);
   --color-border-subtle: rgba(0, 48, 73, 0.07);
   --color-border-strong: rgba(0, 48, 73, 0.55);
+  --color-hairline: rgba(0, 48, 73, 0.14);
+  --color-hairline-strong: rgba(0, 48, 73, 0.28);
   --color-surface-alt: #f3e2bf;
   --color-surface-2: rgba(0, 48, 73, 0.05);
   --color-surface-sunken: #f3e2bf;
@@ -440,6 +470,8 @@
   .tier-chooser__close,
   .tier-card,
   .tier-chooser__cancel:hover,
+  .cond-section,
+  .app-footer,
   .mega-menu,
   .mad__ctl,
   .mad__card,
@@ -461,6 +493,7 @@
   .bcm__option,
   .property-map,
   .map-popup-container .leaflet-popup-tip,
+  .memo,
   .edit-profile-panel,
   .edit-input,
   .prefs-panel,
@@ -472,6 +505,18 @@
   .sf-modal,
   .sf-modal__input,
   .sf-modal__textarea,
+  .sf-window--expanded,
+  .sf-btn,
+  .sf-icon-btn,
+  .sf-prompt,
+  .sf-prompt-notice,
+  .sf-call,
+  .sf-mic-indicator,
+  .sf-indicator,
+  .sf-menu,
+  .sf-emoji,
+  .sf-dialog,
+  .sfc-section,
   .short-card,
   .shorts-shelf__nav-btn,
   .shorts-shelf__nav-btn:hover:not(:disabled),
@@ -498,9 +543,6 @@
   .qb-field input,
   .qb-chip,
   .shop-hovercard__panel,
-  .storefront,
-  .storefront__card-btn,
-  .storefront__review,
   .trending-rail,
   .trending-rail__search-input,
   .trending-rail__card,
@@ -522,6 +564,20 @@
   .seller-field textarea,
   .team__panel,
   .team__filter select,
+  .st-about,
+  .st-tabs,
+  .st-chip,
+  .st-search,
+  .st-card,
+  .st-shop__panel,
+  .st-segment__option--on,
+  .st-field textarea,
+  .st-state--boxed,
+  .st-review,
+  .ws-content .team__panel,
+  .ws-root input:not([type='checkbox']):not([type='radio']),
+  .ws-root select,
+  .ws-root textarea,
   .prop-textarea:focus,
   .prop-select:focus,
   .adv-modal,
@@ -607,6 +663,8 @@
   .tier-chooser__close,
   .tier-card,
   .tier-chooser__cancel:hover,
+  .cond-section,
+  .app-footer,
   .mega-menu,
   .mad__ctl,
   .mad__card,
@@ -628,6 +686,7 @@
   .bcm__option,
   .property-map,
   .map-popup-container .leaflet-popup-tip,
+  .memo,
   .edit-profile-panel,
   .edit-input,
   .prefs-panel,
@@ -639,6 +698,18 @@
   .sf-modal,
   .sf-modal__input,
   .sf-modal__textarea,
+  .sf-window--expanded,
+  .sf-btn,
+  .sf-icon-btn,
+  .sf-prompt,
+  .sf-prompt-notice,
+  .sf-call,
+  .sf-mic-indicator,
+  .sf-indicator,
+  .sf-menu,
+  .sf-emoji,
+  .sf-dialog,
+  .sfc-section,
   .short-card,
   .shorts-shelf__nav-btn,
   .shorts-shelf__nav-btn:hover:not(:disabled),
@@ -665,9 +736,6 @@
   .qb-field input,
   .qb-chip,
   .shop-hovercard__panel,
-  .storefront,
-  .storefront__card-btn,
-  .storefront__review,
   .trending-rail,
   .trending-rail__search-input,
   .trending-rail__card,
@@ -689,6 +757,20 @@
   .seller-field textarea,
   .team__panel,
   .team__filter select,
+  .st-about,
+  .st-tabs,
+  .st-chip,
+  .st-search,
+  .st-card,
+  .st-shop__panel,
+  .st-segment__option--on,
+  .st-field textarea,
+  .st-state--boxed,
+  .st-review,
+  .ws-content .team__panel,
+  .ws-root input:not([type='checkbox']):not([type='radio']),
+  .ws-root select,
+  .ws-root textarea,
   .prop-textarea:focus,
   .prop-select:focus,
   .adv-modal,
@@ -771,6 +853,8 @@
   .tier-chooser__close,
   .tier-card,
   .tier-chooser__cancel:hover,
+  .cond-section,
+  .app-footer,
   .mega-menu,
   .mad__ctl,
   .mad__card,
@@ -792,6 +876,7 @@
   .bcm__option,
   .property-map,
   .map-popup-container .leaflet-popup-tip,
+  .memo,
   .edit-profile-panel,
   .edit-input,
   .prefs-panel,
@@ -803,6 +888,18 @@
   .sf-modal,
   .sf-modal__input,
   .sf-modal__textarea,
+  .sf-window--expanded,
+  .sf-btn,
+  .sf-icon-btn,
+  .sf-prompt,
+  .sf-prompt-notice,
+  .sf-call,
+  .sf-mic-indicator,
+  .sf-indicator,
+  .sf-menu,
+  .sf-emoji,
+  .sf-dialog,
+  .sfc-section,
   .short-card,
   .shorts-shelf__nav-btn,
   .shorts-shelf__nav-btn:hover:not(:disabled),
@@ -829,9 +926,6 @@
   .qb-field input,
   .qb-chip,
   .shop-hovercard__panel,
-  .storefront,
-  .storefront__card-btn,
-  .storefront__review,
   .trending-rail,
   .trending-rail__search-input,
   .trending-rail__card,
@@ -853,6 +947,20 @@
   .seller-field textarea,
   .team__panel,
   .team__filter select,
+  .st-about,
+  .st-tabs,
+  .st-chip,
+  .st-search,
+  .st-card,
+  .st-shop__panel,
+  .st-segment__option--on,
+  .st-field textarea,
+  .st-state--boxed,
+  .st-review,
+  .ws-content .team__panel,
+  .ws-root input:not([type='checkbox']):not([type='radio']),
+  .ws-root select,
+  .ws-root textarea,
   .prop-textarea:focus,
   .prop-select:focus,
   .adv-modal,
@@ -945,6 +1053,8 @@
     --color-border: rgba(0, 48, 73, 0.18);
     --color-border-subtle: rgba(0, 48, 73, 0.07);
     --color-border-strong: rgba(0, 48, 73, 0.55);
+    --color-hairline: rgba(0, 48, 73, 0.14);
+    --color-hairline-strong: rgba(0, 48, 73, 0.28);
     --color-surface-alt: #f3e2bf;
     --color-surface-2: rgba(0, 48, 73, 0.05);
     --color-surface-sunken: #f3e2bf;
@@ -1081,6 +1191,8 @@
     --color-border: rgba(0, 48, 73, 0.18);
     --color-border-subtle: rgba(0, 48, 73, 0.07);
     --color-border-strong: rgba(0, 48, 73, 0.55);
+    --color-hairline: rgba(0, 48, 73, 0.14);
+    --color-hairline-strong: rgba(0, 48, 73, 0.28);
     --color-surface-alt: #f3e2bf;
     --color-surface-2: rgba(0, 48, 73, 0.05);
     --color-surface-sunken: #f3e2bf;
@@ -1190,7 +1302,7 @@
   }
 }
 
-/* ── media — 56 selectors ── */
+/* ── media — 59 selectors ── */
 :root[data-theme="sunset"] .mad__media-box,
 :root[data-theme="sunset"] .mad__type,
 :root[data-theme="sunset"] .gallery-hero,
@@ -1210,6 +1322,7 @@
 :root[data-theme="sunset"] .pd-video-tour__thumb:hover .pd-video-tour__play-overlay,
 :root[data-theme="sunset"] .pd-video-tour__title,
 :root[data-theme="sunset"] .pd-video-modal,
+:root[data-theme="sunset"] .sf-dialog__backdrop,
 :root[data-theme="sunset"] .short-card:hover .short-card__play,
 :root[data-theme="sunset"] .short-card:focus-visible .short-card__play,
 :root[data-theme="sunset"] .short-card__overlay,
@@ -1236,6 +1349,8 @@
 :root[data-theme="sunset"] .seller-dash__thumb,
 :root[data-theme="sunset"] .seller-dash__vbadge,
 :root[data-theme="sunset"] .trade-uploader__remove,
+:root[data-theme="sunset"] .st-hero,
+:root[data-theme="sunset"] .st-card__media,
 :root[data-theme="sunset"] .prop-preview-remove,
 :root[data-theme="sunset"] .ig-backdrop,
 :root[data-theme="sunset"] .price-display,
@@ -1287,6 +1402,7 @@
   .pd-video-tour__thumb:hover .pd-video-tour__play-overlay,
   .pd-video-tour__title,
   .pd-video-modal,
+  .sf-dialog__backdrop,
   .short-card:hover .short-card__play,
   .short-card:focus-visible .short-card__play,
   .short-card__overlay,
@@ -1313,6 +1429,8 @@
   .seller-dash__thumb,
   .seller-dash__vbadge,
   .trade-uploader__remove,
+  .st-hero,
+  .st-card__media,
   .prop-preview-remove,
   .ig-backdrop,
   .price-display,
@@ -1348,6 +1466,7 @@
   .pd-video-tour__thumb:hover .pd-video-tour__play-overlay,
   .pd-video-tour__title,
   .pd-video-modal,
+  .sf-dialog__backdrop,
   .short-card:hover .short-card__play,
   .short-card:focus-visible .short-card__play,
   .short-card__overlay,
@@ -1374,6 +1493,8 @@
   .seller-dash__thumb,
   .seller-dash__vbadge,
   .trade-uploader__remove,
+  .st-hero,
+  .st-card__media,
   .prop-preview-remove,
   .ig-backdrop,
   .price-display,
@@ -1408,6 +1529,7 @@
   .pd-video-tour__thumb:hover .pd-video-tour__play-overlay,
   .pd-video-tour__title,
   .pd-video-modal,
+  .sf-dialog__backdrop,
   .short-card:hover .short-card__play,
   .short-card:focus-visible .short-card__play,
   .short-card__overlay,
@@ -1434,6 +1556,8 @@
   .seller-dash__thumb,
   .seller-dash__vbadge,
   .trade-uploader__remove,
+  .st-hero,
+  .st-card__media,
   .prop-preview-remove,
   .ig-backdrop,
   .price-display,
@@ -1490,13 +1614,15 @@
   }
 }
 
-/* ── on-fill — 14 selectors ── */
+/* ── on-fill — 16 selectors ── */
 :root[data-theme="sunset"] .mega-menu__icon,
 :root[data-theme="sunset"] .search-filter__trigger-badge,
 :root[data-theme="sunset"] .role-app-modal__icon,
 :root[data-theme="sunset"] .sf-modal__icon,
 :root[data-theme="sunset"] .product-card__selling-now,
 :root[data-theme="sunset"] .weesstock-card__bar-fill,
+:root[data-theme="sunset"] .st-stepper,
+:root[data-theme="sunset"] .ws-rail,
 :root[data-theme="sunset"] .adv-modal__badge,
 :root[data-theme="sunset"] .badge--default,
 :root[data-theme="sunset"] .ag-hero__icon,
@@ -1531,6 +1657,8 @@
   .sf-modal__icon,
   .product-card__selling-now,
   .weesstock-card__bar-fill,
+  .st-stepper,
+  .ws-rail,
   .adv-modal__badge,
   .badge--default,
   .ag-hero__icon,
@@ -1549,6 +1677,8 @@
   .sf-modal__icon,
   .product-card__selling-now,
   .weesstock-card__bar-fill,
+  .st-stepper,
+  .ws-rail,
   .adv-modal__badge,
   .badge--default,
   .ag-hero__icon,
@@ -1590,6 +1720,8 @@
   --color-border: rgba(0, 29, 45, 0.26);
   --color-border-subtle: rgba(0, 29, 45, 0.16);
   --color-border-strong: rgba(0, 29, 45, 0.78);
+  --color-hairline: rgba(0, 29, 45, 0.14);
+  --color-hairline-strong: rgba(0, 29, 45, 0.28);
   --color-surface-alt: rgba(253, 240, 213, 0.3);
   --color-surface-2: rgba(253, 240, 213, 0.22);
   --color-surface-sunken: rgba(253, 240, 213, 0.3);
@@ -1729,6 +1861,8 @@
   --color-border: rgba(0, 29, 45, 0.26);
   --color-border-subtle: rgba(0, 29, 45, 0.16);
   --color-border-strong: rgba(0, 29, 45, 0.78);
+  --color-hairline: rgba(0, 29, 45, 0.14);
+  --color-hairline-strong: rgba(0, 29, 45, 0.28);
   --color-surface-alt: rgba(253, 240, 213, 0.3);
   --color-surface-2: rgba(253, 240, 213, 0.22);
   --color-surface-sunken: rgba(253, 240, 213, 0.3);
@@ -1833,7 +1967,7 @@
   color: var(--color-text);
 }
 
-/* ── on-selected — 21 selectors ── */
+/* ── on-selected — 24 selectors ── */
 :root[data-theme="sunset"] .secondary-button:hover,
 :root[data-theme="sunset"] .toggle-pill.active,
 :root[data-theme="sunset"] .map-popup__directions:hover,
@@ -1843,6 +1977,9 @@
 :root[data-theme="sunset"] .feed-kind-toggle__btn--active,
 :root[data-theme="sunset"] .feed-kind-toggle__btn--active:hover,
 :root[data-theme="sunset"] .qb-chip.active,
+:root[data-theme="sunset"] .st-tab[aria-selected='true'],
+:root[data-theme="sunset"] .st-chip[aria-pressed='true'],
+:root[data-theme="sunset"] .st-chip[aria-checked='true'],
 :root[data-theme="sunset"] .adv-toggle-chip.active,
 :root[data-theme="sunset"] .content-mode-toggle__btn--active,
 :root[data-theme="sunset"] .content-mode-toggle__btn--active:hover,
@@ -1884,6 +2021,9 @@
   .feed-kind-toggle__btn--active,
   .feed-kind-toggle__btn--active:hover,
   .qb-chip.active,
+  .st-tab[aria-selected='true'],
+  .st-chip[aria-pressed='true'],
+  .st-chip[aria-checked='true'],
   .adv-toggle-chip.active,
   .content-mode-toggle__btn--active,
   .content-mode-toggle__btn--active:hover,
@@ -1910,6 +2050,9 @@
   .feed-kind-toggle__btn--active,
   .feed-kind-toggle__btn--active:hover,
   .qb-chip.active,
+  .st-tab[aria-selected='true'],
+  .st-chip[aria-pressed='true'],
+  .st-chip[aria-checked='true'],
   .adv-toggle-chip.active,
   .content-mode-toggle__btn--active,
   .content-mode-toggle__btn--active:hover,
@@ -1926,7 +2069,7 @@
   color: var(--color-text);
 }
 
-/* ── on-cta — 24 selectors ── */
+/* ── on-cta — 30 selectors ── */
 :root[data-theme="sunset"] .proscale__cta,
 :root[data-theme="sunset"] .footer__social:hover,
 :root[data-theme="sunset"] .footer__customer-care-link:hover,
@@ -1940,6 +2083,12 @@
 :root[data-theme="sunset"] .search-panel .primary-button,
 :root[data-theme="sunset"] .search-panel .primary-button:hover,
 :root[data-theme="sunset"] .product-card__boosted,
+:root[data-theme="sunset"] .st-tab[aria-selected='true'] .st-tab__count,
+:root[data-theme="sunset"] .st-chip[aria-pressed='true'] .st-chip__count,
+:root[data-theme="sunset"] .st-card__badge,
+:root[data-theme="sunset"] .st-stepper button:last-child,
+:root[data-theme="sunset"] .st-btn__amount,
+:root[data-theme="sunset"] .st-placed__mark,
 :root[data-theme="sunset"] .adv-modal__apply,
 :root[data-theme="sunset"] .adv-modal__apply:hover,
 :root[data-theme="sunset"] .badge--accent,
@@ -1984,6 +2133,12 @@
   .search-panel .primary-button,
   .search-panel .primary-button:hover,
   .product-card__boosted,
+  .st-tab[aria-selected='true'] .st-tab__count,
+  .st-chip[aria-pressed='true'] .st-chip__count,
+  .st-card__badge,
+  .st-stepper button:last-child,
+  .st-btn__amount,
+  .st-placed__mark,
   .adv-modal__apply,
   .adv-modal__apply:hover,
   .badge--accent,
@@ -2012,6 +2167,12 @@
   .search-panel .primary-button,
   .search-panel .primary-button:hover,
   .product-card__boosted,
+  .st-tab[aria-selected='true'] .st-tab__count,
+  .st-chip[aria-pressed='true'] .st-chip__count,
+  .st-card__badge,
+  .st-stepper button:last-child,
+  .st-btn__amount,
+  .st-placed__mark,
   .adv-modal__apply,
   .adv-modal__apply:hover,
   .badge--accent,
@@ -2027,7 +2188,41 @@
   color: var(--color-text);
 }
 
-/* ── on-action — 56 selectors ── */
+/* ── on-cta · @media (max-width: 1100px) — 1 selector ── */
+@media (max-width: 1100px) {
+  :root[data-theme="sunset"] .st-basket-bar__count {
+    --color-text: var(--cta-fg);
+    --color-text-primary: var(--cta-fg);
+    --color-text-strong: var(--cta-fg);
+    --color-text-secondary: var(--cta-fg);
+    --color-text-muted: var(--cta-fg);
+    --color-text-tertiary: var(--cta-fg);
+    --color-primary-text: var(--cta-fg);
+    --color-primary-text-hover: var(--cta-fg);
+    --color-accent-text: var(--cta-fg);
+    --color-accent-text-hover: var(--cta-fg);
+    --color-indicator: var(--cta-fg);
+    --ink-rgb: var(--cta-fg-rgb);
+    --tint-rgb: var(--cta-fg-rgb);
+    --loader-ring: var(--cta-fg);
+    --loader-beam: var(--cta-fg);
+    --loader-core: var(--cta-fg);
+    --loader-sweep: var(--cta-fg);
+    --loader-glow: var(--cta-fg);
+  }
+  :where(:root[data-theme="sunset"]) :where(
+    .st-basket-bar__count
+  ) {
+    color: var(--color-text);
+  }
+  :where(:root[data-theme="sunset"]) :where(
+    .st-basket-bar__count
+  ):is(a, button, input, select, textarea) {
+    color: var(--color-text);
+  }
+}
+
+/* ── on-action — 62 selectors ── */
 :root[data-theme="sunset"] .code-entry__submit,
 :root[data-theme="sunset"] .code-entry__submit:hover:not(:disabled),
 :root[data-theme="sunset"] .footer__submit,
@@ -2037,6 +2232,8 @@
 :root[data-theme="sunset"] .navbar__badge--cta,
 :root[data-theme="sunset"] .map-popup__cta,
 :root[data-theme="sunset"] .map-popup__cta:hover,
+:root[data-theme="sunset"] .memo__action,
+:root[data-theme="sunset"] .memo__action:hover,
 :root[data-theme="sunset"] .prefs-toggle__input:checked + .prefs-toggle__switch,
 :root[data-theme="sunset"] .role-app-modal__submit,
 :root[data-theme="sunset"] .pd-location__directions,
@@ -2053,13 +2250,17 @@
 :root[data-theme="sunset"] .qb-popover__apply:hover,
 :root[data-theme="sunset"] .shop-hovercard__btn--primary,
 :root[data-theme="sunset"] .shop-hovercard__btn--primary:hover:not(:disabled),
-:root[data-theme="sunset"] .storefront__follow,
 :root[data-theme="sunset"] .bulk-stock__submit,
 :root[data-theme="sunset"] .low-stock-card__restock,
 :root[data-theme="sunset"] .viewing-card__promote-btn,
 :root[data-theme="sunset"] .seller-btn--primary,
 :root[data-theme="sunset"] :is(.seller-console--admin, .seller-modal) .seller-btn--primary:hover:not(:disabled),
 :root[data-theme="sunset"] :is(.seller-console--admin, .seller-modal) .seller-btn--primary:active:not(:disabled),
+:root[data-theme="sunset"] .st-add,
+:root[data-theme="sunset"] .st-add:hover:not(:disabled),
+:root[data-theme="sunset"] .st-btn--primary,
+:root[data-theme="sunset"] .st-btn--primary:hover:not(:disabled),
+:root[data-theme="sunset"] .ws-root .seller-btn--primary:hover:not(:disabled),
 :root[data-theme="sunset"] .route-error__retry,
 :root[data-theme="sunset"] .route-error__retry:hover,
 :root[data-theme="sunset"] .save-search-btn--primary,
@@ -2113,6 +2314,8 @@
   .navbar__badge--cta,
   .map-popup__cta,
   .map-popup__cta:hover,
+  .memo__action,
+  .memo__action:hover,
   .prefs-toggle__input:checked + .prefs-toggle__switch,
   .role-app-modal__submit,
   .pd-location__directions,
@@ -2129,13 +2332,17 @@
   .qb-popover__apply:hover,
   .shop-hovercard__btn--primary,
   .shop-hovercard__btn--primary:hover:not(:disabled),
-  .storefront__follow,
   .bulk-stock__submit,
   .low-stock-card__restock,
   .viewing-card__promote-btn,
   .seller-btn--primary,
   :is(.seller-console--admin, .seller-modal) .seller-btn--primary:hover:not(:disabled),
   :is(.seller-console--admin, .seller-modal) .seller-btn--primary:active:not(:disabled),
+  .st-add,
+  .st-add:hover:not(:disabled),
+  .st-btn--primary,
+  .st-btn--primary:hover:not(:disabled),
+  .ws-root .seller-btn--primary:hover:not(:disabled),
   .route-error__retry,
   .route-error__retry:hover,
   .save-search-btn--primary,
@@ -2173,6 +2380,8 @@
   .navbar__badge--cta,
   .map-popup__cta,
   .map-popup__cta:hover,
+  .memo__action,
+  .memo__action:hover,
   .prefs-toggle__input:checked + .prefs-toggle__switch,
   .role-app-modal__submit,
   .pd-location__directions,
@@ -2189,13 +2398,17 @@
   .qb-popover__apply:hover,
   .shop-hovercard__btn--primary,
   .shop-hovercard__btn--primary:hover:not(:disabled),
-  .storefront__follow,
   .bulk-stock__submit,
   .low-stock-card__restock,
   .viewing-card__promote-btn,
   .seller-btn--primary,
   :is(.seller-console--admin, .seller-modal) .seller-btn--primary:hover:not(:disabled),
   :is(.seller-console--admin, .seller-modal) .seller-btn--primary:active:not(:disabled),
+  .st-add,
+  .st-add:hover:not(:disabled),
+  .st-btn--primary,
+  .st-btn--primary:hover:not(:disabled),
+  .ws-root .seller-btn--primary:hover:not(:disabled),
   .route-error__retry,
   .route-error__retry:hover,
   .save-search-btn--primary,
@@ -2222,4 +2435,38 @@
   .trade-page__rail-btn--solid
 ):is(a, button, input, select, textarea) {
   color: var(--color-text);
+}
+
+/* ── on-action · @media (max-width: 1100px) — 1 selector ── */
+@media (max-width: 1100px) {
+  :root[data-theme="sunset"] .st-basket-bar {
+    --color-text: var(--action-fg);
+    --color-text-primary: var(--action-fg);
+    --color-text-strong: var(--action-fg);
+    --color-text-secondary: var(--action-fg);
+    --color-text-muted: var(--action-fg);
+    --color-text-tertiary: var(--action-fg);
+    --color-primary-text: var(--action-fg);
+    --color-primary-text-hover: var(--action-fg);
+    --color-accent-text: var(--action-fg);
+    --color-accent-text-hover: var(--action-fg);
+    --color-indicator: var(--action-fg);
+    --ink-rgb: var(--action-fg-rgb);
+    --tint-rgb: var(--action-fg-rgb);
+    --loader-ring: var(--action-fg);
+    --loader-beam: var(--action-fg);
+    --loader-core: var(--action-fg);
+    --loader-sweep: var(--action-fg);
+    --loader-glow: var(--action-fg);
+  }
+  :where(:root[data-theme="sunset"]) :where(
+    .st-basket-bar
+  ) {
+    color: var(--color-text);
+  }
+  :where(:root[data-theme="sunset"]) :where(
+    .st-basket-bar
+  ):is(a, button, input, select, textarea) {
+    color: var(--color-text);
+  }
 }

@@ -354,7 +354,7 @@ is resolved NOW through Commerce's existing authorised routes as THAT viewer (cu
 | What | Files (`weespas-frontend/src/`) |
 |---|---|
 | API client (`pe-shop-floor/1`: fetch, bearer, error codes → messages, multipart upload, attachment blobs) | `api/shopfloor.ts` (+ `api/shopfloor.test.ts`) |
-| Presence of an open shop page (heartbeat / leave) | `hooks/useShopFloorPresence.ts` (+ test) — used by `pages/ShopBasketPage.tsx` (`/trade/shops/:shopId`) and `components/trade/Storefront.tsx` |
+| Presence of an open shop page (heartbeat / leave) | `hooks/useShopFloorPresence.ts` (+ test) — used by `components/trade/Storefront.tsx` (the one storefront, `/shop/:key`; it replaced `pages/ShopBasketPage.tsx`, whose address `/trade/shops/:shopId` now redirects there) |
 | State shared by the whole app: polling `me/sync`, prompt cards with their local expiry timers, the window's state (sessionStorage), the live call | `components/shopfloor/ShopFloorContext.tsx` (provider mounted in `App.tsx` around the routes) |
 | The floating chat window (expand / minimise / reopen, conversation list, privacy indicator + settings, prompt cards) | `components/shopfloor/ShopFloorChatWindow.tsx` (+ test), `components/shopfloor/shopfloor.css`, `components/shopfloor/ui.tsx` (dialogs, focus trap) |
 | The launcher on a shop page | `components/shopfloor/ShopFloorLauncher.tsx` |

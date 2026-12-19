@@ -12,7 +12,7 @@
 // permission, the lines that block a checkout, the transitions it would accept) — never a bare string.
 //
 // MONEY is integer minor units (`*_cents`). A shop order is NOT money in M9 (`financial_state: "none"`).
-import { apiBase, commerceFetch, type CommerceSession } from './commerce';
+import { apiBase, commerceFetch, type CommerceSession, type HeroMedia } from './commerce';
 import { APPROVAL_HEADER, GovernanceApiError, type BusinessRole } from './governance';
 
 // ----------------------------- errors -----------------------------
@@ -267,6 +267,8 @@ export interface BranchProfile {
   contact: string | null;
   avatar_url: string | null;
   banner_url: string | null;
+  /** Storefront hero slides, in order (≤ 6). Optional: an older service omits it (read via heroMediaOf ⇒ []). */
+  hero_media?: HeroMedia[];
   category: string | null;
   handle: string | null;
 }
@@ -300,7 +302,11 @@ export interface BranchOut {
   status: OpeningStatus;
 }
 
-export type BranchProfilePatch = Partial<Omit<BranchProfile, 'handle' | 'name'>> & { name?: string };
+export type BranchProfilePatch = Partial<Omit<BranchProfile, 'handle' | 'name' | 'hero_media'>> & {
+  name?: string;
+  /** The whole slide list, replaced in the order sent; [] clears. */
+  hero_media?: HeroMedia[];
+};
 export type BranchLocationPatch = Partial<Pick<BranchLocation, 'floor' | 'unit' | 'shop_number' | 'entrance' | 'wayfinding'>>;
 export interface BranchSettingsPatch {
   timezone?: string;

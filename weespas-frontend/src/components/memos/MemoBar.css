@@ -1,0 +1,81 @@
+/* Memos from Weespas — open items at the top of a page until closed. */
+.memo-bar { display: grid; gap: var(--space-3); }
+/* App-wide memos float under the navigation (pages keep their own layout); each stays until closed. */
+.memo-bar--everywhere {
+  position: fixed;
+  top: calc(var(--navbar-total) + var(--space-3));
+  right: var(--space-4);
+  z-index: var(--z-dropdown);
+  width: min(440px, calc(100vw - 2 * var(--space-4)));
+}
+.memo-bar--everywhere .memo { grid-template-columns: auto minmax(0, 1fr) auto; box-shadow: var(--shadow-elevated); }
+.memo-bar--everywhere .memo__action { grid-column: 2 / 3; justify-self: start; }
+.memo-bar--everywhere .memo__close { grid-row: 1; grid-column: 3; }
+
+.memo {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-white);
+  border: 1px solid var(--color-hairline);
+  box-shadow: var(--shadow-soft);
+  overflow: hidden;
+  animation: memo-in var(--duration-slow) var(--ease-out);
+}
+.memo::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--memo-tone); }
+.memo--info { --memo-tone: var(--color-info); }
+.memo--important { --memo-tone: var(--color-warning); }
+.memo--critical { --memo-tone: var(--color-error); }
+
+.memo__mark {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--memo-tone) 14%, transparent);
+  color: var(--memo-tone);
+  font: 800 var(--text-lg) var(--font-heading);
+}
+.memo__text { min-width: 0; }
+.memo__eyebrow { margin: 0; font-size: var(--text-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-text-tertiary); }
+.memo__title { margin: 2px 0 0; font-family: var(--font-heading); font-size: var(--text-base); font-weight: 700; color: var(--color-text); }
+.memo__body { margin: 2px 0 0; font-size: var(--text-sm); color: var(--color-text-secondary); line-height: 1.45; }
+.memo__action {
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-full);
+  background: var(--action-bg);
+  color: var(--action-fg);
+  font-weight: 700;
+  font-size: var(--text-sm);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.memo__action:hover { background: var(--action-bg-hover); }
+.memo__close {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font-size: 20px;
+  cursor: pointer;
+}
+.memo__close:hover { background: var(--color-surface-sunken); color: var(--color-text); }
+
+@keyframes memo-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+
+@media (max-width: 640px) {
+  .memo { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .memo__action { grid-column: 2 / 3; justify-self: start; }
+  .memo__close { grid-row: 1; grid-column: 3; }
+}
+@media (prefers-reduced-motion: reduce) { .memo { animation: none; } }

@@ -89,7 +89,8 @@ test('signed out: the basket and order pages show the sign-in gate and ask Comme
   recordCommerce(page, 'anonymous', log);
   for (const url of [`/trade/shops/${S.shop.id}`, '/trade/orders', `/trade/orders/${crypto.randomUUID()}`]) {
     await page.goto(url);
-    await expectClearOfNavbar(page, page.locator('.seller-console--gate').getByRole('link', { name: 'Sign in' }), 'the sign-in link');
+    const gate = url.startsWith('/trade/shops/') ? page.getByTestId('shop-redirect-gate') : page.locator('.seller-console--gate');
+    await expectClearOfNavbar(page, gate.getByRole('link', { name: 'Sign in' }), 'the sign-in link');
     await expect(page.getByTestId('basket')).toHaveCount(0);
     await expect(page.getByTestId('ops-refusal')).toHaveCount(0);
   }
@@ -105,15 +106,15 @@ test('(d) a customer fills a basket with four lines incl. three variants; overse
   const owner = await commerceApi(S.owner);
   const s = `shops/${S.shop.id}`;
 
-  // From the seller's public storefront to the shop's basket page.
-  await page.goto(`/shop/${S.shop.sellerId}`);
+  // ONE storefront: the shop's page is where its items, the basket and the checkout are. The former basket
+  // address resolves to it with this shop selected; there is no second page to go to.
+  await page.goto(`/trade/shops/${S.shop.id}`);
+  await expect(page).toHaveURL(new RegExp(`/shop/[^?]+\\?branch=${S.shop.id}$`));
   await expect(page.getByTestId('storefront')).toBeVisible();
-  const link = page.getByTestId('shop-page-basket');
-  await expect(link).toHaveCount(1);
-  await expectClearOfNavbar(page, link, 'the "Order from <shop>" link');
-  await link.click();
-  await expect(page).toHaveURL(new RegExp(`/trade/shops/${S.shop.id}$`));
-  await expectClearOfNavbar(page, page.getByRole('heading', { level: 1, name: 'Order from this shop' }), 'the page heading');
+  await expect(page.getByTestId('shop-page-basket')).toHaveCount(0);
+  await expectClearOfNavbar(page, page.getByTestId('shop-page-back'), 'the breadcrumb');
+  await expect(page.getByRole('heading', { level: 1, name: S.shop.name })).toBeVisible();
+  const shopUrl = page.url();
 
   // The shop as any signed-in person sees it: open or closed as the SERVER says, what it offers, its items.
   const hours = await ok(await api.get(`${s}/hours`));
@@ -131,13 +132,23 @@ test('(d) a customer fills a basket with four lines incl. three variants; overse
   // A variant must be chosen before anything can be added.
   await expect(kanga.getByTestId('item-add')).toBeDisabled();
 
-  const add = async (card, quantity, variantId) => {
-    if (variantId) await card.getByTestId('item-variant').selectOption(variantId);
-    await card.getByLabel('Quantity', { exact: true }).fill(String(quantity));
-    const res = await clickAndWait(page, card.getByTestId('item-add'), 'PUT', /\/basket\/items$/);
+  const variantChip = (card, variantId) => card.locator(`[data-testid="item-variant"][data-variant-id="${variantId}"]`);
+  // One PUT per press — "Add" sends 1, every "+" the server line's quantity + 1. What the page sends is an
+  // item and a quantity — never a price or a total.
+  const press = async (locator, expected) => {
+    const res = await clickAndWait(page, locator, 'PUT', /\/basket\/items$/);
     expect(res.status()).toBe(200);
-    // What the page sends is an item and a quantity — never a price or a total.
     expect(Object.keys(res.request().postDataJSON()).sort()).toEqual(['listing_id', 'quantity', 'variant_id']);
+    if (expected !== undefined) expect(res.request().postDataJSON().quantity).toBe(expected);
+    return res;
+  };
+  const add = async (card, quantity, variantId) => {
+    if (variantId) await variantChip(card, variantId).click();
+    await press(card.getByTestId('item-add'), 1);
+    for (let q = 2; q <= quantity; q += 1) {
+      await expect(card.getByTestId('stepper-quantity')).toHaveText(String(q - 1));
+      await press(card.getByTestId('stepper-more'), q);
+    }
   };
   await add(kanga, 2, S.kanga.variants.S);
   await add(kanga, 1, S.kanga.variants.M);
@@ -157,16 +168,18 @@ test('(d) a customer fills a basket with four lines incl. three variants; overse
   expect(unitsIn(await page.getByTestId('basket-subtotal').innerText())).toBe(basket.subtotal_cents / 100);
   expect(unitsIn(await page.getByTestId('basket-discount').innerText())).toBe(-basket.discount_cents / 100);
   expect(unitsIn(await page.getByTestId('basket-total').innerText())).toBe(basket.total_cents / 100);
-  const line = (title, variant) => (variant
-    ? page.getByTestId('basket-line').filter({ hasText: `${title} — ${variant}` })
-    : page.getByTestId('basket-line').filter({ hasText: title }).filter({ hasNotText: `${title} —` }));
+  // A basket line is named by its remove button ("Remove <title>[ — <variant>]").
+  const line = (title, variant) => page.getByTestId('basket-line')
+    .filter({ has: page.getByRole('button', { name: `Remove ${title}${variant ? ` — ${variant}` : ''}`, exact: true }) });
+  const step = async (title, variant, dir, times = 1) => {
+    for (let i = 0; i < times; i += 1) await press(line(title, variant).getByTestId(dir === '+' ? 'stepper-more' : 'stepper-less'));
+  };
   await expect(line(S.mug.title).getByTestId('basket-line-offer')).toContainText(S.offer.name);
   await expect(line(S.mug.title).getByTestId('basket-line-total')).toHaveText('KES 1,350');
   await expectNoSidewaysScroll(page, 'The shop page with a basket');
 
   // Change a quantity, remove a line: the totals follow the server's answer.
-  await line(S.mug.title).getByLabel(`Quantity of ${S.mug.title}`).fill('2');
-  expect((await clickAndWait(page, line(S.mug.title).getByTestId('basket-line-update'), 'PUT', /\/basket\/items$/)).status()).toBe(200);
+  await step(S.mug.title, null, '-');
   await expect(line(S.mug.title).getByTestId('basket-line-total')).toHaveText('KES 900');
   await expect(page.getByTestId('basket-total')).toHaveText('KES 6,000');
   expect((await clickAndWait(page, line(S.kanga.title, 'M').getByTestId('basket-line-remove'), 'PUT', /\/basket\/items$/)).status()).toBe(200);
@@ -178,8 +191,7 @@ test('(d) a customer fills a basket with four lines incl. three variants; overse
   // without disclosing how many there are — and the checkout is refused by the backend. Nothing is ordered.
   const before = await stockOf(owner, S.shop.id);
   expect(before).toEqual({ S: 5, M: 5, L: 1, [S.mug.title]: 10 });
-  await line(S.kanga.title, 'L').getByLabel(`Quantity of ${S.kanga.title} — L`).fill('4');
-  expect((await clickAndWait(page, line(S.kanga.title, 'L').getByTestId('basket-line-update'), 'PUT', /\/basket\/items$/)).status()).toBe(200);
+  await step(S.kanga.title, 'L', '+', 3);
   await expect(line(S.kanga.title, 'L')).toHaveAttribute('data-problem', 'insufficient-stock');
   await expect(line(S.kanga.title, 'L').getByTestId('basket-line-problem')).toContainText('Not enough in stock for this quantity');
   // Two ways of receiving the order are offered: one must be chosen.
@@ -195,13 +207,12 @@ test('(d) a customer fills a basket with four lines incl. three variants; overse
   await expect(refusal).toContainText('No order was placed.');
   await expect(refusal).toContainText('Not enough stock');
   await expect(page.getByTestId('checkout-problem-lines')).toContainText(`${S.kanga.title} — L`);
-  await expect(page).toHaveURL(new RegExp(`/trade/shops/${S.shop.id}$`));
+  await expect(page).toHaveURL(shopUrl);
   expect((await ok(await api.get('me/shop-orders'))).items).toEqual([]);
   expect(await stockOf(owner, S.shop.id)).toEqual(before);
 
-  // Back to what there is, a note, and the order is placed: ONE order, on its own page.
-  await line(S.kanga.title, 'L').getByLabel(`Quantity of ${S.kanga.title} — L`).fill('1');
-  expect((await clickAndWait(page, line(S.kanga.title, 'L').getByTestId('basket-line-update'), 'PUT', /\/basket\/items$/)).status()).toBe(200);
+  // Back to what there is, a note, and the order is placed: ONE order, confirmed in the shop, then opened.
+  await step(S.kanga.title, 'L', '-', 3);
   await expect(line(S.kanga.title, 'L')).toHaveAttribute('data-problem', '');
   await page.locator('#checkout-note').fill('e2e: after 5 pm');
   await expect(page.getByRole('radio', { name: 'Collection' })).toBeChecked();
@@ -214,6 +225,10 @@ test('(d) a customer fills a basket with four lines incl. three variants; overse
   expect(key).not.toBe(refused.request().headers()['idempotency-key']);   // the refused attempt was over: a new action, a new key
   const order = await placed.json();
   S.order = order.id;
+  // The customer stays in the shop: the panel confirms the order (no payment taken) and links to it.
+  await expect(page).toHaveURL(shopUrl);
+  await expect(page.getByTestId('order-placed')).toContainText('No payment was taken');
+  await page.getByTestId('order-placed-open').click();
   await expect(page).toHaveURL(new RegExp(`/trade/orders/${order.id}$`));
   await expect(page.getByTestId('order-status')).toHaveAttribute('data-status', 'placed');
   await expect(page.getByTestId('order-line')).toHaveCount(4);
@@ -246,7 +261,7 @@ test('(d) a customer fills a basket with four lines incl. three variants; overse
   await page.goto(`/trade/shops/${S.shop.id}`);
   await expect(page.getByTestId('basket-empty')).toBeVisible();
   // L is sold out: the public answer says so as a boolean, the page offers it no longer.
-  await expect(kanga.getByTestId('item-variant').locator('option').filter({ hasText: 'L —' })).toBeDisabled();
+  await expect(variantChip(kanga, S.kanga.variants.L)).toBeDisabled();
   await owner.dispose();
   await api.dispose();
 });
@@ -487,14 +502,12 @@ test('(g) the responses a visitor’s browser received carry no stock quantity, 
   await expect(page.getByTestId('product-card').filter({ hasText: S.mug.title }).first()).toBeVisible();
   await settled(page, log);
   await page.goto(`/shop/${S.shop.sellerId}`);
-  await expect(page.getByTestId('storefront-card').filter({ hasText: S.mug.title })).toHaveCount(1);
-  await settled(page, log);
-  await page.getByTestId('shop-page-basket').click();
+  await expect(page.getByTestId('shop-item').filter({ hasText: S.mug.title })).toHaveCount(1);
   await expect(page.getByTestId('shop-item')).toHaveCount(2);
   await expect(page.getByTestId('basket-empty')).toBeVisible();
   await settled(page, log);
   // The page shows availability, never a number in stock.
-  const shopText = await page.locator('.seller-console').innerText();
+  const shopText = await page.getByTestId('storefront').innerText();
   expect(shopText).not.toMatch(/\d+\s+(in stock|left|available)/i);
   expect(shopText).not.toContain(S.supplierName);
   await page.goto('/trade/orders');

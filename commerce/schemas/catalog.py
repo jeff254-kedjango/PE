@@ -15,7 +15,7 @@ import json
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from PE.commerce.core.categories import is_valid_category
 from PE.commerce.core.config import settings
@@ -84,6 +84,68 @@ def _optional_media_url(value: str | None) -> str | None:
 MediaUrl = Annotated[str, AfterValidator(_media_url)]
 OptionalMediaUrl = Annotated[str | None, AfterValidator(_optional_media_url)]
 MediaUrlList = Annotated[list[MediaUrl], Field(max_length=MAX_MEDIA_URLS)]
+
+
+# ----------------------------- shop hero media (storefront slides) -----------------------------
+# The ordered slides of a shop's customer storefront hero: each an image OR a video, at most
+# HERO_MEDIA_MAX. Every url passes the SAME media-URL rule as avatar_url / banner_url / a listing's
+# media_urls (an /uploads/... path or an approved MEDIA_ORIGINS origin) — a video gets no looser rule
+# than an image. Stored on shops.hero_media as a JSON array (models/seller.py); NULL / missing ⇒ [].
+HERO_MEDIA_MAX = 6
+HERO_MEDIA_ALT_MAX = 140
+HeroMediaKind = Literal["image", "video"]
+
+
+class HeroMediaItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: HeroMediaKind
+    url: MediaUrl = Field(max_length=512)
+    alt: str | None = Field(default=None, max_length=HERO_MEDIA_ALT_MAX)
+
+    @field_validator("alt")
+    @classmethod
+    def _alt(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = " ".join(value.split())
+        return value or None
+
+
+class HeroMediaOut(BaseModel):
+    kind: HeroMediaKind
+    url: str
+    alt: str | None = None
+
+
+HeroMediaList = Annotated[list[HeroMediaItem], Field(max_length=HERO_MEDIA_MAX)]
+
+
+def encode_hero_media(items) -> str | None:
+    """The stored form of a validated slide list: a JSON array, or NULL for none."""
+    slides = [{"kind": i.kind, "url": i.url, "alt": i.alt} if isinstance(i, HeroMediaItem) else
+              {"kind": i["kind"], "url": i["url"], "alt": i.get("alt")} for i in (items or [])]
+    return json.dumps(slides, separators=(",", ":")) if slides else None
+
+
+def decode_hero_media(raw: str | None) -> list[dict]:
+    """shops.hero_media → the ordered slides. Defensive like _decode_media: a malformed value or entry is
+    dropped (never raises); NULL ⇒ []."""
+    if not raw:
+        return []
+    try:
+        decoded = json.loads(raw)
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(decoded, list):
+        return []
+    out = []
+    for entry in decoded[:HERO_MEDIA_MAX]:
+        if (isinstance(entry, dict) and entry.get("kind") in ("image", "video")
+                and isinstance(entry.get("url"), str) and entry["url"]):
+            alt = entry.get("alt")
+            out.append({"kind": entry["kind"], "url": entry["url"], "alt": alt if isinstance(alt, str) else None})
+    return out
 
 
 # ----------------------------- requests -----------------------------
@@ -481,6 +543,8 @@ class ShopProfileOut(BaseModel):
     avatar_url: str | None = None
     # Wide banner / cover image for the shop profile — None ⇒ a plain header.
     banner_url: str | None = None
+    # The storefront hero slides, in order (≤ HERO_MEDIA_MAX; each an image or a video) — [] ⇒ none.
+    hero_media: list[HeroMediaOut] = Field(default_factory=list)
     description: str | None = None
     contact: str | None = None
     # Trade category slug (§8) — None when un-categorised; the frontend maps it to a color.
@@ -628,6 +692,7 @@ def to_shop_profile_out(
         name=shop.name,
         avatar_url=shop.avatar_url,
         banner_url=shop.banner_url,
+        hero_media=decode_hero_media(getattr(shop, "hero_media", None)),
         description=shop.description,
         contact=shop.contact,
         category=shop.category,

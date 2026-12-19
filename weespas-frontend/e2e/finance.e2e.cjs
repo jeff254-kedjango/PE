@@ -119,7 +119,7 @@ test('1 default deny: the Manager’s Money panel and Money tab say recording pa
   await expect(page.getByTestId('shop-receipt')).toHaveCount(0);
 
   // The Money tab: the same statement first, every permission "Not allowed" with the reason, nothing hidden.
-  await page.getByRole('tab', { name: 'Money' }).click();
+  await page.getByTestId('ws-nav-money').click();
   await expect(page).toHaveURL(new RegExp(`/trade/sell/shops/${S.shop.id}/money$`));
   await expect(page.getByTestId('finance-authority-panel').getByTestId('finance-default-deny')).toBeVisible();
   const rows = page.getByTestId('finance-authority-row');
@@ -240,7 +240,7 @@ test('5 the Owner reads the order’s records, the shop’s financial records an
   await expect(money.getByTestId('money-open')).toHaveCount(0);
   await expect(money.getByTestId('money-denied-row').first()).toContainText('the Owner reads the financial records and never writes them');
 
-  await page.getByRole('tab', { name: 'Money' }).click();
+  await page.getByTestId('ws-nav-money').click();
   const records = page.getByTestId('finance-records-panel');
   await expect(records.getByTestId('finance-record')).toHaveCount(3);
   expect(new Set(await records.getByTestId('finance-record').evaluateAll((trs) => trs.map((tr) => tr.getAttribute('data-record-type')))))

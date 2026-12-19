@@ -18,6 +18,7 @@ Exit status: 0 = nothing found, 1 = at least one disallowed URL, 2 = could not r
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections import Counter
 from typing import Iterable, NamedTuple, Optional
@@ -81,6 +82,15 @@ def audit(db, media_origins: Iterable[str] = ()) -> list[Finding]:
     for name, col in (("shops.avatar_url", Shop.avatar_url), ("shops.banner_url", Shop.banner_url)):
         for row_id, value in db.query(Shop.id, col).filter(col.isnot(None)).yield_per(1000):
             check(name, "image", row_id, value)
+    # the storefront hero slides: a JSON array of {kind, url, alt} (an unreadable value is reported as such)
+    for row_id, raw in db.query(Shop.id, Shop.hero_media).filter(Shop.hero_media.isnot(None)).yield_per(1000):
+        try:
+            slides = json.loads(raw)
+        except (ValueError, TypeError):
+            slides = None
+        for slide in slides if isinstance(slides, list) else [None]:
+            kind = slide.get("kind") if isinstance(slide, dict) and slide.get("kind") in ("image", "video") else "media"
+            check("shops.hero_media[].url", kind, row_id, slide.get("url") if isinstance(slide, dict) else None)
     for row_id, value in _listing_media(db):
         # media_urls mixes images and the optional video; the path tells them apart.
         kind = "video" if isinstance(value, str) and "/videos/" in value.lower() else "media"

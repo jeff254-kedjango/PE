@@ -48,7 +48,8 @@ class Column(NamedTuple):
     url_col: str
     size_col: str | None      # the recorded byte size of the file the URL names, when the app records one
     domain: str
-    kind: str = "url"         # "url": one URL per value; "json-array": a JSON array of URLs
+    kind: str = "url"         # "url": one URL per value; "json-array": a JSON array of URLs;
+                              # "json-objects": a JSON array of objects, each naming its file in "url"
 
 
 COLUMNS: tuple[Column, ...] = (
@@ -67,6 +68,8 @@ COMMERCE_COLUMNS: tuple[Column, ...] = (
     Column("listings", "id", "media_urls", None, "commerce_listing_media", "json-array"),
     Column("shops", "id", "avatar_url", None, "commerce_shop_avatars"),
     Column("shops", "id", "banner_url", None, "commerce_shop_banners"),
+    # The storefront hero: [{"kind": "image"|"video", "url": "/uploads/trade/...", "alt": …}, …] (≤ 6).
+    Column("shops", "id", "hero_media", None, "commerce_shop_hero", "json-objects"),
 )
 SERVICE_COLUMNS = {"weespas": COLUMNS, "commerce": COMMERCE_COLUMNS}
 
@@ -119,6 +122,22 @@ class Tally:
         self.malformed = 0
 
     def add(self, col: Column, row_id: str, value, size) -> None:
+        if col.kind == "json-objects":
+            try:
+                items = json.loads(value)
+            except (TypeError, ValueError):
+                items = None
+            urls = [i.get("url") for i in items if isinstance(i, dict)] if isinstance(items, list) else None
+            if urls is None or len(urls) != len(items):
+                self.malformed += 1
+                d = self.domains.setdefault(col.domain, _domain_counts())
+                d["malformed"] += 1
+                if len(self.findings) < 50:
+                    self.findings.append(f"{col.table}.{col.url_col} id={row_id}: not a JSON array of media objects")
+                return
+            for url in urls:
+                self._add_one(col, row_id, url, None)
+            return
         if col.kind == "json-array":
             try:
                 items = json.loads(value)

@@ -91,6 +91,11 @@ class Shop(Base):
     #                  the avatar is the square logo used on cards + promotions, the banner is the
     #                  wide backdrop shown only on the shop's own profile. Not PII (S6).
     banner_url = Column(String(512), nullable=True)
+    #   * hero_media — the storefront hero slides, in order: a JSON array (Text, like a listing's media_urls) of
+    #                  {"kind": "image"|"video", "url": <media URL>, "alt": <≤140 chars or null>}, at most 6.
+    #                  Every url under the same media-URL rule as banner_url (schemas/catalog.py HeroMediaItem).
+    #                  NULL ⇒ no slides ([]). Independent of banner_url, which stays as it is. Not PII (S6).
+    hero_media = Column(Text, nullable=True)
     #   * category   — the shop's trade category (§8 trending rail color + feed signal). A slug from
     #                  core.categories.SHOP_CATEGORIES (validated at the API edge); NULL ⇒ an
     #                  un-categorised / personal-timeline shop (the rail uses a neutral treatment).

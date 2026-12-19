@@ -6,6 +6,7 @@ import { useToast } from '../context/ToastContext';
 import Icon from '../components/ui/Icon';
 import UnifiedSearchPanel from '../components/ui/UnifiedSearchPanel';
 import FeaturedManager from '../components/admin/FeaturedManager';
+import MemosManager from '../components/admin/MemosManager';
 import PageMeta from '../components/ui/PageMeta';
 import { useDeletionRequests } from '../hooks/useDeletionRequests';
 import { handleDeletionRequest } from '../api/admin';
@@ -154,6 +155,8 @@ const AdminPage: React.FC = () => {
         </section>
 
         {token && <FeaturedManager token={token} />}
+
+        {token && <MemosManager token={token} />}
 
         {/* Role Applications — Become Agent / Become Staff queue.
          *

@@ -140,6 +140,7 @@ def _create_tables(bind, model=None) -> None:
         _upgrade_sqlite_shop_view_key(bind)
         _upgrade_sqlite_staff_management(bind)
         _upgrade_sqlite_finance(bind)
+        _upgrade_sqlite_shop_hero_media(bind)
 
     # Seed the Nairobi-metro neighbourhood rectangles (§8 Chunk C+). Idempotent: INSERT OR
     # IGNORE / ON CONFLICT DO NOTHING per slug — a restart on an already-seeded DB is a
@@ -244,6 +245,9 @@ _ADDITIVE_DDL: tuple[str, ...] = (
     # Shop banner / cover image (§8 shop profile) — wide hero backdrop, same media-URL shape as
     # avatar_url. Nullable: a shop without one shows a plain profile header.
     "ALTER TABLE shops ADD COLUMN IF NOT EXISTS banner_url VARCHAR(512)",
+    # Shop storefront hero slides (models/seller.py Shop.hero_media) — a JSON array as text, like a listing's
+    # media_urls. Nullable: an existing shop has none (NULL ⇒ []), its banner_url is untouched.
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS hero_media TEXT",
     # Shop trade category (§8 trending rail color + feed signal) — a slug from
     # core.categories.SHOP_CATEGORIES, validated at the API edge. Nullable: existing shops are
     # un-categorised until the seller picks one. Indexed for the trending slate / category filters.
@@ -785,6 +789,16 @@ def _upgrade_sqlite_finance(bind) -> None:
         columns = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(idempotency_keys)")]
         if columns and "request_fingerprint" not in columns:
             conn.exec_driver_sql("ALTER TABLE idempotency_keys ADD COLUMN request_fingerprint VARCHAR(64)")
+
+
+def _upgrade_sqlite_shop_hero_media(bind) -> None:
+    """The storefront hero slides (Shop.hero_media) of a SQLite (development / test) database whose ``shops`` table
+    predates them: one NULLable TEXT column (no row changes; NULL ⇒ no slides). The SQLite spelling of the
+    ``ADD COLUMN IF NOT EXISTS hero_media`` statement of _ADDITIVE_DDL; idempotent."""
+    with bind.begin() as conn:
+        columns = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(shops)")]
+        if columns and "hero_media" not in columns:
+            conn.exec_driver_sql("ALTER TABLE shops ADD COLUMN hero_media TEXT")
 
 
 def apply_row_security(bind=None, model=None) -> dict:

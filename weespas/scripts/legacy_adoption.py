@@ -67,6 +67,7 @@ MIGRATION_CREATED_TABLES = frozenset({
     "property_document_access_log",                                        # c1d2e3f4a5b6 (document row security)
     "sf_member_grants", "sf_conversations", "sf_prompts", "sf_messages",   # e3f4a5b6c7d8 (the shop floor, M12 /
     "sf_attachments", "sf_calls", "sf_blocks", "sf_reports", "sf_erased_files",   # WP-C12)
+    "memos", "memo_dismissals",                                            # f4a5b6c7d8e9 (platform memos)
 })
 # Columns the post-baseline revisions add to LEGACY tables (op.add_column), with the revision.
 MIGRATION_ADDED_COLUMNS = {

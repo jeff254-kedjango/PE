@@ -114,6 +114,10 @@
   --shadow-card: 0 2px 8px rgba(0, 10, 16, 0.36), 0 0 1px rgba(0, 10, 16, 0.5);
   --shadow-card-hover: 0 10px 28px rgba(0, 10, 16, 0.55), 0 0 1px rgba(0, 10, 16, 0.6);
   --shadow-hero: 0 4px 16px rgba(0, 10, 16, 0.4);
+  --shadow-soft: 0 1px 2px rgba(0, 10, 16, 0.3), 0 8px 22px -10px rgba(0, 10, 16, 0.55);
+  --shadow-elevated: 0 2px 4px rgba(0, 10, 16, 0.35), 0 26px 50px -18px rgba(0, 10, 16, 0.7);
+  --color-hairline: rgba(253, 240, 213, 0.14);         /* cream hairline on the navy page */
+  --color-hairline-strong: rgba(253, 240, 213, 0.28);
 
   --color-sale: var(--sunset-bg-main);
   --color-sale-bg: rgba(253, 240, 213, 0.94);
@@ -151,6 +155,8 @@
   --color-border: rgba(253, 240, 213, 0.22);
   --color-border-subtle: rgba(253, 240, 213, 0.07);
   --color-border-strong: rgba(253, 240, 213, 0.5);
+  --color-hairline: rgba(253, 240, 213, 0.14);
+  --color-hairline-strong: rgba(253, 240, 213, 0.28);
   --color-surface-alt: rgba(253, 240, 213, 0.08);
   --color-surface-2: rgba(253, 240, 213, 0.06);
   --color-surface-sunken: rgba(253, 240, 213, 0.08);
@@ -279,6 +285,8 @@
   --color-border: rgba(0, 48, 73, 0.18);
   --color-border-subtle: rgba(0, 48, 73, 0.07);
   --color-border-strong: rgba(0, 48, 73, 0.55);
+  --color-hairline: rgba(0, 48, 73, 0.14);
+  --color-hairline-strong: rgba(0, 48, 73, 0.28);
   --color-surface-alt: #f3e2bf;
   --color-surface-2: rgba(0, 48, 73, 0.05);
   --color-surface-sunken: #f3e2bf;
@@ -407,6 +415,8 @@
   --color-border: rgba(0, 29, 45, 0.26);
   --color-border-subtle: rgba(0, 29, 45, 0.16);
   --color-border-strong: rgba(0, 29, 45, 0.78);
+  --color-hairline: rgba(0, 29, 45, 0.14);
+  --color-hairline-strong: rgba(0, 29, 45, 0.28);
   --color-surface-alt: rgba(253, 240, 213, 0.3);
   --color-surface-2: rgba(253, 240, 213, 0.22);
   --color-surface-sunken: rgba(253, 240, 213, 0.3);
@@ -530,6 +540,8 @@
   --color-border: rgba(0, 29, 45, 0.26);
   --color-border-subtle: rgba(0, 29, 45, 0.16);
   --color-border-strong: rgba(0, 29, 45, 0.78);
+  --color-hairline: rgba(0, 29, 45, 0.14);
+  --color-hairline-strong: rgba(0, 29, 45, 0.28);
   --color-surface-alt: rgba(253, 240, 213, 0.3);
   --color-surface-2: rgba(253, 240, 213, 0.22);
   --color-surface-sunken: rgba(253, 240, 213, 0.3);

@@ -42,6 +42,7 @@ from PE.weespas.routers.insar_discovery import router as insar_discovery_router
 from PE.weespas.routers.insar_discovery import trade_router as trade_discovery_router
 from PE.weespas.routers.notifications import router as notifications_router
 from PE.weespas.routers.flag_reviews import router as flag_reviews_router
+from PE.weespas.routers.memos import router as memos_router
 from PE.weespas.routers.commerce import router as commerce_router
 from PE.weespas.routers.internal_auth import router as internal_auth_router, health_body as authority_health_body
 from PE.weespas.services import event_bus
@@ -209,6 +210,8 @@ app.include_router(insar_discovery_router, prefix="/api/v1", tags=["insar"])
 app.include_router(trade_discovery_router, prefix="/api/v1", tags=["commerce"])
 app.include_router(notifications_router, prefix="/api/v1", tags=["notifications"])
 app.include_router(flag_reviews_router, prefix="/api/v1", tags=["flag-reviews"])
+# Platform memos: staff notices shown as dismissible banners (routers/memos.py, models/memo.py).
+app.include_router(memos_router, prefix="/api/v1", tags=["memos"])
 app.include_router(commerce_router, prefix="/api/v1", tags=["commerce"])
 # Service-to-service only (commerce / InSAR → the session authority). Deliberately outside
 # /api/v1: the gateway does not route /internal/ from the internet (deploy/*.conf).

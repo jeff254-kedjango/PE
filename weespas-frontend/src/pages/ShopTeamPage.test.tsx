@@ -1,4 +1,5 @@
-// ShopTeamPage: a member's permissions in one shop and its approval requests; a non-member is shown the backend's refusal.
+// ShopTeamPage: a member's permissions in one shop and its approval requests, inside the shop's WorkspaceShell
+// (section "team"); a non-member is shown the backend's refusal and no workspace at all.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { Route, Routes } from "react-router";
@@ -15,6 +16,7 @@ vi.mock("../hooks/useCommerceSession", () => ({
 }));
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
 vi.mock("../context/ToastContext", () => ({ useToast: () => ({ toast }) }));
+vi.mock("../hooks/useMemos", () => ({ useMemos: () => ({ memos: [], dismiss: () => undefined, isLoading: false }) }));
 
 import * as api from "../api/governance";
 import { useAuth } from "../context/AuthContext";
@@ -57,9 +59,12 @@ describe("ShopTeamPage", () => {
   ])("a non-member opening the address is shown the backend’s refusal (%i %s) — no approvals, no permissions", async (status, code, text) => {
     mockMine.mockRejectedValue(refusal(status, code));
     renderPage("someone-elses-shop");
-    const alert = await screen.findByTestId("team-refusal");
+    const alert = await screen.findByTestId("ops-refusal");
     expect(alert).toHaveAttribute("data-code", code);
+    expect(alert).toHaveTextContent("This page cannot be shown.");
     expect(alert).toHaveTextContent(text);
+    expect(screen.queryByRole("navigation", { name: "Sections of this shop" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("shop-ops-role")).not.toBeInTheDocument();
     expect(mockMine).toHaveBeenCalledWith(SESSION, "someone-elses-shop");
     expect(mockApprovals).not.toHaveBeenCalled();
     expect(mockGet).not.toHaveBeenCalled();
@@ -72,6 +77,7 @@ describe("ShopTeamPage", () => {
     mockMine.mockReturnValue(new Promise(() => undefined));
     renderPage();
     expect(screen.getByRole("status")).toHaveTextContent("Checking your role in this shop…");
+    expect(screen.queryByRole("navigation", { name: "Sections of this shop" })).not.toBeInTheDocument();
     expect(mockApprovals).not.toHaveBeenCalled();
   });
 
@@ -86,6 +92,12 @@ describe("ShopTeamPage", () => {
   it("a Manager: the shop named, their permissions as returned, the shop’s requests, and Approve / Reject", async () => {
     renderPage();
     expect(await screen.findByTestId("shop-team-name")).toHaveTextContent("Mama Mboga Kiambu");
+    // The shop's workspace: the role as the backend returned it, and the Team section current in the rail.
+    expect(screen.getByTestId("shop-ops-role")).toHaveTextContent("your role: Manager");
+    expect(screen.getByTestId("ws-nav-team")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("ws-nav-team")).toHaveAttribute("href", `/trade/sell/team/shops/${SHOP}`);
+    expect(screen.getByTestId("ws-nav-orders")).toHaveAttribute("href", `/trade/sell/shops/${SHOP}/orders`);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Permissions and approvals");
     expect(screen.getByTestId("my-permissions-role")).toHaveTextContent("Your role: Manager");
     expect(screen.getByTestId("my-permissions-table")).toBeInTheDocument();
     await screen.findByTestId("approvals-table");
@@ -120,9 +132,10 @@ describe("ShopTeamPage", () => {
     mockGet.mockRejectedValue(refusal(404, "not-found"));
     fireEvent.click(await screen.findByTestId("approval-approve"));
     await waitFor(() => expect(screen.queryByTestId("my-permissions-role")).not.toBeInTheDocument());
-    const alert = screen.getByTestId("team-refusal");
+    const alert = await screen.findByTestId("ops-refusal");
     expect(alert).toHaveAttribute("data-code", "not-found");
     expect(alert).toHaveTextContent("This page cannot be shown.");
+    expect(screen.queryByTestId("shop-ops-role")).not.toBeInTheDocument();
     expect(screen.queryByTestId("approvals-table")).not.toBeInTheDocument();
     expect(screen.queryByTestId("approval-detail")).not.toBeInTheDocument();
     expect(screen.queryByTestId("approval-approve")).not.toBeInTheDocument();
@@ -140,7 +153,8 @@ describe("ShopTeamPage", () => {
     mockApprovals.mockRejectedValue(refusal(404, "not-found"));
     fireEvent.change(screen.getByTestId("approvals-state"), { target: { value: "approved" } });
     await waitFor(() => expect(screen.queryByTestId("my-permissions-role")).not.toBeInTheDocument());
-    expect(screen.getByTestId("team-refusal")).toHaveAttribute("data-code", "not-found");
+    expect(await screen.findByTestId("ops-refusal")).toHaveAttribute("data-code", "not-found");
+    expect(screen.queryByTestId("shop-ops-role")).not.toBeInTheDocument();
     expect(screen.queryByTestId("approvals-table")).not.toBeInTheDocument();
   });
 

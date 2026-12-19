@@ -13,9 +13,15 @@ export function suppliersPath(businessId: string): string {
   return `/trade/sell/businesses/${encodeURIComponent(businessId)}/suppliers`;
 }
 
-/** Customer: one shop's published items and the caller's basket there. */
+/** Customer: one shop's storefront when only the shop id is known. The address resolves (ShopByIdRedirect)
+ *  to the shop's ONE storefront page — catalogue, basket and checkout together — with that shop selected. */
 export function shopBasketPath(shopId: string): string {
   return `/trade/shops/${encodeURIComponent(shopId)}`;
+}
+
+/** Customer: the storefront of a seller, optionally with one of its shops (branch) selected. */
+export function storefrontPath(sellerId: string, shopId?: string | null): string {
+  return `/shop/${encodeURIComponent(sellerId)}${shopId ? `?branch=${encodeURIComponent(shopId)}` : ''}`;
 }
 
 /** Customer: the caller's own shop orders. */

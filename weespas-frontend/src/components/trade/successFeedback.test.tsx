@@ -189,7 +189,7 @@ describe('storefront Follow', () => {
       }],
     });
     mockProfile.mockResolvedValue({
-      shop_id: 'shop1', seller_id: 'sel1', name: 'Mama Njeri Groceries', avatar_url: null, banner_url: null,
+      shop_id: 'shop1', seller_id: 'sel1', name: 'Mama Njeri Groceries', avatar_url: null, banner_url: null, hero_media: [],
       description: null, contact: null, category: 'greengrocer', property_uuid: null,
       follower_count: 4, following: false, rating: 4.5, review_count: 12,
     });
